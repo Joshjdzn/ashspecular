@@ -19,6 +19,13 @@ export interface Release {
 
 export const RELEASES: Release[] = [
   {
+    id: "2026-11-22-remove-batch-group",
+    title: "× a whole batch group in My Day",
+    changes: [
+      { text: "My Day: each batch group (Bits or Reading, by day) has its own ×, which takes every batch in it off the day at once. One Undo puts them all back.", href: "/my-day" },
+    ],
+  },
+  {
     id: "2026-11-20-channel-category",
     title: "Move a channel to another category",
     changes: [

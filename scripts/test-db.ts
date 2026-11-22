@@ -370,10 +370,22 @@ t("every page opens with a little of everything in it", await crawl(), []);
   const video = (await pool.query("SELECT id FROM records WHERE batch_no IS NULL AND status = 'open' LIMIT 1")).rows[0]?.id;
   if (video) await post("/my-day/remove", { id: String(video), back: "/my-day" });
   const videoStatus = video ? (await pool.query("SELECT status FROM records WHERE id = $1", [video])).rows[0]?.status : "open";
-  await post(`/r/${batch.id}/open`, {});
+  await post("/my-day/restore", { ids: String(batch.id) });
   t("My Day: × takes a daily batch off the day with a note and Undo; Undo puts it back; videos have no ×", [
-    myDay.body.includes('action="/my-day/remove"'), status, note.body.includes(`/r/${batch.id}/open`), videoStatus, (await pool.query("SELECT status FROM records WHERE id = $1", [batch.id])).rows[0]?.status,
+    myDay.body.includes('action="/my-day/remove"'), status, note.body.includes(`name="ids" value="${batch.id}"`), videoStatus, (await pool.query("SELECT status FROM records WHERE id = $1", [batch.id])).rows[0]?.status,
   ], [true, "removed", true, "open", "open"]);
+  // × on a whole group: every batch in it at once, one Undo for them all.
+  await openBatchesFor(day);
+  const group = (await pool.query("SELECT id FROM records WHERE batch_no IS NOT NULL AND air_date = $1 AND category = 'bits' AND status = 'open' ORDER BY id", [day])).rows.map((r) => Number(r.id));
+  const grouped = await app.inject({ method: "GET", url: "/my-day", headers: { cookie } });
+  const allGone = await post("/my-day/remove", { id: group.join(","), back: "/my-day" });
+  const statuses = (await pool.query("SELECT DISTINCT status FROM records WHERE id = ANY($1::bigint[])", [group])).rows.map((r) => r.status);
+  const groupNote = await app.inject({ method: "GET", url: allGone.location ?? "/my-day", headers: { cookie } });
+  await post("/my-day/restore", { ids: group.join(",") });
+  const back = (await pool.query("SELECT DISTINCT status FROM records WHERE id = ANY($1::bigint[])", [group])).rows.map((r) => r.status);
+  t("…× on a batch group removes every batch in it, says how many, and one Undo puts them all back", [
+    group.length > 1, grouped.body.includes(`name="id" value="${group.join(",")}"`), statuses, groupNote.body.includes(`Removed <b>${group.length} batches</b>`), back,
+  ], [true, true, ["removed"], true, ["open"]]);
   await setDayEnd(null);
 }
 

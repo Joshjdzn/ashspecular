@@ -33,13 +33,18 @@ async function timeLog(range: LogRange, today: string, shown?: Set<string>) {
   return logByDay(entries, days);
 }
 
-/** The batch just removed with ×, for its note with Undo (only while it's still removed). */
-async function removedNote(raw: string | undefined): Promise<{ id: number; title: string } | null> {
-  const id = Number(raw);
-  if (!hasDatabase || !Number.isSafeInteger(id) || id <= 0) return null;
-  const r = await getRecord(id).catch(() => null);
-  return r && r.status === "removed" ? { id, title: titleOnDay(r) } : null;
+/** The batches just removed with × (one, or a whole group), for its note with Undo (only those still removed). */
+async function removedNote(raw: string | undefined): Promise<{ ids: number[]; title: string } | null> {
+  const ids = idsOf(raw);
+  if (!hasDatabase || !ids.length) return null;
+  const records = (await Promise.all(ids.map((id) => getRecord(id).catch(() => null)))).filter((r): r is StoredRecord => r?.status === "removed" && Boolean(r.batchNo));
+  if (!records.length) return null;
+  return { ids: records.map((r) => r.id), title: records.length === 1 ? titleOnDay(records[0]!) : `${records.length} batches` };
 }
+
+/** Record ids from a form or address: "12" or "12,13,14" (at most 60). */
+const idsOf = (raw: unknown) =>
+  [...new Set(String(raw ?? "").split(",").map(Number).filter((n) => Number.isSafeInteger(n) && n > 0))].slice(0, 60);
 
 // My Day's switches, kept in this browser: which kinds of work show, and batches as one row each upload.
 const keepYear = { path: "/", sameSite: "lax" as const, httpOnly: true, maxAge: 60 * 60 * 24 * 365 };
@@ -49,16 +54,29 @@ const GROUP_KEY = /^(bits|reading)-\d{8}$/;
 const explodedGroups = (raw: string | undefined) => (raw ?? "").split(".").filter((k) => GROUP_KEY.test(k));
 
 export function registerMyWork(app: FastifyInstance): void {
-  // ×: a daily batch taken off the day (it goes to Removed, where Restore puts it back).
+  // ×: a daily batch, or a whole group of them (`id` a list), taken off the day (they go to Removed, where Restore puts them back).
   app.post<{ Body: { id?: string; back?: string } }>("/my-day/remove", async (request, reply) => {
-    const id = Number(request.body?.id);
     const back = localPath(request.body?.back, "/my-day");
-    const record = hasDatabase && Number.isSafeInteger(id) && id > 0 ? await getRecord(id) : null;
-    if (!record?.batchNo || record.status !== "open") return reply.redirect(back);
-    const running = await runningTimer();
-    if (running?.recordId === id) await stopTimer();
-    await setStatus(id, "removed");
-    return reply.redirect(`${back}${back.includes("?") ? "&" : "?"}removed=${id}`);
+    const removed: number[] = [];
+    if (hasDatabase) {
+      const running = await runningTimer();
+      for (const id of idsOf(request.body?.id)) {
+        const record = await getRecord(id);
+        if (!record?.batchNo || record.status !== "open") continue;
+        if (running?.recordId === id) await stopTimer();
+        await setStatus(id, "removed");
+        removed.push(id);
+      }
+    }
+    return reply.redirect(removed.length ? `${back}${back.includes("?") ? "&" : "?"}removed=${removed.join(",")}` : back);
+  });
+  // Undo for ×: the batches back on the day.
+  app.post<{ Body: { ids?: string } }>("/my-day/restore", async (request, reply) => {
+    for (const id of hasDatabase ? idsOf(request.body?.ids) : []) {
+      const record = await getRecord(id);
+      if (record?.batchNo && record.status === "removed") await setStatus(id, "open");
+    }
+    return reply.redirect("/my-day");
   });
 
   app.get<{ Querystring: { next?: string; budget?: string; log?: string; removed?: string } }>("/my-day", async (request, reply) => {

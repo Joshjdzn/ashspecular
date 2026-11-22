@@ -821,6 +821,9 @@ can be changed.)
   Gaming. Switch one off and that kind of work leaves the whole page: the
   tiles, Today, the week's load, What next and Do ahead. The choice is kept
   in this browser.
+- **× on a batch group** (on its line, or beside ⤡ Group when it's ungrouped)
+  takes every batch in that group off the day at once, after you confirm;
+  the note at the top has one **Undo** for them all.
 - **× on a daily batch** takes it off the day, for a day it isn't happening.
   It goes to **Removed** (sidebar), and a note at the top has **Undo**.
   Videos, revisions and tasks don't have it: clear or move those as usual.

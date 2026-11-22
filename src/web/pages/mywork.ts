@@ -293,6 +293,11 @@ function groupBatches(items: WorkItem[], now: Date, running: string | null, back
   for (const i of items) if (isBatch(i.type)) groups.set(batchGroupKey(i), [...(groups.get(batchGroupKey(i)) ?? []), i]);
   const toggle = (key: string, on: boolean, label: string, title: string) =>
     `<form method="post" action="/my-day/explode"><input type="hidden" name="group" value="${esc(key)}"><input type="hidden" name="on" value="${on ? "1" : "0"}"><button class="wbtn" title="${esc(title)}">${label}</button></form>`;
+  // × on a group: every batch in it off the day at once.
+  const removeAll = (batches: WorkItem[], kind: string) => {
+    const ids = batches.map((i) => i.id).filter((id): id is number => id !== null);
+    return ids.length ? `<form method="post" action="/my-day/remove" onsubmit="return confirm('Remove all ${ids.length} of these ${kind} batches from the day? They go to Removed, where you can put them back.')"><input type="hidden" name="id" value="${ids.join(",")}"><input type="hidden" name="back" value="${esc(back)}"><button class="wbtn x" title="Remove the whole batch from the day">×</button></form>` : "";
+  };
   const groupHtml = (key: string, batches: WorkItem[]) => {
     const t = TYPE_BY_ID.get(batches[0]!.type)!;
     const kind = batches[0]!.type === "reading" ? "Reading" : "Bits";
@@ -300,7 +305,7 @@ function groupBatches(items: WorkItem[], now: Date, running: string | null, back
     const whose = day && today && day > today ? whyNow(batches[0]!, now, today) : "today";
     const name = `${batches.length} ${kind} batches`;
     if (exploded.includes(key)) {
-      return `<div class="wgrouphead" style="--wc:${t.colour}"><span>${esc(name)} · ${esc(whose)}</span>${toggle(key, false, "⤡ Group", `Fold these ${kind} batches back into one row`)}</div>
+      return `<div class="wgrouphead" style="--wc:${t.colour}"><span>${esc(name)} · ${esc(whose)}</span><span class="wghacts">${toggle(key, false, "⤡ Group", `Fold these ${kind} batches back into one row`)}${removeAll(batches, kind)}</span></div>
         ${batches.map((i) => workRow(i, now, running, back, units(i), today)).join("")}`;
     }
     const est = batches.reduce((n, i) => n + i.est, 0);
@@ -312,7 +317,7 @@ function groupBatches(items: WorkItem[], now: Date, running: string | null, back
     <summary class="wrow" style="--wc:${t.colour}"><span class="wtype">${esc(t.short)}</span>
       <div class="wmain"><span class="wt">${esc(name)}</span><div class="wmeta"><span class="wwhy">${esc(whose)}</span><span>${esc(fmtMin(left))} left · ${esc(each)}</span></div></div>
       <div class="wtime"><span class="wbar"><i style="width:${pct}%"></i></span><span class="wnum">${spent >= 1 ? `${esc(fmtMin(spent))} / ` : ""}${esc(fmtMin(est))}</span></div>
-      <div class="wacts">${toggle(key, true, "⤢", `Each of these ${kind} batches as its own row`)}<a class="wbtn" href="/recurring${day && today && day > today ? `?day=${day}` : ""}" title="Open Recurring to tick uploads">↗</a></div>
+      <div class="wacts">${toggle(key, true, "⤢", `Each of these ${kind} batches as its own row`)}<a class="wbtn" href="/recurring${day && today && day > today ? `?day=${day}` : ""}" title="Open Recurring to tick uploads">↗</a>${removeAll(batches, kind)}</div>
     </summary>
     <div class="wlist">${batches.map((i) => workRow(i, now, running, back, units(i), today)).join("")}</div>
   </details>`;
@@ -419,7 +424,7 @@ function loadBar(d: DayLoad, max: number, today: string, trackedToday: number): 
 export interface MyDayData {
   now: Date;
   /** Just removed with ×: its note, with Undo. */
-  removed?: { id: number; title: string } | null;
+  removed?: { ids: number[]; title: string } | null;
   /** The day My Day is on (it turns over with End my day, not at midnight). */
   today: string;
   workday?: Workday;
@@ -545,7 +550,7 @@ export function renderMyDay(shell: Shell, d: MyDayData): string {
     shell,
     `${pageHeader("My Day", `<a class="clear secondary" href="/vo">VO Queue</a>${w && !w.ahead && !w.carried ? `<form method="post" action="/my-day/end" class="mdendf"><button class="clear">End my day</button></form>` : ""}`)}
     ${dayBanner(d)}
-    ${d.removed ? `<div class="mdend quiet"><p>Removed <b>${esc(d.removed.title)}</b> from the day. It's under Removed if you need it back.</p><form method="post" action="/r/${d.removed.id}/open" class="mdendf"><button class="linkbtn">Undo</button></form></div>` : ""}
+    ${d.removed ? `<div class="mdend quiet"><p>Removed <b>${esc(d.removed.title)}</b> from the day. ${d.removed.ids.length === 1 ? "It's" : "They're"} under Removed if you need ${d.removed.ids.length === 1 ? "it" : "them"} back.</p><form method="post" action="/my-day/restore" class="mdendf"><input type="hidden" name="ids" value="${esc(d.removed.ids.join(","))}"><button class="linkbtn">Undo</button></form></div>` : ""}
     ${timerBar(d.running, back)}
     ${mydaySwitches(d.hidden ?? [])}
     <div class="stats">${tiles}</div>
