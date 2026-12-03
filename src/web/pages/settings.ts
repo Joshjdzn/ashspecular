@@ -39,6 +39,8 @@ export interface ColourRow {
   categories?: string[];
   /** A Shorts channel's uploads a day (its daily batch), when it can be set here. */
   units?: number | null;
+  /** A Stories channel's narration (who records its VOs); null where narration doesn't apply. */
+  narration?: "personal" | "delegated" | null;
 }
 
 /** The frequencies offered, in days; one set by hand that isn't among them is offered too. */
@@ -285,7 +287,7 @@ function estimateSettings(saved: boolean): string {
     `<label class="estrow" style="--c:${colour}"><i></i><span class="nm">${esc(label)}</span>
       <span class="estin"><input type="number" name="e:${esc(key)}" min="1" max="600" inputmode="numeric" value="${set.has(key) ? value : ""}" placeholder="${fallback}" aria-label="${esc(label)}, minutes"><em>min</em></span>
       <span class="src">${set.has(key) ? `set · default ${fallback}` : esc(note || "default")}</span></label>`;
-  const core: WorkType[] = ["vo", "moviesvo", "gaming", "reading", "bits", "revision"];
+  const core: WorkType[] = ["vo", "moviesvo", "gaming", "reading", "bits", "revision", "narration"];
   const coreRows = core
     .map((id) => { const t = TYPE_BY_ID.get(id)!; return field(`type:${id}`, t.label, typeEstimate(id), DEFAULT_ESTIMATES[id], t.colour); })
     .join("");
@@ -324,6 +326,13 @@ function estimateSettings(saved: boolean): string {
  * and Reading take theirs from their YouTube avatars. Below, a channel can be
  * added to any category.
  */
+/** A Stories channel's narration: Ash records its VOs, or narrators do. Who the narrator is lives on the Narration page. */
+function narrationSelect(r: ColourRow): string {
+  if (!r.narration) return "";
+  const opt = (v: string, label: string) => `<option value="${v}"${r.narration === v ? " selected" : ""}>${esc(label)}</option>`;
+  return `<label class="every">Narration <select name="nm_${esc(r.id)}" aria-label="${esc(r.name)}'s narration">${opt("personal", "Personal — you record")}${opt("delegated", "Delegated — narrators")}</select></label>`;
+}
+
 function colourSettings(rows: ColourRow[], saved: string, error: string, newColour: string, undo: string): string {
   const why = (r: ColourRow) =>
     r.source === "hand"
@@ -350,7 +359,7 @@ function colourSettings(rows: ColourRow[], saved: string, error: string, newColo
           <span class="src">${why(r)}${r.added ? ` · added here${r.daily && !r.units ? ` · ${r.daily} a day` : ""}` : ""}${
             r.previous?.length ? ` · <span title="A Discord message that uses an earlier name still finds it">was ${esc(r.previous.join(", "))}</span>` : ""
           }${r.removable ? ` <button class="linkbtn" formaction="/settings/channels/remove" name="remove" value="${esc(r.id)}" formnovalidate onclick="return confirm('Take ${esc(r.name).replace(/'/g, "")} off the board?')">Take off</button>` : ""}</span>
-          ${categorySelect(r)}${everySelect(r)}
+          ${categorySelect(r)}${everySelect(r)}${narrationSelect(r)}
         </div>`,
       )
       .join("")}</fieldset>`;
@@ -361,7 +370,8 @@ function colourSettings(rows: ColourRow[], saved: string, error: string, newColo
       past videos included, and a Discord message that still uses the old one finds it. It doesn't have to match the
       YouTube channel's own name. Bits and Reading wear their YouTube avatars' colours unless you pick one. A long-form channel's
       <b>Uploads</b> sets how often it posts: Nothing assigned, Next to assign, Uploads' pace and Future reset all go by it, and
-      changing it moves the channel's upcoming uploads to the new spacing, their VO and script deadlines with them (with Undo). A Shorts channel's
+      changing it moves the channel's upcoming uploads to the new spacing, their VO and script deadlines with them (with Undo). A Stories channel's
+      <b>Narration</b> says who records its VOs: Delegated ones leave My Day for the <a href="/narration">Narration</a> page (any you've started stay yours). A Shorts channel's
       <b>Uploads a day</b> is the size of its daily batch, from today's on.</span></h2>
     <div class="colgrid">${groups}</div>
     <div class="setsave">

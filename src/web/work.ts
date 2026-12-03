@@ -11,6 +11,7 @@
  *   Reading batch         10 min
  *   Bits batch            10 min
  *   Revision review       15 min
+ *   Narration review      10 min   (a narrator's submitted VO, to listen to and approve)
  *   Specular long-form    45 min   (the daily long-form batch)
  *   each recurring channel         its own, else its kind's (Reading, Bits, long-form)
  *   Task                  its own if set, else its category's (Pay 2, Respond 5, …)
@@ -27,10 +28,10 @@ import type { Task } from "../db/tasks.js";
 import { TASK_CATEGORY } from "../tasks/parse.js";
 import { daysBetween } from "./cadence.js";
 
-export type WorkType = "vo" | "moviesvo" | "gaming" | "reading" | "bits" | "longform" | "revision" | "task";
+export type WorkType = "vo" | "moviesvo" | "gaming" | "reading" | "bits" | "longform" | "revision" | "narration" | "task";
 
 /** The estimates before anything is changed on the Settings page. */
-export const DEFAULT_ESTIMATES: Record<WorkType, number> = { vo: 40, moviesvo: 60, gaming: 45, reading: 10, bits: 10, longform: 45, revision: 15, task: 5 };
+export const DEFAULT_ESTIMATES: Record<WorkType, number> = { vo: 40, moviesvo: 60, gaming: 45, reading: 10, bits: 10, longform: 45, revision: 15, narration: 10, task: 5 };
 
 /**
  * The estimates as set on the Settings page, by key: "type:reading",
@@ -81,6 +82,7 @@ export const WORK_TYPES: Array<{ id: WorkType; label: string; short: string; col
   { id: "bits", label: "Bits batch", short: "Bits", colour: catColour("bits") },
   { id: "longform", label: "Specular long-form", short: "Long-form", colour: catColour("movies") },
   { id: "revision", label: "Revision review", short: "Revision", colour: "#7D8AF5" },
+  { id: "narration", label: "Narration review", short: "Narration", colour: "#E0A458" },
   { id: "task", label: "Task", short: "Task", colour: "#4FC4B0" },
 ];
 export const TYPE_BY_ID = new Map(WORK_TYPES.map((t) => [t.id, t]));
@@ -140,10 +142,15 @@ export function taskItem(t: Task, now: Date, spent = 0, today = dateIn(ORG_TZ, n
   };
 }
 
-/** What kind of Ash's work a record is — or null when it isn't hers. */
+/**
+ * What kind of Ash's work a record is — or null when it isn't hers. A
+ * narrator's VO isn't hers to record: only listening to what they submitted
+ * is (and once approved, that's what was done).
+ */
 export function typeOf(r: StoredRecord): WorkType | null {
   if (r.kind === "review") return "revision";
   if (r.batchNo) return batchType(CHANNELS.find((c) => c.name === r.channel) ?? { category: r.category });
+  if (r.voOwner === "narrator") return r.voState === "submitted" || (r.voState === "approved" && r.status === "done") ? "narration" : null;
   if (r.category === "stories") return "vo";
   if (r.category === "movies") return "moviesvo";
   if (r.category === "gaming") return "gaming";
@@ -169,7 +176,8 @@ export function toItem(r: StoredRecord, spent = 0): WorkItem | null {
     due,
     // A batch worked ahead (a day off's, or one opened ahead on Recurring) counts on that day;
     // so does a VO added to My Day ahead of its due day.
-    day: r.batchNo && r.workDay ? r.workDay : due ? minDay(dateIn(ORG_TZ, due), r.workDay) : r.airDate,
+    // A narrator's submission waits on Ash now, whenever its VO was due.
+    day: type === "narration" && r.status === "open" ? dateIn(ORG_TZ) : r.batchNo && r.workDay ? r.workDay : due ? minDay(dateIn(ORG_TZ, due), r.workDay) : r.airDate,
     airDate: r.airDate,
     est: r.batchNo && r.channel ? channelEstimate(r.channel) : typeEstimate(type),
     spent,
@@ -185,6 +193,7 @@ export const remaining = (i: WorkItem) => Math.max(0, Math.round(i.est - i.spent
 export const MYDAY_GROUPS: Array<{ id: string; label: string; types: WorkType[] }> = [
   { id: "vo", label: "VO", types: ["vo", "moviesvo"] },
   { id: "revision", label: "Revision", types: ["revision"] },
+  { id: "narration", label: "Narration", types: ["narration"] },
   { id: "task", label: "Task", types: ["task"] },
   { id: "batch", label: "Batch", types: ["reading", "bits"] },
   { id: "longform", label: "Long-form", types: ["longform"] },
@@ -196,7 +205,7 @@ export function shownTypes(hidden: string[]): Set<WorkType> {
 }
 
 /** How pressing a piece is when a day off spreads it: VOs first, the editors wait on them. */
-const SPREAD_RANK: Record<WorkType, number> = { vo: 0, moviesvo: 0, revision: 1, gaming: 2, longform: 2, reading: 3, bits: 3, task: 4 };
+const SPREAD_RANK: Record<WorkType, number> = { vo: 0, moviesvo: 0, revision: 1, narration: 1, gaming: 2, longform: 2, reading: 3, bits: 3, task: 4 };
 
 /**
  * Spread a day off's work over the working days before it: each day takes
@@ -289,7 +298,7 @@ export function urgency(i: WorkItem, now: Date, today = dateIn(ORG_TZ, now)): nu
   const hours = i.due ? (i.due.getTime() - now.getTime()) / 3_600_000 : i.day ? daysBetween(today, i.day) * 24 + 12 : 24 * 30;
   const base = hours < 0 ? 1000 + Math.min(-hours, 240) : 1000 - Math.min(hours, 999);
   const pri = i.task ? { urgent: 8, high: 2, normal: -4, low: -10 }[i.task.priority] : 0;
-  return base + (isVo(i.type) ? 6 : i.type === "revision" ? 3 : 0) + pri;
+  return base + (isVo(i.type) ? 6 : i.type === "revision" || i.type === "narration" ? 3 : 0) + pri;
 }
 
 /** Why a piece is where it is, in a few words. */
@@ -380,7 +389,7 @@ export function whatNext(items: WorkItem[], now: Date, budget: number | null, to
 export function doAhead(items: WorkItem[], now: Date, limit = 12, today = dateIn(ORG_TZ, now)): WorkItem[] {
   // A high task is quick and someone's waiting, so it goes right after the VOs;
   // a task with no date and no hurry stays on the Tasks page.
-  const rank = (i: WorkItem) => (i.task ? (i.task.priority === "high" ? 0.5 : 5) : { vo: 0, moviesvo: 0, revision: 1, gaming: 2, longform: 3, reading: 4, bits: 4, task: 5 }[i.type]);
+  const rank = (i: WorkItem) => (i.task ? (i.task.priority === "high" ? 0.5 : 5) : { vo: 0, moviesvo: 0, revision: 1, narration: 1, gaming: 2, longform: 3, reading: 4, bits: 4, task: 5 }[i.type]);
   return items
     .filter((i) => i.id !== null && remaining(i) > 0 && !isRequired(i, today) && (i.day !== null || i.task?.priority === "high"))
     .sort((a, b) => rank(a) - rank(b) || (a.day ?? "9").localeCompare(b.day ?? "9") || (a.due?.getTime() ?? 0) - (b.due?.getTime() ?? 0))
@@ -439,7 +448,10 @@ export function forgottenWork(
       }
       continue;
     }
+    // A narrator's VO running late is flagged on the Narration page, not as Ash's.
+    const ashs = r.voOwner !== "narrator";
     if (r.category === "stories" && r.voDue && late) {
+      if (!ashs) continue;
       out.push({ kind: "overdue-vo", record: r, why: `VO ${lateText}` });
       continue;
     }
@@ -447,7 +459,7 @@ export function forgottenWork(
       const days = daysBetween(today, r.airDate);
       if (days <= 7 && !has.script(r) && !has.revision(r)) {
         out.push({ kind: "not-started", record: r, why: `airs ${days === 0 ? "today" : days === 1 ? "tomorrow" : `in ${days} days`} · no script, no cut yet` });
-      } else if (days <= 3 && r.category === "stories" && r.voDue) {
+      } else if (days <= 3 && r.category === "stories" && r.voDue && ashs) {
         out.push({ kind: "vo-close", record: r, why: `airs ${days === 0 ? "today" : days === 1 ? "tomorrow" : `in ${days} days`} · VO still open` });
       }
     }

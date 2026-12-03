@@ -41,7 +41,7 @@ export async function buildDigest(date = dateIn(ORG_TZ)): Promise<Digest> {
   const due = (r: StoredRecord) => r.voDue ?? r.deadline ?? r.scriptDue;
 
   const priorities = open
-    .filter((r) => r.category === "stories" && r.voDue)
+    .filter((r) => r.category === "stories" && r.voDue && r.voOwner !== "narrator")
     .sort((a, b) => (a.voDue!.getTime() - b.voDue!.getTime()))
     .slice(0, config.digestCount);
 

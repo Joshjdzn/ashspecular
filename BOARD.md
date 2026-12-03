@@ -768,6 +768,7 @@ projected batches.
 | Reading batch | 10 min |
 | Bits batch | 10 min |
 | Revision review | 15 min |
+| Narration review (a narrator's submitted VO) | 10 min |
 | Specular long-form (the daily batch) | 45 min |
 
 Each **recurring channel** can have its own time for its daily batch. Left
@@ -901,6 +902,150 @@ cracks, checked on every page load:
 - **Unsorted:** filed 2+ days ago and still not in a category
 
 Paused work never counts in any of these.
+
+## Narration — who records each Stories VO
+
+Each Stories channel's VOs are **Personal** (you record them, in My Day as
+always) or **Delegated** (narrators record them). A Delegated channel is
+*unassigned* until a narrator is confirmed for it. The setting is where each
+video's VO goes by default; any one video can go against it from its own page
+(**Narration** panel: Follow its channel · I'll record it · Give it to a
+narrator). Change a channel on the Narration page or in **Settings → Channels**.
+
+Whose VO a video is, in order:
+
+1. its own override, if you set one;
+2. a narrator on it — a VO given to someone stays theirs in the history, even
+   if the channel's narrator changes later;
+3. already done or removed — yours, so nothing finished is reattributed;
+4. its channel's setting (no setting: Personal).
+
+Only Stories videos' VOs: Movies, Gaming, the daily batches and revisions are
+never affected, and Specular Law is left as it is.
+
+**What a narrator's VO does and doesn't do.** It leaves My Day, the VO Queue,
+Focus, Do ahead, the week's load, Future reset, the dashboard's "VO to
+record", the digest's priorities and Forgotten's VO flags. Its deadline,
+status and tracked time are untouched: it's still an open VO, due when it
+was, on the calendar (marked with the narrator) and in the overdue nudge
+(naming the narrator, or saying nobody has it yet). The calendar feed still
+lists it but doesn't set an alarm for it. ✓ never completes one; neither does
+leaving My Day. Clearing one by hand keeps it the narrators' in the history.
+
+**Delegating never takes work you've started.** Setting a channel to
+Delegated keeps any of its open VOs with time tracked on them as yours (the
+note says which), and a running timer on a VO that goes to the narrators
+stops (what was tracked stays).
+
+**My Day** shows one amber line when narration needs you: a narrator's VO
+late, or one due within 3 days with nobody on it. The routine — VOs waiting
+for a narrator, VOs with narrators — stays on the Narration page.
+
+**The Narration page**: what needs you, VOs needing a narrator, with
+narrators, and late; each channel with its setting, upload frequency, open
+VOs, next deadline and late count; the VOs needing a narrator, soonest first,
+each with **I'll record it**; and the ones kept as yours on delegated
+channels, each with **Give to the narrators**.
+
+**The first set-up** (Narration → Preview the set-up) shows every open
+Stories VO on the channels it delegates and what happens to each, and
+changes nothing until **Set it up**:
+
+- Studios, Anime and FNAF: Personal. Comics, Animation, Manga, Force, Verse,
+  Horror, YOU, Battles, Survives and Piece: Delegated. A channel you've
+  already set by hand keeps its setting.
+- Specular Piece was added on the board, so it's found by its name, an
+  earlier name or an alias; if several channels could be it you pick one, and
+  if none, it's skipped (no channel is ever added).
+- "What If Doctor Doom Fought The Viltrumites?" (however it's typed) stays
+  yours; if more than one video matches you pick it.
+- A VO you've started (time tracked) stays yours unless you tick **Hand it off
+  anyway**. One not started goes to the narrators.
+- Done, removed and uploaded videos aren't touched.
+
+It only adds rows beside the videos (migration 057) and a line in each
+video's history; no video's record is changed. Running it again adds nothing
+that's there already.
+
+### Narrators
+
+A narrator is a person on **Finance → People** with a narration profile on
+top. Add one on the Narration page (**Narrators**: pick someone already on
+People, or type a new name, who's added there as a Narrator). Their own page
+(click their name) has their **stage** (Candidate, Paid trial assigned, Trial
+submitted, Trial under review, Approved, Active narrator, On hold, Rejected or
+inactive), contact, how they're credited in the pinned comment (a handle, or
+their name), turnaround and availability, and every VO they've had. Their
+**pay** is their pay model in Finance (*Pay in Finance*): per video, or per
+minute of the script read aloud (its word count at 150 words a minute).
+
+### A channel's narrator, and activating it
+
+On the Narration page, each Delegated channel has a **narrator** and a
+**backup**. Picking them gives them nothing yet. **Activate…** confirms the
+narrator for the channel. It's only offered once they're an *Active narrator*
+and active in Finance, and it opens a **preview** first: who gets the VOs,
+the channel's new spacing, and every upcoming upload with what happens to it
+(old and new upload day and VO deadline, or why it keeps its day). Nothing
+changes until you tick the box and press **Activate**, which:
+
+- sets the channel to post **every 4 days** and moves only its VOs still
+  waiting for a narrator to that spacing, their VO and script deadlines with
+  them (nothing nearer than the VO buffer). **Committed work keeps its day:**
+  a VO a narrator already has (or is anywhere along the way), one of yours,
+  and one done aren't moved; the rest are spaced around them. The note at the
+  top has **Undo the schedule** (15 minutes);
+- then gives the channel's waiting VOs to the narrator, with their new
+  deadlines.
+
+From then on, every new VO on the channel goes to its narrator by itself
+(checked every 10 minutes, so a video filed from Discord gets there too), or
+to the backup while the narrator is on hold or inactive. Changing the
+narrator takes the activation back until you activate again. **Deactivate**
+stops new VOs going out; anything already given stays where it is. A channel
+that isn't activated never gives anything out by itself: give VOs by hand.
+
+### A narrator's VO, step by step
+
+You drive every step on the narrator's behalf, from the video's **Narration**
+panel or the Narration page.
+
+1. **Given** to a narrator, by itself or by hand (*Give to…* on the Narration
+   page, or the panel's narrator picker; tick *Paid trial* for a trial). Its
+   pay is fixed now from their pay model; a later rate change leaves it alone.
+   *Take it back* returns it to nobody.
+2. **Script approved for recording.** Having the script isn't the same as it
+   being final: approve it when they can record (*Take back* undoes it).
+3. **Submitted**, with a link to their recording. It's in **To review** at
+   the top of My Day (and on the Narration page): *Listen*, then **Approve**
+   or **Revisions…** (what to change goes back to them; they resubmit).
+4. **Approved**: the video's VO is done, and their pay is logged as **one**
+   contractor expense on the video in Finance (owed until you pay it). If the
+   pay couldn't be worked out, type the amount; a typed amount always wins.
+   **Undo approval** sends it back to submitted and removes the expense if
+   it's still unpaid; one already paid stays and is reused if it's approved
+   again. A VO is never paid twice, however often it's approved and undone.
+
+The steps happen only in order: nothing is approved before it's submitted,
+and nothing can be approved twice. Each one is a line in the video's history.
+
+### The pinned comment
+
+Every narrated video gets the same pinned comment: the studio's explanation
+of bringing human narrators onto the team, with the narrator's credit. Edit
+its wording once, for every video, in **Pinned comment** on the Narration
+page: write `{narrator}` where the credit goes (their handle from their
+profile, else their name); without it, "🎙️ Narrated by …" is added at the
+end. Until it's saved, a draft is shown with a note to replace it.
+
+Once a narrated video is up (or its air day has come), it's on the Narration
+page's **Pinned comments** checklist with its comment to copy. Post it on
+YouTube, pin it, and tick **Posted & pinned**. It's on the video's panel too.
+
+### Days off
+
+Your days off move your own deadlines, never a narrator's: their VO deadlines
+stay where they are, and a day off spreads only your work.
 
 ## Uploads — every category, its own way
 

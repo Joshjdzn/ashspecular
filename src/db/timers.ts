@@ -1,4 +1,5 @@
 import { inTransaction, pool } from "./pool.js";
+import { voOwnerSql } from "./records.js";
 
 /** The timer running now, if any — on a record or a task. */
 export async function runningTimer(): Promise<{ id: number; recordId: number | null; taskId: number | null; startedAt: Date } | null> {
@@ -94,10 +95,12 @@ export async function forgetUntracked(key: string): Promise<void> {
 export async function loggedBetween(from: Date, to: Date): Promise<Array<{
   start: Date; end: Date; recordId: number | null; taskId: number | null;
   kind: string | null; category: string | null; channel: string | null; batchNo: number | null; title: string | null; code: string | null;
+  status: string | null; voOwner: "ash" | "narrator" | null; voState: string | null;
 }>> {
   const { rows } = await pool.query(
     `SELECT e.started_at, COALESCE(e.ended_at, now()) AS ended_at, e.record_id, e.task_id,
-            r.kind, r.category, r.channel, r.batch_no, COALESCE(r.title, t.title) AS title, r.code
+            r.kind, r.category, r.channel, r.batch_no, COALESCE(r.title, t.title) AS title, r.code, r.status,
+            ${voOwnerSql("r")} AS vo_owner, vo_state(r.id) AS vo_state
        FROM time_entries e
        LEFT JOIN records r ON r.id = e.record_id
        LEFT JOIN tasks t ON t.id = e.task_id
@@ -108,6 +111,7 @@ export async function loggedBetween(from: Date, to: Date): Promise<Array<{
   return rows.map((r) => ({
     start: r.started_at, end: r.ended_at, recordId: r.record_id === null ? null : Number(r.record_id), taskId: r.task_id === null ? null : Number(r.task_id),
     kind: r.kind, category: r.category, channel: r.channel, batchNo: r.batch_no === null ? null : Number(r.batch_no), title: r.title, code: r.code,
+    status: r.status, voOwner: r.vo_owner ?? null, voState: r.vo_state ?? null,
   }));
 }
 

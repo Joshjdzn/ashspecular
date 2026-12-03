@@ -15,6 +15,7 @@ import { renderList } from "../pages/lists.js";
 import { renderRecord } from "../pages/record.js";
 import { renderError } from "../page.js";
 import { scriptsFor } from "../../db/scripts.js";
+import { videoNarration } from "../../db/narration.js";
 import { forgetGaps, shell } from "../shell.js";
 import type { FastifyInstance } from "fastify";
 
@@ -49,6 +50,7 @@ export function registerRecords(app: FastifyInstance): void {
           frameio: Boolean(process.env.FRAMEIO_TOKEN?.trim()) && record.links.some((l) => l.kind === "frameio"),
           summaryError: (request.query.sumerr ?? "").slice(0, 300),
           missed: hasDatabase ? (await listMissed({ days: 30, recordId: record.id }).catch(() => [])).filter((m) => !m.undoneAt)[0] ?? null : null,
+          narration: hasDatabase && record.voOwner != null ? await videoNarration(record).catch(() => null) : null,
         }),
       );
   });

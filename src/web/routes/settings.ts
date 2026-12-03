@@ -26,6 +26,9 @@ import { cookieList, forgetGaps, forgetPaces, refreshOwnPaces, shell } from "../
 import { keepUndo, respaceChannel } from "../moves.js";
 import type { MoveSnapshot } from "../../db/records.js";
 import type { FastifyInstance } from "fastify";
+import { listChannelNarration, setChannelMode, type ChannelNarration } from "../../db/narration.js";
+import { narrationChannels } from "../../narration/rules.js";
+import { modeMessage } from "../pages/narration.js";
 
 const keysView = (q: { key?: string; keymsg?: string; keyerr?: string }) => {
   const resting = new Map(youtubeStatus().map((y) => [y.masked, y.resting]));
@@ -163,7 +166,11 @@ export function registerSettings(app: FastifyInstance): void {
   app.get<{
     Querystring: { saved?: string; colours?: string; estimates?: string; chmsg?: string; cherr?: string; undo?: string; pw?: string; pwerr?: string; key?: string; keymsg?: string; keyerr?: string; limits?: string };
   }>("/settings", async (request, reply) => {
-    const [s, shifted, sources, settings] = await Promise.all([shell("settings"), listOffShifted(), colourSources(), listChannelSettings().catch(() => [])]);
+    const [s, shifted, sources, settings, narration] = await Promise.all([
+      shell("settings"), listOffShifted(), colourSources(), listChannelSettings().catch(() => []),
+      hasDatabase ? listChannelNarration().catch(() => new Map<string, ChannelNarration>()) : Promise.resolve(new Map<string, ChannelNarration>()),
+    ]);
+    const narrated = new Set(narrationChannels().map((c) => c.id));
     const sampled = new Set(sampledChannels());
     // An added channel with nothing filed under it yet can be taken off again.
     const added = CHANNELS.filter((c) => settings.some((x) => x.id === c.id && x.added));
@@ -190,6 +197,7 @@ export function registerSettings(app: FastifyInstance): void {
             every: canSetEvery(c) ? { value: c.every ?? null, fallback: defaultEvery(c.category) } : null,
             categories: categoryChoices(c),
             units: canSetUnits(c) ? c.recurring?.units ?? 1 : null,
+            narration: narrated.has(c.id) ? narration.get(c.name)?.mode ?? "personal" : null,
           };
         }),
         newColour: distinctColour([...CHANNELS.map((c) => c.color), ...CATEGORIES.map((c) => c.color)]),
@@ -288,8 +296,20 @@ export function registerSettings(app: FastifyInstance): void {
       }
       if (snaps.length) forgetGaps();
     }
+    // Narration: Personal or Delegated. Delegating never takes a VO you've started (it stays yours, and the note says so).
+    const narrationSaid: string[] = [];
+    if (hasDatabase) {
+      const modes = await listChannelNarration();
+      for (const c of narrationChannels()) {
+        const raw = body[`nm_${c.id}`];
+        if (raw !== "personal" && raw !== "delegated") continue;
+        if (raw === (modes.get(c.name)?.mode ?? "personal")) continue;
+        narrationSaid.push(modeMessage(c.name, raw, await setChannelMode(c.name, raw)));
+      }
+    }
     const q = new URLSearchParams({ colours: "saved" });
     const said = [
+      ...narrationSaid,
       renamed.length ? `${renamed.join("; ")} — everywhere on the board.` : "",
       moved.length ? `${moved.join("; ")}, its videos with it.` : "",
       respaced.length ? `Respaced ${respaced.join("; ")}; their VO and script deadlines moved with them.` : "",

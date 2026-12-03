@@ -148,13 +148,15 @@ export function buildIcs(
     for (const r of due.filter(keep)) {
       const at = r.voDue ?? r.deadline ?? r.scriptDue;
       if (!at) continue;
-      const what = r.kind === "review" ? "Review" : r.voDue ? "VO" : r.deadline ? "Due" : "Script";
+      const narrator = r.voOwner === "narrator";
+      const what = r.kind === "review" ? "Review" : r.voDue ? (narrator ? `Narrator VO${r.voNarrator ? ` (${r.voNarrator})` : ""}` : "VO") : r.deadline ? "Due" : "Script";
       const done = r.status === "done" ? "✓ " : "";
       event(`due-${r.id}`, [
         `DTSTART:${stamp(new Date(at.getTime() - 30 * 60_000))}`,
         `DTEND:${stamp(at)}`,
         `SUMMARY:${text(`${done}⏰ ${what}: ${label(r)}`)}`,
-        ...(r.status === "open"
+        // A narrator's deadline is on the calendar, but it doesn't buzz Ash's phone.
+        ...(r.status === "open" && !narrator
           ? ["BEGIN:VALARM", "ACTION:DISPLAY", `DESCRIPTION:${text(`${what} due: ${label(r)}`)}`, "TRIGGER:-PT2H", "END:VALARM"]
           : []),
       ], r);

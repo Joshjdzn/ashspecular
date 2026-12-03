@@ -2,6 +2,7 @@ import type { CategoryId } from "../catalog.js";
 import type { DerivedRecord } from "../parse/derive.js";
 import { ORG_TZ, SHORTS_DAY_STARTS_HOUR } from "../parse/derive.js";
 import type { Extraction } from "../parse/schema.js";
+import type { VoState } from "../narration/rules.js";
 import { inTransaction, pool, type Db } from "./pool.js";
 
 /** Where a record came from, so the board can link back to the message. */
@@ -54,6 +55,15 @@ export interface StoredRecord extends DerivedRecord {
   /** A daily batch worked on another day than its own (a day off's, done ahead; one opened ahead on Recurring): that day. */
   workDay?: string | null;
   createdAt: Date;
+  /**
+   * Whose VO it is, for a Stories video: Ash's, or a narrator's (Narration).
+   * Null for anything else, and when the row wasn't read with it.
+   */
+  voOwner?: "ash" | "narrator" | null;
+  /** Where a narrator's VO is along the way, once it has a row in vo_assignments. */
+  voState?: VoState | null;
+  /** The narrator it's with, by name, when it is with one. */
+  voNarrator?: string | null;
 }
 
 /**
@@ -343,9 +353,10 @@ export async function setDayOff(day: string, on: boolean): Promise<void> {
 }
 
 /** Open work due on a day as set (its own deadline, before any day off moves it): what a day off has to spread. */
+/** Ash's work due on a day (not a narrator's VO): what a day off spreads. */
 export async function dueOnDay(day: string): Promise<StoredRecord[]> {
   const { rows } = await pool.query<Row>(
-    `${SELECT} WHERE status = 'open' AND batch_no IS NULL AND paused_at IS NULL
+    `${SELECT} WHERE status = 'open' AND batch_no IS NULL AND paused_at IS NULL AND ${voOwnerSql()} IS DISTINCT FROM 'narrator'
        AND (${SET_DUE} AT TIME ZONE '${ORG_TZ}')::date = $1::date`,
     [day],
   );
@@ -511,6 +522,18 @@ export async function updateFiling(
 }
 
 export async function setStatus(id: number, status: Status): Promise<void> {
+  // A narrator's VO cleared or taken off stays the narrators' in the history,
+  // even with nobody on it yet (vo_owner would otherwise read a finished
+  // video with no row as Ash's).
+  if (status !== "open") {
+    await pool.query(
+      `INSERT INTO vo_assignments (record_id, override)
+       SELECT id, 'delegated' FROM records WHERE id = $1 AND status = 'open' AND ${voOwnerSql()} = 'narrator'
+       ON CONFLICT (record_id) DO UPDATE SET override = 'delegated', updated_at = now()
+         WHERE vo_assignments.override IS NULL AND vo_assignments.narrator_id IS NULL`,
+      [id],
+    );
+  }
   // A batch cleared by its tick is all its uploads done; one reopened from
   // cleared starts its count again rather than sitting at 5/5 but open.
   // Finishing a paused video un-pauses it: it's done, not waiting.
@@ -573,6 +596,9 @@ interface Row {
   off_from?: Date | null;
   work_day?: string | null;
   created_at: Date;
+  vo_owner?: string | null;
+  vo_state?: string | null;
+  vo_narrator?: string | null;
 }
 
 function hydrate(r: Row): StoredRecord {
@@ -613,6 +639,9 @@ function hydrate(r: Row): StoredRecord {
     offFrom: r.off_from ?? null,
     workDay: r.work_day ?? null,
     createdAt: r.created_at,
+    voOwner: r.vo_owner === "ash" || r.vo_owner === "narrator" ? r.vo_owner : null,
+    voState: (r.vo_state as VoState | null | undefined) ?? null,
+    voNarrator: r.vo_narrator ?? null,
   };
 }
 
@@ -621,7 +650,17 @@ function hydrate(r: Row): StoredRecord {
  * time on the last working day before it (off_adjusted, migration 020).
  * Recurring batches keep theirs — each is its own day's work.
  */
-const standing = (col: string) => `CASE WHEN batch_no IS NULL THEN off_placed(id, ${col}) ELSE ${col} END`;
+/**
+ * Whose VO a row is (migration 057): 'ash', 'narrator', or null for anything
+ * that isn't a Stories video's VO. `t` is the table's alias in the query, if it has one.
+ */
+export const voOwnerSql = (t = "") => {
+  const p = t ? `${t}.` : "";
+  return `vo_owner(${p}id, ${p}category, ${p}channel, ${p}status, ${p}kind, ${p}batch_no)`;
+};
+
+// Ash's days off move her own work's deadlines, never a narrator's VO (nor a daily batch).
+const standing = (col: string) => `CASE WHEN batch_no IS NULL AND ${voOwnerSql()} IS DISTINCT FROM 'narrator' THEN off_placed(id, ${col}) ELSE ${col} END`;
 
 /** The deadline as set: the voiceover time, then any other deadline, then the script's. */
 /** Unfinished daily batches stay from this day on; ones before it had already dropped off and stay gone. */
@@ -643,9 +682,22 @@ const COLUMNS = `id, kind, category, channel, code, title, tag, stage,
   ${standing("deadline")} AS deadline, word_count, assignee,
   version, links, brief, note, status, parsed_by, confidence, warnings,
   source_url, source_author, raw_content, batch_no, batch_target, batch_done, pinned_at, paused_at, no_script_at, uploaded_at,
-  CASE WHEN ${DUE} IS DISTINCT FROM ${SET_DUE} THEN ${SET_DUE} END AS off_from, to_char(work_day, 'YYYY-MM-DD') AS work_day, created_at`;
+  CASE WHEN ${DUE} IS DISTINCT FROM ${SET_DUE} THEN ${SET_DUE} END AS off_from, to_char(work_day, 'YYYY-MM-DD') AS work_day, created_at,
+  ${voOwnerSql()} AS vo_owner, vo_state(id) AS vo_state, vo_narrator(id) AS vo_narrator`;
 
 const SELECT = `SELECT ${COLUMNS} FROM records`;
+
+/**
+ * Every open Stories video — its VO is someone's to record — paused ones
+ * included, soonest VO first: what Narration and its set-up look at.
+ */
+export async function openStoriesVideos(): Promise<StoredRecord[]> {
+  const { rows } = await pool.query<Row>(
+    `${SELECT} WHERE status = 'open' AND category = 'stories' AND batch_no IS NULL AND kind <> 'review'
+      ORDER BY ${DUE} ASC NULLS LAST, air_date ASC NULLS LAST, id ASC LIMIT 2000`,
+  );
+  return rows.map(hydrate);
+}
 
 /** Everything still open, newest first. */
 export async function listOpen(limit = 200): Promise<StoredRecord[]> {
@@ -756,7 +808,7 @@ export async function stats(zone: string): Promise<Stats> {
        COUNT(*) FILTER (WHERE status = 'open' AND ${LIVE} AND ${DUE} < now()) AS late,
        COUNT(*) FILTER (WHERE status = 'open' AND ${LIVE}
          AND (${DUE} AT TIME ZONE $1)::date = (now() AT TIME ZONE $1)::date) AS due_today,
-       COUNT(*) FILTER (WHERE status = 'open' AND ${LIVE} AND vo_due IS NOT NULL) AS vo,
+       COUNT(*) FILTER (WHERE status = 'open' AND ${LIVE} AND vo_due IS NOT NULL AND ${voOwnerSql()} IS DISTINCT FROM 'narrator') AS vo,
        COUNT(*) FILTER (WHERE status = 'done' AND done_at > now() - interval '7 days') AS shipped
      FROM records`,
     [zone],

@@ -762,7 +762,8 @@ export function renderWeek(
 function dayCard(r: StoredRecord, mode: CalendarMode): string {
   const ch = r.channel ? channelColour(r.channel) : null;
   const at = mode === "deadlines" ? r.voDue ?? r.deadline ?? r.scriptDue : r.voDue;
-  const label = r.kind === "review" ? "review" : r.voDue ? "VO" : r.deadline ? "due" : "script";
+  // A narrator's VO deadline is theirs, not Ash's: it says so.
+  const label = r.kind === "review" ? "review" : r.voDue ? (r.voOwner === "narrator" ? `VO · ${r.voNarrator ?? "narrator"}` : "VO") : r.deadline ? "due" : "script";
   const over = at && r.status === "open" && !r.batchNo && at.getTime() < Date.now();
 
   const bits: string[] = [];

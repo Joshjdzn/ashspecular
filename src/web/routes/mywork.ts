@@ -13,6 +13,7 @@ import { titleOnDay } from "../page.js";
 import { repeatTask, setTaskStatus } from "../../db/tasks.js";
 import { openMyDayBatches } from "../../jobs/batches.js";
 import { loadWork, shell } from "../shell.js";
+import { narrationCounts, toReview } from "../../db/narration.js";
 import type { FastifyInstance } from "fastify";
 
 // ── My Day, timers, the VO Queue, recording mode, forgotten work ──────
@@ -25,7 +26,7 @@ async function timeLog(range: LogRange, today: string, shown?: Set<string>) {
   const rows = hasDatabase ? await loggedBetween(from, to).catch(() => []) : [];
   const entries: LoggedEntry[] = [];
   for (const r of rows) {
-    const type = r.taskId ? "task" : typeOf({ kind: r.kind, batchNo: r.batchNo, channel: r.channel, category: r.category } as StoredRecord);
+    const type = r.taskId ? "task" : typeOf({ kind: r.kind, batchNo: r.batchNo, channel: r.channel, category: r.category, status: r.status, voOwner: r.voOwner, voState: r.voState } as StoredRecord);
     if (!type || (shown && !shown.has(type))) continue;
     const title = r.batchNo && r.channel ? r.channel : r.title ?? r.code ?? "(untitled)";
     entries.push({ start: r.start, end: r.end, type, title });
@@ -85,8 +86,10 @@ export function registerMyWork(app: FastifyInstance): void {
     const ended = hasDatabase ? await getDayEnd() : null;
     const workday = workdayOf(now, ended);
     const today = workday.day;
-    const [s, loaded, tracked] = await Promise.all([
+    const [s, loaded, tracked, narration, review] = await Promise.all([
       shell("myday"), loadWork(now, { today, since: workday.startedAt }), hasDatabase ? minutesSince(workday.startedAt) : Promise.resolve(0),
+      hasDatabase ? narrationCounts().catch(() => null) : Promise.resolve(null),
+      hasDatabase ? toReview().catch((err) => (console.error("[my day] couldn't read the VOs to review:", err), [])) : Promise.resolve([]),
     ]);
     const days = nextDays(7, now, today);
     const offs = new Set(s.daysOff ?? []);
@@ -100,18 +103,20 @@ export function registerMyWork(app: FastifyInstance): void {
     const all = [...work.items, ...projected];
     const budget = [15, 30, 60, 120].includes(Number(request.query.budget)) ? Number(request.query.budget) : null;
     const asked = request.query.next !== undefined;
-    const required = work.items.filter((i) => isRequired(i, today)).sort((a, b) => (a.due?.getTime() ?? Infinity) - (b.due?.getTime() ?? Infinity));
+    // A narrator's submission waits on Ash now, past midnight too: it's in To review, never Do ahead.
+    const reviewing = (i: (typeof work.items)[number]) => i.type === "narration" && i.record?.status === "open";
+    const required = work.items.filter((i) => isRequired(i, today) || reviewing(i)).sort((a, b) => (a.due?.getTime() ?? Infinity) - (b.due?.getTime() ?? Infinity));
     const vos = work.items.filter((i) => isVo(i.type));
     return reply.type("text/html").send(
       renderMyDay(s, {
         now, today, workday, lastEnd: ended, required, removed: await removedNote(request.query.removed),
         // Still on the day before past midnight: the next day's batches (opened by the clock) wait for End my day.
-        ahead: doAhead(work.items.filter((i) => !(workday.carried && i.record?.batchNo && i.airDate && i.airDate > today)), now, 10, today),
+        ahead: doAhead(work.items.filter((i) => !reviewing(i) && !(workday.carried && i.record?.batchNo && i.airDate && i.airDate > today)), now, 10, today),
         done: work.doneItems,
         loads: dayLoads(all, days, today), trackedToday: tracked, running: work.timer,
         focus: asked ? whatNext(work.items, now, budget, today) : null, budget, asked,
         voLeft: { n: vos.length, minutes: vos.reduce((n, i) => n + remaining(i), 0) },
-        hidden, exploded,
+        hidden, exploded, narration, review: shown.has("narration") ? review : [],
         log: { range: logRange, days: await timeLog(logRange, workday.calendar, shown), daysOff: s.daysOff ?? [] },
       }),
     );
@@ -200,6 +205,8 @@ export function registerMyWork(app: FastifyInstance): void {
       await setTaskStatus(id, true);
       await repeatTask(id, repeatToday(workdayOf(new Date(), await getDayEnd())));
     } else if (hasDatabase && id) {
+      // A narrator's VO is finished by approving it, on its own page, never by ✓.
+      if ((await getRecord(id))?.voOwner === "narrator") return reply.redirect(`/r/${id}#narration`);
       const running = await runningTimer();
       if (running?.recordId === id) await stopTimer();
       await setStatus(id, "done");
@@ -235,7 +242,7 @@ export function registerMyWork(app: FastifyInstance): void {
   });
   app.post<{ Body: { id?: string; skip?: string } }>("/vo/record/done", async (request, reply) => {
     const id = Number(request.body?.id);
-    if (hasDatabase && id) {
+    if (hasDatabase && id && (await getRecord(id))?.voOwner !== "narrator") {
       await stopTimer();
       await setStatus(id, "done");
     }
