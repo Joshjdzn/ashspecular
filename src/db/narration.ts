@@ -7,12 +7,17 @@
  * stay exactly as they are. Who records its VO lives beside it.
  */
 import { inTransaction, pool, type Db } from "./pool.js";
-import { getRecord, openStoriesVideos, voOwnerSql, type StoredRecord } from "./records.js";
+import { getRecord, openStoriesVideos, setStatus, voOwnerSql, type StoredRecord } from "./records.js";
 import { minutesSpent, runningTimer, stopTimer } from "./timers.js";
 import { CHANNELS, type Channel } from "../catalog.js";
 import {
-  KEEP_PERSONAL, TO_DELEGATE, findPiece, isDoomVsViltrumites, planSetup, type NarrationMode, type Override, type SetupRow,
+  KEEP_PERSONAL, TO_DELEGATE, VO_STATE_LABEL, autoNarratorFor, canAutoAssign, canStep, findPiece, isDoomVsViltrumites, planSetup,
+  type NarrationMode, type NarratorStage, type Override, type SetupRow, type VoState, type VoStep,
 } from "../narration/rules.js";
+import { ORG_TZ, dateIn } from "../parse/derive.js";
+import { computePay, type PayModelId, type PayParams } from "../finance/pay.js";
+import { fmtMoney } from "../finance/money.js";
+import { readMinutes } from "../web/work.js";
 
 export interface ChannelNarration {
   channel: string;
@@ -207,7 +212,7 @@ export async function narrationCounts(): Promise<NarrationCounts> {
        COUNT(*) FILTER (WHERE narrator_id IS NULL AND due >= now() AND due < now() + make_interval(days => $1)) AS soon,
        COUNT(*) FILTER (WHERE narrator_id IS NULL) AS unassigned,
        COUNT(*) FILTER (WHERE narrator_id IS NOT NULL AND state IN ('assigned', 'recording', 'revisions')) AS progress
-     FROM (SELECT off_placed(r.id, r.vo_due) AS due, a.state, a.narrator_id
+     FROM (SELECT r.vo_due AS due, a.state, a.narrator_id
              FROM records r LEFT JOIN vo_assignments a ON a.record_id = r.id
             WHERE r.status = 'open' AND r.paused_at IS NULL AND ${voOwnerSql("r")} = 'narrator') x`,
     [UNASSIGNED_SOON_DAYS],
@@ -379,4 +384,394 @@ export async function applySetup(choice: { pieceId?: string | null; doomId?: num
   });
   await stopTimerOnNarratorVo();
   return (await getSetup())!;
+}
+
+// ── narrators (Phase 2) ─────────────────────────────────────────────────────
+
+/** A narrator: a person on Finance's People list (name, notes, active, pay) with what narration needs on top. */
+export interface Narrator {
+  id: number;
+  name: string;
+  /** Active in Finance's People. */
+  active: boolean;
+  stage: NarratorStage;
+  contact: string;
+  /** How they're credited in the pinned comment; empty: their name. */
+  credit: string;
+  turnaroundDays: number | null;
+  availability: string;
+  notes: string;
+  /** Channels they're the primary or backup narrator for. */
+  primaryOf: string[];
+  backupOf: string[];
+  /** Their VOs not approved yet, and approved ever. */
+  open: number;
+  approved: number;
+}
+
+export async function listNarrators(): Promise<Narrator[]> {
+  const { rows } = await pool.query(
+    `SELECT p.id, p.name, p.active, p.notes, n.stage, n.contact, n.credit, n.turnaround_days, n.availability,
+       COALESCE((SELECT array_agg(channel ORDER BY channel) FROM channel_narration c WHERE c.primary_id = p.id), '{}') AS primary_of,
+       COALESCE((SELECT array_agg(channel ORDER BY channel) FROM channel_narration c WHERE c.backup_id = p.id), '{}') AS backup_of,
+       (SELECT count(*) FROM vo_assignments a JOIN records r ON r.id = a.record_id
+         WHERE a.narrator_id = p.id AND a.state <> 'approved' AND r.status = 'open')::int AS open,
+       (SELECT count(*) FROM vo_assignments a WHERE a.narrator_id = p.id AND a.state = 'approved')::int AS approved
+     FROM narrator_profiles n JOIN fin_people p ON p.id = n.person_id
+     ORDER BY NOT p.active, n.stage = 'inactive', p.name`,
+  );
+  return rows.map((r) => ({
+    id: Number(r.id), name: r.name, active: Boolean(r.active), stage: r.stage as NarratorStage, contact: r.contact, credit: r.credit ?? "",
+    turnaroundDays: r.turnaround_days === null ? null : Number(r.turnaround_days), availability: r.availability, notes: r.notes ?? "",
+    primaryOf: r.primary_of ?? [], backupOf: r.backup_of ?? [], open: Number(r.open), approved: Number(r.approved),
+  }));
+}
+
+/**
+ * A narrator, from someone already on Finance's People list or a new person
+ * added there (role Narrator). Returns their person id. One already a narrator stays as they are.
+ */
+export async function addNarrator(input: { personId?: number | null; name?: string }): Promise<number | null> {
+  return inTransaction(async (db) => {
+    let id = input.personId ?? null;
+    if (id) {
+      const { rows } = await db.query("SELECT id FROM fin_people WHERE id = $1", [id]);
+      if (!rows[0]) return null;
+    } else {
+      const name = (input.name ?? "").trim().slice(0, 80);
+      if (!name) return null;
+      const { rows } = await db.query("INSERT INTO fin_people (name, role, notes, active) VALUES ($1, 'Narrator', '', true) RETURNING id", [name]);
+      id = Number(rows[0].id);
+    }
+    await db.query("INSERT INTO narrator_profiles (person_id) VALUES ($1) ON CONFLICT (person_id) DO NOTHING", [id]);
+    return id;
+  });
+}
+
+export async function saveNarratorProfile(
+  personId: number,
+  p: { stage: NarratorStage; contact: string; credit: string; turnaroundDays: number | null; availability: string },
+): Promise<void> {
+  await pool.query(
+    `UPDATE narrator_profiles SET stage = $2, contact = $3, credit = $4, turnaround_days = $5, availability = $6, updated_at = now() WHERE person_id = $1`,
+    [personId, p.stage, p.contact.slice(0, 200), p.credit.slice(0, 120), p.turnaroundDays, p.availability.slice(0, 300)],
+  );
+  // A narrator who can't take VOs any more stops being given them; anything they have stays theirs.
+  await autoAssign();
+}
+
+/** Each narrator's stage and whether they're active: what auto-assigning checks. */
+async function narratorStates(db: Db = pool): Promise<Map<number, { stage: NarratorStage; active: boolean }>> {
+  const { rows } = await db.query("SELECT n.person_id, n.stage, p.active FROM narrator_profiles n JOIN fin_people p ON p.id = n.person_id");
+  return new Map(rows.map((r) => [Number(r.person_id), { stage: r.stage as NarratorStage, active: Boolean(r.active) }]));
+}
+
+/** A channel's primary and backup narrators. Changing the primary takes back its activation: a new narrator is confirmed afresh. */
+export async function setChannelNarrators(channel: string, primaryId: number | null, backupId: number | null): Promise<void> {
+  const narrators = await narratorStates();
+  const ok = (id: number | null) => (id && narrators.has(id) ? id : null);
+  const primary = ok(primaryId);
+  const backup = ok(backupId) === primary ? null : ok(backupId);
+  await pool.query(
+    `INSERT INTO channel_narration (channel, mode, primary_id, backup_id) VALUES ($1, 'delegated', $2, $3)
+     ON CONFLICT (channel) DO UPDATE SET primary_id = $2, backup_id = $3,
+       activated_at = CASE WHEN channel_narration.primary_id IS NOT DISTINCT FROM $2 THEN channel_narration.activated_at END, updated_at = now()`,
+    [channel, primary, backup],
+  );
+}
+
+/** A channel's narrator confirmed: from now on its new VOs go to them by themselves (see autoNarratorFor). */
+export async function activateChannel(channel: string, on: boolean): Promise<{ ok: boolean; why?: string }> {
+  const [settings, narrators] = await Promise.all([listChannelNarration(), narratorStates()]);
+  const ch = settings.get(channel);
+  if (on) {
+    if (ch?.mode !== "delegated") return { ok: false, why: `${channel} isn't delegated.` };
+    if (!ch.primaryId) return { ok: false, why: `Pick ${channel}'s narrator first.` };
+    if (!canAutoAssign(narrators.get(ch.primaryId))) return { ok: false, why: "Its narrator isn't confirmed yet: set their stage to Active narrator, and make sure they're active in Finance." };
+  }
+  await pool.query("UPDATE channel_narration SET activated_at = CASE WHEN $2 THEN COALESCE(activated_at, now()) END, updated_at = now() WHERE channel = $1", [channel, on]);
+  if (on) await autoAssign();
+  return { ok: true };
+}
+
+// ── a narrator's VO, step by step ───────────────────────────────────────────
+
+export interface Assignment {
+  recordId: number;
+  narratorId: number | null;
+  state: VoState;
+  trial: boolean;
+  scriptOkAt: Date | null;
+  assignedAt: Date | null;
+  submittedAt: Date | null;
+  approvedAt: Date | null;
+  submissionUrl: string | null;
+  compensationCents: number | null;
+  revisionNotes: string;
+  expenseId: number | null;
+  commentPinnedAt: Date | null;
+}
+
+const assignmentOf = (r: Record<string, unknown>): Assignment => ({
+  recordId: Number(r.record_id), narratorId: r.narrator_id === null ? null : Number(r.narrator_id), state: r.state as VoState, trial: Boolean(r.trial),
+  scriptOkAt: (r.script_ok_at as Date) ?? null, assignedAt: (r.assigned_at as Date) ?? null, submittedAt: (r.submitted_at as Date) ?? null,
+  approvedAt: (r.approved_at as Date) ?? null, submissionUrl: (r.submission_url as string) ?? null,
+  compensationCents: r.compensation_cents === null || r.compensation_cents === undefined ? null : Number(r.compensation_cents),
+  revisionNotes: (r.revision_notes as string) ?? "", expenseId: r.expense_id === null || r.expense_id === undefined ? null : Number(r.expense_id),
+  commentPinnedAt: (r.comment_pinned_at as Date) ?? null,
+});
+
+export async function getAssignment(recordId: number, db: Db = pool): Promise<Assignment | null> {
+  const { rows } = await db.query("SELECT * FROM vo_assignments WHERE record_id = $1", [recordId]);
+  return rows[0] ? assignmentOf(rows[0]) : null;
+}
+
+/** Every assignment on these videos, by id. */
+export async function assignmentsFor(ids: number[]): Promise<Map<number, Assignment>> {
+  if (!ids.length) return new Map();
+  const { rows } = await pool.query("SELECT * FROM vo_assignments WHERE record_id = ANY($1::bigint[])", [ids]);
+  return new Map(rows.map((r) => [Number(r.record_id), assignmentOf(r)]));
+}
+
+/**
+ * What a VO pays the narrator, worked out from their pay model in force
+ * today (Finance → People): per video, or per minute of its script read
+ * aloud. Null when the model can't say (Manual, none set): it's entered by
+ * hand when the VO is approved.
+ */
+async function payFor(narratorId: number, r: StoredRecord, today: string): Promise<{ cents: number | null; explain: string; model: unknown }> {
+  const { rows } = await pool.query(
+    `SELECT model, params, to_char(effective_from, 'YYYY-MM-DD') AS effective_from FROM fin_pay_models
+      WHERE person_id = $1 AND effective_from <= $2::date ORDER BY effective_from DESC, id DESC LIMIT 1`,
+    [narratorId, today],
+  );
+  const m = rows[0] ? { model: rows[0].model as PayModelId, params: rows[0].params as PayParams, effectiveFrom: rows[0].effective_from as string } : null;
+  const earned = computePay(m, { videos: 1, minutes: readMinutes(r.wordCount) });
+  return { cents: earned.cents, explain: earned.explain, model: m ? { ...m, explain: earned.explain } : null };
+}
+
+type StepResult = { ok: true; note?: string } | { ok: false; why: string };
+
+/** A step on a narrator's VO, checked against its state, in one transaction with a line in its history. */
+async function step(
+  recordId: number,
+  s: VoStep,
+  run: (db: Db, a: Assignment | null, r: StoredRecord) => Promise<{ to?: VoState; narratorId?: number | null; note: string } | { error: string }>,
+): Promise<StepResult> {
+  const r = await getRecord(recordId);
+  if (!r || r.voOwner !== "narrator") return { ok: false, why: "That isn't a narrator's VO." };
+  let out: StepResult = { ok: true };
+  await inTransaction(async (db) => {
+    // Locked, so two clicks can't both pay: the second waits and finds it approved.
+    await db.query("INSERT INTO vo_assignments (record_id) VALUES ($1) ON CONFLICT DO NOTHING", [recordId]);
+    const { rows } = await db.query("SELECT * FROM vo_assignments WHERE record_id = $1 FOR UPDATE", [recordId]);
+    const a = assignmentOf(rows[0]);
+    if (!canStep(a.state, s)) {
+      out = { ok: false, why: `It's ${VO_STATE_LABEL[a.state].toLowerCase()}, so that can't be done now.` };
+      return;
+    }
+    const res = await run(db, a, r);
+    if ("error" in res) {
+      out = { ok: false, why: res.error };
+      return;
+    }
+    if (res.to) await db.query("UPDATE vo_assignments SET state = $2, updated_at = now() WHERE record_id = $1", [recordId, res.to]);
+    await logEvent(db, recordId, { kind: s, from: a.state, to: res.to ?? a.state, narratorId: res.narratorId ?? a.narratorId, note: res.note });
+    out = { ok: true, note: res.note };
+  });
+  return out;
+}
+
+/**
+ * Give a narrator's VO to a narrator (or take it back: null). Its pay is
+ * fixed now, from their pay model today; a later rate change leaves it alone.
+ * A trial is paid like any other, but approving it never makes them a
+ * channel's own.
+ */
+export async function assignVo(recordId: number, narratorId: number | null, opts: { trial?: boolean; auto?: boolean } = {}): Promise<StepResult> {
+  if (narratorId === null) {
+    return step(recordId, "unassign", async (db) => {
+      await db.query(
+        `UPDATE vo_assignments SET narrator_id = NULL, assigned_at = NULL, compensation_cents = NULL, trial = false, submission_url = NULL WHERE record_id = $1`,
+        [recordId],
+      );
+      return { to: "unassigned", narratorId: null, note: "Taken back: nobody has it now" };
+    });
+  }
+  const narrators = await narratorStates();
+  if (!narrators.has(narratorId)) return { ok: false, why: "That person isn't a narrator." };
+  const r = await getRecord(recordId);
+  if (!r) return { ok: false, why: "That video isn't on the board." };
+  const pay = await payFor(narratorId, r, dateIn(ORG_TZ));
+  const { rows: who } = await pool.query("SELECT name FROM fin_people WHERE id = $1", [narratorId]);
+  return step(recordId, "assign", async (db, a) => {
+    if (a?.narratorId === narratorId && a.state !== "unassigned") return { error: `${who[0]?.name ?? "They"} already ${a.state === "revisions" ? "have it, for revisions" : "have it"}.` };
+    await db.query(
+      `UPDATE vo_assignments SET narrator_id = $2, assigned_at = now(), compensation_cents = $3, trial = $4, submission_url = NULL WHERE record_id = $1`,
+      [recordId, narratorId, pay.cents, Boolean(opts.trial)],
+    );
+    return {
+      to: a?.scriptOkAt ? "recording" : "assigned", narratorId,
+      note: `${opts.auto ? "Given by itself" : "Given"} to ${who[0]?.name ?? "a narrator"}${opts.trial ? " as a paid trial" : ""}${pay.cents !== null ? ` · pays ${fmtMoney(pay.cents)} (${pay.explain})` : " · pay set when it's approved"}`,
+    };
+  });
+}
+
+/** The script approved for recording (or not after all): the narrator can record once it is. */
+export async function approveScript(recordId: number, on: boolean): Promise<StepResult> {
+  if (!on) {
+    return step(recordId, "unscript", async (db) => {
+      await db.query("UPDATE vo_assignments SET script_ok_at = NULL WHERE record_id = $1", [recordId]);
+      return { to: "assigned", note: "Script approval taken back" };
+    });
+  }
+  return step(recordId, "script", async (db) => {
+    await db.query("UPDATE vo_assignments SET script_ok_at = now() WHERE record_id = $1", [recordId]);
+    return { to: "recording", note: "Script approved for recording" };
+  });
+}
+
+/** The narrator's recording in, for review: a link to it. */
+export async function submitVo(recordId: number, url: string | null): Promise<StepResult> {
+  return step(recordId, "submit", async (db, a) => {
+    if (!a?.narratorId) return { error: "Give it to a narrator first." };
+    await db.query("UPDATE vo_assignments SET submitted_at = now(), submission_url = $2 WHERE record_id = $1", [recordId, url]);
+    return { to: "submitted", note: a.state === "revisions" ? "Resubmitted after revisions" : "Submitted for review" };
+  });
+}
+
+/** Back to the narrator with what to change. */
+export async function requestRevisions(recordId: number, notes: string): Promise<StepResult> {
+  return step(recordId, "revisions", async (db) => {
+    await db.query("UPDATE vo_assignments SET revision_notes = $2 WHERE record_id = $1", [recordId, notes.slice(0, 2000)]);
+    return { to: "revisions", note: `Revisions requested${notes ? `: ${notes.slice(0, 300)}` : ""}` };
+  });
+}
+
+/**
+ * Approve a submitted VO: the video's VO is done, and the narrator's pay is
+ * logged as one contractor expense on the video. Approving again after an
+ * undo reuses that expense, so a VO is never paid twice. `amountCents`
+ * overrides the pay fixed when it was assigned (and is needed when none was).
+ */
+export async function approveVo(recordId: number, amountCents: number | null): Promise<StepResult> {
+  const today = dateIn(ORG_TZ);
+  const res = await step(recordId, "approve", async (db, a, r) => {
+    if (!a?.narratorId) return { error: "Nobody has it: give it to a narrator first." };
+    const pay = amountCents ?? a.compensationCents;
+    if (pay === null) return { error: "Enter what it pays: their pay model can't work it out." };
+    const { rows: people } = await db.query("SELECT name FROM fin_people WHERE id = $1", [a.narratorId]);
+    const name = people[0]?.name ?? "Narrator";
+    let expenseId = a.expenseId;
+    if (expenseId) {
+      const { rows } = await db.query("SELECT status FROM fin_expenses WHERE id = $1", [expenseId]);
+      if (!rows[0]) expenseId = null;
+      // Still owed: a new amount is the amount; one already paid stays as it was.
+      else if (rows[0].status === "unpaid") await db.query("UPDATE fin_expenses SET amount_cents = $2, updated_at = now() WHERE id = $1", [expenseId, pay]);
+    }
+    if (!expenseId) {
+      const snap = await payFor(a.narratorId, r, today);
+      const { rows: co } = await db.query("SELECT company_id FROM fin_channel_companies WHERE channel = $1", [r.channel]);
+      const { rows } = await db.query(
+        `INSERT INTO fin_expenses (amount_cents, date, payee, person_id, type, company_id, record_id, status, units_videos, units_minutes, calculated_cents, pay_snapshot, notes)
+         VALUES ($1, $2::date, $3, $4, 'contractor', $5, $6, 'unpaid', 1, $7, $8, $9, $10) RETURNING id`,
+        [pay, today, name, a.narratorId, co[0]?.company_id ?? null, recordId, readMinutes(r.wordCount), a.compensationCents, snap.model ? JSON.stringify(snap.model) : null,
+          `VO: ${(r.title ?? r.code ?? "").slice(0, 200)}${a.trial ? " (paid trial)" : ""}`],
+      );
+      expenseId = Number(rows[0].id);
+      if (r.channel) await db.query("INSERT INTO fin_expense_splits (expense_id, channel, weight) VALUES ($1, $2, 1) ON CONFLICT DO NOTHING", [expenseId, r.channel]);
+    }
+    await db.query("UPDATE vo_assignments SET approved_at = now(), expense_id = $2, compensation_cents = $3 WHERE record_id = $1", [recordId, expenseId, pay]);
+    return { to: "approved", note: `Approved · ${fmtMoney(pay)} to ${name}${a.expenseId === expenseId && a.expenseId ? " (the same expense as before)" : ""}` };
+  });
+  // The VO is recorded: the video's VO work is done, as ✓ does for one of Ash's.
+  if (res.ok) await setStatus(recordId, "done");
+  return res;
+}
+
+/**
+ * Take an approval back: the VO is submitted again, the video open. Its
+ * expense goes if it's still owed; one already paid stays (money left) and
+ * is the one used if it's approved again.
+ */
+export async function unapproveVo(recordId: number): Promise<StepResult> {
+  const r = await getRecord(recordId);
+  if (r?.status === "done") await setStatus(recordId, "open");
+  const res = await step(recordId, "unapprove", async (db, a) => {
+    let note = "Approval undone";
+    if (a?.expenseId) {
+      const { rows } = await db.query("SELECT status FROM fin_expenses WHERE id = $1", [a.expenseId]);
+      if (rows[0]?.status === "unpaid") {
+        await db.query("UPDATE vo_assignments SET expense_id = NULL WHERE record_id = $1", [recordId]);
+        await db.query("DELETE FROM fin_expenses WHERE id = $1", [a.expenseId]);
+        note += " · its unpaid expense removed";
+      } else if (rows[0]) note += " · its expense was already paid, so it stays";
+    }
+    await db.query("UPDATE vo_assignments SET approved_at = NULL WHERE record_id = $1", [recordId]);
+    return { to: "submitted", note };
+  });
+  if (!res.ok && r?.status === "done") await setStatus(recordId, "done");
+  return res;
+}
+
+/** The narrator credit comment posted and pinned on the uploaded video (or not after all). */
+export async function setCommentPinned(recordId: number, on: boolean): Promise<void> {
+  await inTransaction(async (db) => {
+    await db.query("UPDATE vo_assignments SET comment_pinned_at = CASE WHEN $2 THEN COALESCE(comment_pinned_at, now()) END, updated_at = now() WHERE record_id = $1", [recordId, on]);
+    await logEvent(db, recordId, { kind: "comment", note: on ? "Credit comment posted and pinned" : "Credit comment unmarked" });
+  });
+}
+
+/**
+ * Give every waiting VO on an activated channel to its narrator (see
+ * autoNarratorFor): run when a channel is activated, a narrator's stage
+ * changes, and on a schedule for new videos. Returns how many it gave.
+ */
+export async function autoAssign(): Promise<number> {
+  const [settings, narrators] = await Promise.all([listChannelNarration(), narratorStates()]);
+  let given = 0;
+  for (const ch of settings.values()) {
+    const to = autoNarratorFor(ch, narrators);
+    if (!to) continue;
+    const { rows } = await pool.query(
+      `SELECT r.id FROM records r LEFT JOIN vo_assignments a ON a.record_id = r.id
+        WHERE r.channel = $1 AND r.status = 'open' AND r.paused_at IS NULL AND ${voOwnerSql("r")} = 'narrator'
+          AND a.narrator_id IS NULL AND COALESCE(a.state, 'unassigned') = 'unassigned'`,
+      [ch.channel],
+    );
+    for (const r of rows) if ((await assignVo(Number(r.id), to, { auto: true })).ok) given += 1;
+  }
+  return given;
+}
+
+// ── what the pages list ─────────────────────────────────────────────────────
+
+/** Narrators' VOs submitted and waiting for Ash, oldest first: My Day's "To review". */
+export async function toReview(): Promise<Array<{ record: StoredRecord; a: Assignment }>> {
+  const { rows } = await pool.query("SELECT record_id FROM vo_assignments WHERE state = 'submitted' ORDER BY submitted_at NULLS LAST");
+  const out: Array<{ record: StoredRecord; a: Assignment }> = [];
+  for (const row of rows) {
+    const record = await getRecord(Number(row.record_id));
+    const a = await getAssignment(Number(row.record_id));
+    if (record && a && record.status === "open" && record.voOwner === "narrator") out.push({ record, a });
+  }
+  return out;
+}
+
+/** Approved narrators' VOs whose video is up (or its air day has come) with the credit comment not pinned yet. */
+export async function commentsToPin(today: string): Promise<Array<{ record: StoredRecord; narrator: string; credit: string }>> {
+  const { rows } = await pool.query(
+    `SELECT a.record_id, p.name, COALESCE(n.credit, '') AS credit FROM vo_assignments a
+       JOIN records r ON r.id = a.record_id JOIN fin_people p ON p.id = a.narrator_id LEFT JOIN narrator_profiles n ON n.person_id = a.narrator_id
+      WHERE a.state = 'approved' AND a.comment_pinned_at IS NULL AND r.status <> 'removed'
+        AND (r.uploaded_at IS NOT NULL OR (r.air_date IS NOT NULL AND r.air_date <= $1::date))
+      ORDER BY r.air_date NULLS LAST`,
+    [today],
+  );
+  const out: Array<{ record: StoredRecord; narrator: string; credit: string }> = [];
+  for (const row of rows) {
+    const record = await getRecord(Number(row.record_id));
+    if (record) out.push({ record, narrator: row.name, credit: row.credit });
+  }
+  return out;
 }

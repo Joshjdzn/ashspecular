@@ -55,7 +55,9 @@ export function registerRecurring(app: FastifyInstance): void {
   // idempotent, so a morning run later finds these and leaves them alone —
   // cleared ones included — and a partly open day gets only what it lacks.
   app.post<{ Body: { day?: string; days?: string; through?: string } }>("/recurring/ahead", async (request, reply) => {
-    const first = tomorrow();
+    // The first day ahead is the day after My Day's, as the page shows it (past midnight, still today's).
+    const w = workdayOf(new Date(), hasDatabase ? await getDayEnd() : null);
+    const first = w.carried || w.ahead ? shiftDate(w.day, 1) : tomorrow();
     const body = request.body ?? {};
     const day = safeDate(body.day);
     const through = safeDate(body.through);
@@ -86,7 +88,7 @@ export function registerRecurring(app: FastifyInstance): void {
     }
     // Opened ahead to work on now: they join today's My Day as new batches, with the
     // repeating tasks that fall on those days (each that day's occurrence, done today).
-    const myDay = workdayOf(new Date(), hasDatabase ? await getDayEnd() : null).day;
+    const myDay = w.day;
     await bringAhead(opened, myDay);
     await openTasksAhead(days.filter((d) => d > myDay), myDay).catch((err) => console.error("[recurring] couldn't open the repeating tasks ahead:", err));
     return reply.redirect(`/recurring?day=${show}`);

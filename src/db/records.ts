@@ -353,9 +353,10 @@ export async function setDayOff(day: string, on: boolean): Promise<void> {
 }
 
 /** Open work due on a day as set (its own deadline, before any day off moves it): what a day off has to spread. */
+/** Ash's work due on a day (not a narrator's VO): what a day off spreads. */
 export async function dueOnDay(day: string): Promise<StoredRecord[]> {
   const { rows } = await pool.query<Row>(
-    `${SELECT} WHERE status = 'open' AND batch_no IS NULL AND paused_at IS NULL
+    `${SELECT} WHERE status = 'open' AND batch_no IS NULL AND paused_at IS NULL AND ${voOwnerSql()} IS DISTINCT FROM 'narrator'
        AND (${SET_DUE} AT TIME ZONE '${ORG_TZ}')::date = $1::date`,
     [day],
   );
@@ -649,7 +650,17 @@ function hydrate(r: Row): StoredRecord {
  * time on the last working day before it (off_adjusted, migration 020).
  * Recurring batches keep theirs — each is its own day's work.
  */
-const standing = (col: string) => `CASE WHEN batch_no IS NULL THEN off_placed(id, ${col}) ELSE ${col} END`;
+/**
+ * Whose VO a row is (migration 057): 'ash', 'narrator', or null for anything
+ * that isn't a Stories video's VO. `t` is the table's alias in the query, if it has one.
+ */
+export const voOwnerSql = (t = "") => {
+  const p = t ? `${t}.` : "";
+  return `vo_owner(${p}id, ${p}category, ${p}channel, ${p}status, ${p}kind, ${p}batch_no)`;
+};
+
+// Ash's days off move her own work's deadlines, never a narrator's VO (nor a daily batch).
+const standing = (col: string) => `CASE WHEN batch_no IS NULL AND ${voOwnerSql()} IS DISTINCT FROM 'narrator' THEN off_placed(id, ${col}) ELSE ${col} END`;
 
 /** The deadline as set: the voiceover time, then any other deadline, then the script's. */
 /** Unfinished daily batches stay from this day on; ones before it had already dropped off and stay gone. */
@@ -664,15 +675,6 @@ const SET_DUE = "COALESCE(vo_due, deadline, script_due)";
  * counts can never disagree.
  */
 const DUE = `(${standing(SET_DUE)})`;
-
-/**
- * Whose VO a row is (migration 057): 'ash', 'narrator', or null for anything
- * that isn't a Stories video's VO. `t` is the table's alias in the query, if it has one.
- */
-export const voOwnerSql = (t = "") => {
-  const p = t ? `${t}.` : "";
-  return `vo_owner(${p}id, ${p}category, ${p}channel, ${p}status, ${p}kind, ${p}batch_no)`;
-};
 
 /** Every column a record is read with; its deadlines as they stand. */
 const COLUMNS = `id, kind, category, channel, code, title, tag, stage,

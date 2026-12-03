@@ -168,3 +168,52 @@ export function planSetup(videos: SetupVideo[], delegated: Set<string>, exceptio
       return { video: v, action: "delegate", why: "not started — goes to the narrators" };
     });
 }
+
+// ── the workflow (Phase 2) ──────────────────────────────────────────────────
+
+/**
+ * What can happen to a narrator's VO from each state. Ash drives every step
+ * until narrators have their own access: she approves the script for
+ * recording, records the narrator's submission, then approves it or asks
+ * for revisions. Approving pays (one expense) and finishes the video's VO.
+ */
+export type VoStep = "assign" | "unassign" | "script" | "unscript" | "submit" | "revisions" | "approve" | "unapprove";
+
+export const VO_STEPS: Record<VoStep, readonly VoState[]> = {
+  assign: ["unassigned", "assigned", "recording", "revisions"],
+  unassign: ["assigned", "recording", "revisions"],
+  // The script approved for recording: received isn't the same as ready.
+  script: ["assigned"],
+  unscript: ["recording"],
+  submit: ["assigned", "recording", "revisions"],
+  revisions: ["submitted"],
+  approve: ["submitted"],
+  unapprove: ["approved"],
+};
+
+export const canStep = (state: VoState | null | undefined, step: VoStep) => VO_STEPS[step].includes(state ?? "unassigned");
+
+/** Whether a narrator is given a channel's VOs by themselves: confirmed (Active narrator) and active in Finance's People. */
+export function canAutoAssign(n: { stage: NarratorStage; active: boolean } | null | undefined): boolean {
+  return Boolean(n && n.active && n.stage === "active");
+}
+
+/**
+ * Who a channel's new VOs go to by themselves: its primary narrator, or its
+ * backup while the primary can't take them — and only once the channel was
+ * activated (its narrator confirmed for it). Null: they wait for a narrator.
+ */
+export function autoNarratorFor(
+  ch: { mode: NarrationMode; primaryId: number | null; backupId: number | null; activatedAt: Date | null } | null | undefined,
+  narrators: Map<number, { stage: NarratorStage; active: boolean }>,
+): number | null {
+  if (!ch || ch.mode !== "delegated" || !ch.activatedAt) return null;
+  if (ch.primaryId && canAutoAssign(narrators.get(ch.primaryId))) return ch.primaryId;
+  if (ch.backupId && canAutoAssign(narrators.get(ch.backupId))) return ch.backupId;
+  return null;
+}
+
+/** The pinned comment crediting a narrator: their credit ("@handle") or their name. */
+export function creditComment(name: string, credit: string): string {
+  return `🎙️ Narrated by ${credit.trim() || name}`;
+}

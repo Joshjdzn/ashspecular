@@ -25,11 +25,14 @@ interface LateRow {
   narrator: string | null;
 }
 
+/** A deadline as it stands: Ash's days off move hers, never a narrator's VO. */
+const standingDue = `CASE WHEN ${voOwnerSql("r")} = 'narrator' THEN COALESCE(r.vo_due, r.deadline, r.script_due) ELSE off_placed(r.id, COALESCE(r.vo_due, r.deadline, r.script_due)) END`;
+
 /** Records past their time that nobody has been told about yet. */
 export async function unNudged(): Promise<LateRow[]> {
   const { rows } = await pool.query<LateRow>(
     `SELECT r.id, r.code, r.title, r.channel,
-            off_placed(r.id, COALESCE(r.vo_due, r.deadline, r.script_due)) AS due,
+            ${standingDue} AS due,
             CASE WHEN ${voOwnerSql("r")} = 'narrator' THEN COALESCE(p.name, '') END AS narrator
      FROM records r
      LEFT JOIN nudges n ON n.record_id = r.id
@@ -38,7 +41,7 @@ export async function unNudged(): Promise<LateRow[]> {
      WHERE r.status = 'open' AND r.paused_at IS NULL
        AND r.batch_no IS NULL
        AND n.record_id IS NULL
-       AND off_placed(r.id, COALESCE(r.vo_due, r.deadline, r.script_due)) < now()
+       AND ${standingDue} < now()
      ORDER BY due ASC
      LIMIT 10`,
   );
