@@ -13,6 +13,7 @@ import { titleOnDay } from "../page.js";
 import { repeatTask, setTaskStatus } from "../../db/tasks.js";
 import { openMyDayBatches } from "../../jobs/batches.js";
 import { loadWork, shell } from "../shell.js";
+import { narrationCounts } from "../../db/narration.js";
 import type { FastifyInstance } from "fastify";
 
 // ── My Day, timers, the VO Queue, recording mode, forgotten work ──────
@@ -25,7 +26,7 @@ async function timeLog(range: LogRange, today: string, shown?: Set<string>) {
   const rows = hasDatabase ? await loggedBetween(from, to).catch(() => []) : [];
   const entries: LoggedEntry[] = [];
   for (const r of rows) {
-    const type = r.taskId ? "task" : typeOf({ kind: r.kind, batchNo: r.batchNo, channel: r.channel, category: r.category } as StoredRecord);
+    const type = r.taskId ? "task" : typeOf({ kind: r.kind, batchNo: r.batchNo, channel: r.channel, category: r.category, status: r.status, voOwner: r.voOwner, voState: r.voState } as StoredRecord);
     if (!type || (shown && !shown.has(type))) continue;
     const title = r.batchNo && r.channel ? r.channel : r.title ?? r.code ?? "(untitled)";
     entries.push({ start: r.start, end: r.end, type, title });
@@ -85,8 +86,9 @@ export function registerMyWork(app: FastifyInstance): void {
     const ended = hasDatabase ? await getDayEnd() : null;
     const workday = workdayOf(now, ended);
     const today = workday.day;
-    const [s, loaded, tracked] = await Promise.all([
+    const [s, loaded, tracked, narration] = await Promise.all([
       shell("myday"), loadWork(now, { today, since: workday.startedAt }), hasDatabase ? minutesSince(workday.startedAt) : Promise.resolve(0),
+      hasDatabase ? narrationCounts().catch(() => null) : Promise.resolve(null),
     ]);
     const days = nextDays(7, now, today);
     const offs = new Set(s.daysOff ?? []);
@@ -111,7 +113,7 @@ export function registerMyWork(app: FastifyInstance): void {
         loads: dayLoads(all, days, today), trackedToday: tracked, running: work.timer,
         focus: asked ? whatNext(work.items, now, budget, today) : null, budget, asked,
         voLeft: { n: vos.length, minutes: vos.reduce((n, i) => n + remaining(i), 0) },
-        hidden, exploded,
+        hidden, exploded, narration,
         log: { range: logRange, days: await timeLog(logRange, workday.calendar, shown), daysOff: s.daysOff ?? [] },
       }),
     );
@@ -200,6 +202,8 @@ export function registerMyWork(app: FastifyInstance): void {
       await setTaskStatus(id, true);
       await repeatTask(id, repeatToday(workdayOf(new Date(), await getDayEnd())));
     } else if (hasDatabase && id) {
+      // A narrator's VO is finished by approving it, on its own page, never by ✓.
+      if ((await getRecord(id))?.voOwner === "narrator") return reply.redirect(`/r/${id}#narration`);
       const running = await runningTimer();
       if (running?.recordId === id) await stopTimer();
       await setStatus(id, "done");
@@ -235,7 +239,7 @@ export function registerMyWork(app: FastifyInstance): void {
   });
   app.post<{ Body: { id?: string; skip?: string } }>("/vo/record/done", async (request, reply) => {
     const id = Number(request.body?.id);
-    if (hasDatabase && id) {
+    if (hasDatabase && id && (await getRecord(id))?.voOwner !== "narrator") {
       await stopTimer();
       await setStatus(id, "done");
     }

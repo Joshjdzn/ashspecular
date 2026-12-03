@@ -12,7 +12,7 @@ import { DEFAULT_THRESHOLDS } from "../finance/metrics.js";
 import { addMonths, monthEnd, monthStart, monthlyEquivalent, nextBill } from "../finance/money.js";
 import { modelOn, type PayModel, type PayModelId, type PayParams } from "../finance/pay.js";
 import { channelEstimate, typeEstimate, typeOf } from "../web/work.js";
-import type { StoredRecord } from "./records.js";
+import { voOwnerSql, type StoredRecord } from "./records.js";
 
 const D = (col: string, as = col) => `to_char(${col}, 'YYYY-MM-DD') AS ${as}`;
 const n = (v: unknown) => (v === null || v === undefined ? null : Number(v));
@@ -682,7 +682,8 @@ export async function loadFacts(months: string[], tz: string): Promise<Facts> {
       [from, to],
     ),
     pool.query(
-      `SELECT r.id, r.channel, r.category, r.kind, r.batch_no, to_char(r.done_at AT TIME ZONE $3, 'YYYY-MM') AS month, COALESCE(t.secs, 0) AS secs
+      `SELECT r.id, r.channel, r.category, r.kind, r.batch_no, r.status, ${voOwnerSql("r")} AS vo_owner, vo_state(r.id) AS vo_state,
+              to_char(r.done_at AT TIME ZONE $3, 'YYYY-MM') AS month, COALESCE(t.secs, 0) AS secs
          FROM records r
          LEFT JOIN (SELECT record_id, SUM(EXTRACT(EPOCH FROM (COALESCE(ended_at, now()) - started_at))) AS secs FROM time_entries WHERE record_id IS NOT NULL GROUP BY record_id) t
            ON t.record_id = r.id
@@ -724,7 +725,7 @@ export async function loadFacts(months: string[], tz: string): Promise<Facts> {
   for (const [month, byChannel] of viewCache.value) for (const [channel, v] of byChannel) if (v > 0) Object.assign(cell(channel, month), { views: v, viewsSource: "estimated" });
   for (const r of entered.rows) Object.assign(cell(r.channel, r.month), { views: Number(r.views), viewsSource: "entered" });
   for (const r of done.rows) {
-    const type = typeOf({ kind: r.kind, batchNo: r.batch_no, channel: r.channel, category: r.category } as StoredRecord);
+    const type = typeOf({ kind: r.kind, batchNo: r.batch_no, channel: r.channel, category: r.category, status: r.status, voOwner: r.vo_owner, voState: r.vo_state } as StoredRecord);
     if (!type) continue;
     const tracked = Number(r.secs) / 60;
     const est = r.batch_no ? channelEstimate(r.channel) : typeEstimate(type);

@@ -10,6 +10,8 @@ import { PRIORITY, TASK_CATEGORY } from "../../tasks/parse.js";
 import type { UploadGap } from "../gaps.js";
 import { esc, safeHref } from "../html.js";
 import { scriptFor } from "../scriptindex.js";
+import type { NarrationCounts } from "../../db/narration.js";
+import { narrationLine } from "./narration.js";
 
 export interface TimerState {
   recordId: number | null;
@@ -83,7 +85,12 @@ function workRow(i: WorkItem, now: Date, running: string | null, back: string, e
             on
               ? `<form method="post" action="/timer/stop"><input type="hidden" name="back" value="${esc(back)}"><button class="wbtn on" title="Stop the timer">${PAUSE_ICON}</button></form>`
               : `<form method="post" action="/timer/start"><input type="hidden" name="id" value="${i.id}">${kind}<input type="hidden" name="back" value="${esc(back)}"><button class="wbtn" title="Start the timer">${PLAY_ICON}</button></form>`
-          }<form method="post" action="/timer/done"><input type="hidden" name="id" value="${i.id}">${kind}<input type="hidden" name="back" value="${esc(back)}"><button class="wbtn ok" title="Done — clear it">✓</button></form>${
+          }${
+            // A narrator's VO is finished by approving it on its page (or sent back for revisions), never by a tick.
+            i.type === "narration"
+              ? `<a class="wbtn ok" href="/r/${i.id}#narration" title="Listen to it, then approve it or ask for revisions">✓</a>`
+              : `<form method="post" action="/timer/done"><input type="hidden" name="id" value="${i.id}">${kind}<input type="hidden" name="back" value="${esc(back)}"><button class="wbtn ok" title="Done — clear it">✓</button></form>`
+          }${
             // A daily batch that isn't happening today can be taken off the day.
             i.record?.batchNo
               ? `<form method="post" action="/my-day/remove" onsubmit="return confirm('Remove this from the day? It goes to Removed, where you can put it back.')"><input type="hidden" name="id" value="${i.id}"><input type="hidden" name="back" value="${esc(back)}"><button class="wbtn x" title="Remove it from the day">×</button></form>`
@@ -447,6 +454,8 @@ export interface MyDayData {
   exploded?: string[];
   /** Time logged over a range: the week's timeline, or a month, quarter or year. */
   log?: { range: LogRange; days: LoggedDay[]; daysOff: string[] };
+  /** Narration, counted: only what needs Ash shows (narrationLine). */
+  narration?: NarrationCounts | null;
 }
 
 /** "Friday 10/17": a day by name, for when My Day isn't on the calendar day. */
@@ -553,6 +562,7 @@ export function renderMyDay(shell: Shell, d: MyDayData): string {
     ${d.removed ? `<div class="mdend quiet"><p>Removed <b>${esc(d.removed.title)}</b> from the day. ${d.removed.ids.length === 1 ? "It's" : "They're"} under Removed if you need ${d.removed.ids.length === 1 ? "it" : "them"} back.</p><form method="post" action="/my-day/restore" class="mdendf"><input type="hidden" name="ids" value="${esc(d.removed.ids.join(","))}"><button class="linkbtn">Undo</button></form></div>` : ""}
     ${timerBar(d.running, back)}
     ${mydaySwitches(d.hidden ?? [])}
+    ${narrationLine(d.narration)}
     <div class="stats">${tiles}</div>
     ${focus}
     <div class="mydaygrid">${todayList}${week}</div>

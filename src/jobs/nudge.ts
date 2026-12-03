@@ -12,6 +12,7 @@
 import { EmbedBuilder, type SendableChannels } from "discord.js";
 import { config } from "../config.js";
 import { pool } from "../db/pool.js";
+import { voOwnerSql } from "../db/records.js";
 import { ORG_TZ, renderIn } from "../parse/derive.js";
 
 interface LateRow {
@@ -20,15 +21,20 @@ interface LateRow {
   title: string | null;
   channel: string | null;
   due: Date;
+  /** A narrator's VO: who has it ("" when nobody does yet). Null when it's Ash's or not a VO. */
+  narrator: string | null;
 }
 
 /** Records past their time that nobody has been told about yet. */
 export async function unNudged(): Promise<LateRow[]> {
   const { rows } = await pool.query<LateRow>(
     `SELECT r.id, r.code, r.title, r.channel,
-            off_placed(r.id, COALESCE(r.vo_due, r.deadline, r.script_due)) AS due
+            off_placed(r.id, COALESCE(r.vo_due, r.deadline, r.script_due)) AS due,
+            CASE WHEN ${voOwnerSql("r")} = 'narrator' THEN COALESCE(p.name, '') END AS narrator
      FROM records r
      LEFT JOIN nudges n ON n.record_id = r.id
+     LEFT JOIN vo_assignments a ON a.record_id = r.id
+     LEFT JOIN fin_people p ON p.id = a.narrator_id
      WHERE r.status = 'open' AND r.paused_at IS NULL
        AND r.batch_no IS NULL
        AND n.record_id IS NULL
@@ -61,7 +67,9 @@ export async function postNudge(channel: SendableChannels): Promise<number> {
         .map((r) => {
           const link = config.publicUrl ? ` · [open](${config.publicUrl}/r/${r.id})` : "";
           const where = r.channel ? ` · ${r.channel}` : "";
-          return `**${r.code ? `${r.code} ` : ""}${r.title ?? "(untitled)"}**${where}\n${renderIn(
+          // A narrator's VO says whose it is, so nobody reads it as Ash's to record.
+          const who = r.narrator === null ? "" : r.narrator ? ` · narrator: ${r.narrator}` : " · narrator VO, nobody assigned yet";
+          return `**${r.code ? `${r.code} ` : ""}${r.title ?? "(untitled)"}**${where}${who}\n${renderIn(
             r.due,
             ORG_TZ,
             "ET",
