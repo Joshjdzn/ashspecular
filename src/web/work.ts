@@ -176,7 +176,8 @@ export function toItem(r: StoredRecord, spent = 0): WorkItem | null {
     due,
     // A batch worked ahead (a day off's, or one opened ahead on Recurring) counts on that day;
     // so does a VO added to My Day ahead of its due day.
-    day: r.batchNo && r.workDay ? r.workDay : due ? minDay(dateIn(ORG_TZ, due), r.workDay) : r.airDate,
+    // A narrator's submission waits on Ash now, whenever its VO was due.
+    day: type === "narration" && r.status === "open" ? dateIn(ORG_TZ) : r.batchNo && r.workDay ? r.workDay : due ? minDay(dateIn(ORG_TZ, due), r.workDay) : r.airDate,
     airDate: r.airDate,
     est: r.batchNo && r.channel ? channelEstimate(r.channel) : typeEstimate(type),
     spent,

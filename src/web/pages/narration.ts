@@ -6,12 +6,16 @@
  */
 import type { Channel } from "../../catalog.js";
 import type { StoredRecord } from "../../db/records.js";
-import type { ChannelNarration, ModeChange, NarrationCounts, SetupDone, SetupPreview, VoEvent } from "../../db/narration.js";
+import type { Assignment, ChannelNarration, ModeChange, NarrationCounts, Narrator, SetupDone, SetupPreview, VoEvent } from "../../db/narration.js";
 import { UNASSIGNED_SOON_DAYS, needsAsh } from "../../db/narration.js";
-import { OWNERSHIP_LABEL, VO_STATE_LABEL, channelOwnership, type NarrationMode, type Override, type SetupAction } from "../../narration/rules.js";
+import {
+  NARRATOR_STAGES, OWNERSHIP_LABEL, STAGE_LABEL, VO_STATE_LABEL, canStep, channelOwnership, creditComment,
+  type NarrationMode, type NarratorStage, type Override, type SetupAction,
+} from "../../narration/rules.js";
+import { fmtMoney } from "../../finance/money.js";
 import { ORG_TZ, dateIn, renderIn, usDate } from "../../parse/derive.js";
 import { type Shell, channelColour, fmtMin, layout, pageHeader, scriptMark } from "../page.js";
-import { esc } from "../html.js";
+import { esc, safeHref } from "../html.js";
 import { channelInk } from "../../catalog.js";
 
 const chip = (name: string) =>
@@ -64,6 +68,14 @@ export interface NarrationPageData {
   counts: NarrationCounts;
   setup: SetupDone | null;
   msg: string;
+  /** Phase 2: the narrators, everyone on Finance's People list, each VO's assignment, what's submitted, and credit comments to pin. */
+  narrators?: Narrator[];
+  people?: Array<{ id: number; name: string }>;
+  assignments?: Map<number, Assignment>;
+  review?: Array<{ record: StoredRecord; a: Assignment }>;
+  pins?: Array<{ record: StoredRecord; narrator: string; credit: string }>;
+  /** Undo for the schedule a channel's activation respaced. */
+  undo?: string;
 }
 
 function setupCard(d: NarrationPageData): string {
@@ -111,7 +123,7 @@ function channelTable(d: NarrationPageData): string {
       return `<tr>
         <td class="l"><span class="narr-ch" style="--ch:${l.ch.color};--ink:${channelInk(l.ch.color)}"><i></i>${esc(l.ch.name)}</span></td>
         <td class="l">${ownershipForm(l)}${own === "personal" ? "" : `<small class="narr-own ${own}">${esc(OWNERSHIP_LABEL[own])}</small>`}</td>
-        <td class="l">${own === "personal" ? "You" : "<small>none yet</small>"}</td>
+        <td class="l">${channelNarratorCell(l, d.narrators ?? [])}</td>
         <td>${l.every ? `every ${l.every} day${l.every === 1 ? "" : "s"}` : "<small>no target</small>"}</td>
         <td>${own === "personal" ? "<small>—</small>" : `${l.open}${l.kept ? ` <small>+${l.kept} yours</small>` : ""}`}</td>
         <td>${l.next ? esc(md(l.next)) : "<small>—</small>"}</td>
@@ -127,14 +139,17 @@ function channelTable(d: NarrationPageData): string {
 }
 
 /** One narrator's VO, or one of Ash's on a delegated channel, as a line with its one-click change. */
-function voLine(r: StoredRecord, now: Date, act: { override: Override | "channel"; label: string; title: string }): string {
+function voLine(r: StoredRecord, now: Date, act: { override: Override | "channel"; label: string; title: string }, narrators: Narrator[] = []): string {
   const due = dueText(r.voDue, now);
+  const give = act.override === "personal" && narrators.some((n) => n.stage !== "inactive")
+    ? `<form method="post" action="/narration/video/${r.id}/assign" class="narr-give"><input type="hidden" name="back" value="/narration"><select name="narrator" aria-label="Give it to">${narratorOptions(narrators, null, "Give to…")}</select><button class="linkbtn">Give</button></form>`
+    : "";
   return `<div class="narr-vo${due.late ? " late" : ""}">
     <div class="narr-main"><a class="wt" href="/r/${r.id}#narration">${esc(r.title ?? r.code ?? "(untitled)")}</a>
       <div class="wmeta">${r.channel ? chip(r.channel) : ""}<span class="wwhy${due.late ? " late" : ""}">${esc(due.text)}</span>${
         r.airDate ? `<span>airs ${esc(usDate(r.airDate).replace(/\/\d{4}$/, ""))}</span>` : ""
       }${scriptMark(r)}${r.voNarrator ? `<span>${esc(r.voNarrator)}</span>` : ""}</div></div>
-    <form method="post" action="/narration/video/${r.id}/owner"><input type="hidden" name="owner" value="${act.override}"><input type="hidden" name="back" value="/narration">
+    ${give}<form method="post" action="/narration/video/${r.id}/owner"><input type="hidden" name="owner" value="${act.override}"><input type="hidden" name="back" value="/narration">
       <button class="linkbtn" title="${esc(act.title)}">${esc(act.label)}</button></form>
   </div>`;
 }
@@ -158,7 +173,7 @@ export function renderNarration(shell: Shell, d: NarrationPageData): string {
   const needs = `<section class="panel"><h2>Need a narrator <span class="sub">— ${unassigned.length ? `${unassigned.length}, soonest VO first` : "none"}. Late or due within ${UNASSIGNED_SOON_DAYS} days counts as needing you.</span></h2>
     ${
       unassigned.length
-        ? `<div class="narr-list">${unassigned.map((r) => voLine(r, d.now, { override: "personal", label: "I'll record it", title: "Make it yours: it goes back in My Day" })).join("")}</div>`
+        ? `<div class="narr-list">${unassigned.map((r) => voLine(r, d.now, { override: "personal", label: "I'll record it", title: "Make it yours: it goes back in My Day" }, d.narrators ?? [])).join("")}</div>`
         : `<div class="empty">${delegated.length ? "Every delegated VO has a narrator." : "No channel is delegated yet."}</div>`
     }
   </section>`;
@@ -171,11 +186,16 @@ export function renderNarration(shell: Shell, d: NarrationPageData): string {
     shell,
     `${pageHeader("Narration", `<a class="clear secondary" href="/my-day">My Day</a>`)}
     ${d.msg ? `<div class="mtoast" role="status"><span>${esc(d.msg)}</span><a class="x" href="/narration" aria-label="Dismiss">×</a></div>` : ""}
+    ${d.undo ? `<div class="mtoast" role="status"><span>Its upcoming uploads moved to every 4 days.</span><form method="post" action="/moves/undo"><input type="hidden" name="token" value="${esc(d.undo)}"><button class="undo">Undo the schedule</button></form></div>` : ""}
     ${setupCard(d)}
     <div class="stats">${tiles}</div>
     <p class="narr-summary">${esc(summary)}</p>
+    ${reviewSection(d.review ?? [], d.now, "/narration#review")}
     ${channelTable(d)}
     ${needs}
+    ${inProgressSection(d.vos, d.assignments ?? new Map(), d.now)}
+    ${pinsSection(d.pins ?? [])}
+    ${narratorsSection(d.narrators ?? [], d.people ?? [])}
     ${kept}`,
   );
 }
@@ -274,6 +294,10 @@ export interface VideoNarration {
   channelMode: NarrationMode;
   override: Override | null;
   events: VoEvent[];
+  /** Phase 2: its assignment, the narrators to give it to, and how its narrator is credited. */
+  assignment?: Assignment | null;
+  narrators?: Narrator[];
+  credit?: { name: string; credit: string } | null;
 }
 
 const EVENT_TEXT: Record<string, string> = { ash: "you", narrator: "the narrators", channel: "its channel" };
@@ -301,7 +325,7 @@ export function narrationPanel(r: StoredRecord, v: VideoNarration): string {
   const choice = v.override ?? "channel";
   const opt = (val: Override | "channel", label: string) =>
     `<label class="narr-opt"><input type="radio" name="owner" value="${val}"${choice === val ? " checked" : ""}> ${esc(label)}</label>`;
-  const due = r.status === "open" ? dueText(r.voDue, now) : null;
+  const due = r.status === "open" && r.voState !== "submitted" ? dueText(r.voDue, now) : null;
   const history = v.events.length
     ? `<details class="narr-hist"><summary>History · ${v.events.length}</summary><ol>${v.events
         .map(
@@ -324,6 +348,7 @@ export function narrationPanel(r: StoredRecord, v: VideoNarration): string {
           </form>`
         : ""
     }
+    ${workflowBlock(r, v.assignment ?? null, v.narrators ?? [], v.credit ?? null)}
     ${history}
   </section>`;
 }
@@ -337,4 +362,196 @@ export function narrationLine(c: NarrationCounts | null | undefined): string {
     c.unassignedSoon ? `${c.unassignedSoon} due within ${UNASSIGNED_SOON_DAYS} days with no narrator` : "",
   ].filter(Boolean);
   return `<a class="narr-line" href="/narration"><b>Narration needs you</b><span>${esc(parts.join(" · "))}</span><i aria-hidden="true">→</i></a>`;
+}
+
+// ── Phase 2: narrators and their VOs ───────────────────────────────────────
+
+const money = (cents: number | null) => (cents === null ? "" : fmtMoney(cents));
+const narratorOptions = (narrators: Narrator[], selected: number | null, none: string) =>
+  `<option value="">${esc(none)}</option>${narrators
+    .filter((n) => n.stage !== "inactive" || n.id === selected)
+    .map((n) => `<option value="${n.id}"${n.id === selected ? " selected" : ""}>${esc(n.name)} · ${esc(STAGE_LABEL[n.stage])}${n.active ? "" : " (inactive)"}</option>`)
+    .join("")}`;
+const backTo = (back: string) => `<input type="hidden" name="back" value="${esc(back)}">`;
+
+/** One submitted VO to review: listen, then approve (paying the narrator) or send it back. */
+export function reviewLine(x: { record: StoredRecord; a: Assignment }, now: Date, back: string): string {
+  const r = x.record;
+  const link = safeHref(x.a.submissionUrl);
+  // Submitted, it waits on Ash: the narrator isn't late, whatever the deadline was.
+  const due = { text: r.voDue ? `VO ${r.voDue.getTime() < now.getTime() ? "was " : ""}due ${md(r.voDue)}` : "no VO deadline", late: false };
+  return `<div class="narr-vo review">
+    <div class="narr-main"><a class="wt" href="/r/${r.id}#narration">${esc(r.title ?? r.code ?? "(untitled)")}</a>
+      <div class="wmeta">${r.channel ? chip(r.channel) : ""}<span>${esc(r.voNarrator ?? "")}</span>${
+        x.a.submittedAt ? `<span>submitted ${esc(renderIn(x.a.submittedAt, ORG_TZ, "ET"))}</span>` : ""
+      }<span class="wwhy${due.late ? " late" : ""}">${esc(due.text)}</span>${x.a.trial ? "<span>paid trial</span>" : ""}</div></div>
+    ${link ? `<a class="clear secondary" href="${esc(link)}" target="_blank" rel="noopener noreferrer">Listen</a>` : ""}
+    <form method="post" action="/narration/video/${r.id}/approve" class="narr-pay">${backTo(back)}
+      <input type="text" name="amount" inputmode="decimal" placeholder="${esc(x.a.compensationCents === null ? "Pay, e.g. 25" : money(x.a.compensationCents))}" aria-label="What it pays" maxlength="12"${x.a.compensationCents === null ? " required" : ""}>
+      <button class="clear">Approve</button></form>
+    <a class="linkbtn" href="/r/${r.id}#narration">Revisions…</a>
+  </div>`;
+}
+
+/** Submitted VOs waiting for Ash: on the Narration page and in My Day. */
+export function reviewSection(items: Array<{ record: StoredRecord; a: Assignment }>, now: Date, back: string, title = "To review"): string {
+  if (!items.length) return "";
+  return `<section class="panel narr-review" id="review"><h2>${esc(title)} <span class="sub">— ${items.length} submitted VO${items.length === 1 ? "" : "s"}, oldest first. Approving pays the narrator (one expense) and finishes the video's VO.</span></h2>
+    <div class="narr-list">${items.map((x) => reviewLine(x, now, back)).join("")}</div></section>`;
+}
+
+/** A narrator's VO along the way: who has it, where it is, and the next step. */
+function inProgressLine(r: StoredRecord, a: Assignment | undefined, now: Date): string {
+  const due = dueText(r.voDue, now);
+  const state = a?.state ?? "unassigned";
+  const next =
+    state === "assigned"
+      ? `<form method="post" action="/narration/video/${r.id}/script">${backTo("/narration#progress")}<input type="hidden" name="on" value="1"><button class="clear secondary" title="The script is final: they can record it">Script approved</button></form>`
+      : state === "recording" || state === "revisions"
+        ? `<form method="post" action="/narration/video/${r.id}/submit" class="narr-sub">${backTo("/narration#progress")}<input type="url" name="url" placeholder="Their recording's link" aria-label="Link to the recording" maxlength="500"><button class="clear secondary">Submitted</button></form>`
+        : "";
+  return `<div class="narr-vo${due.late ? " late" : ""}">
+    <div class="narr-main"><a class="wt" href="/r/${r.id}#narration">${esc(r.title ?? r.code ?? "(untitled)")}</a>
+      <div class="wmeta">${r.channel ? chip(r.channel) : ""}<span>${esc(r.voNarrator ?? "")}</span><span class="narr-state ${state}">${esc(VO_STATE_LABEL[state])}${state === "assigned" ? " · script not approved yet" : ""}</span><span class="wwhy${due.late ? " late" : ""}">${esc(due.text)}</span></div></div>
+    ${next}
+  </div>`;
+}
+
+export function inProgressSection(vos: StoredRecord[], assignments: Map<number, Assignment>, now: Date): string {
+  const list = vos.filter((r) => r.voNarrator && r.voState !== "submitted");
+  return `<section class="panel" id="progress"><h2>With narrators <span class="sub">— ${list.length ? `${list.length}, soonest VO first` : "none"}. Approve the script once it's final; mark it submitted when their recording comes in.</span></h2>
+    ${list.length ? `<div class="narr-list">${list.map((r) => inProgressLine(r, assignments.get(r.id), now)).join("")}</div>` : `<div class="empty">No VO is with a narrator right now.</div>`}</section>`;
+}
+
+/** The narrators: who they are, where they are in onboarding, their channels, and adding one. */
+export function narratorsSection(narrators: Narrator[], people: Array<{ id: number; name: string }>): string {
+  const taken = new Set(narrators.map((n) => n.id));
+  const others = people.filter((p) => !taken.has(p.id));
+  const rows = narrators
+    .map((n) => `<tr${n.active && n.stage !== "inactive" ? "" : ' class="dim"'}>
+      <td class="l"><a href="/narration/narrators/${n.id}">${esc(n.name)}</a></td>
+      <td class="l"><span class="narr-stage ${n.stage}">${esc(STAGE_LABEL[n.stage])}</span>${n.active ? "" : " <small>inactive in Finance</small>"}</td>
+      <td class="l">${[...n.primaryOf.map((c) => `${esc(c.replace(/^Specular /, ""))}`), ...n.backupOf.map((c) => `${esc(c.replace(/^Specular /, ""))} <small>backup</small>`)].join(", ") || "<small>—</small>"}</td>
+      <td>${n.open}</td><td>${n.approved}</td>
+      <td>${n.turnaroundDays !== null ? `${n.turnaroundDays}d` : "<small>—</small>"}</td>
+    </tr>`)
+    .join("");
+  return `<section class="panel" id="narrators"><h2>Narrators <span class="sub">— people on Finance's People list; their pay is set there. Only an Active narrator, active in Finance, is given a channel's VOs by themselves.</span></h2>
+    ${rows ? `<div class="nt-scroll"><table class="nt-table narr-table"><thead><tr><th class="l">Narrator</th><th class="l">Stage</th><th class="l">Channels</th><th>Open</th><th>Approved</th><th>Turnaround</th></tr></thead><tbody>${rows}</tbody></table></div>` : `<div class="empty">No narrators yet.</div>`}
+    <form method="post" action="/narration/narrators" class="narr-addf">
+      ${others.length ? `<select name="person" aria-label="Someone on Finance's People list"><option value="">Someone from Finance's People…</option>${others.map((p) => `<option value="${p.id}">${esc(p.name)}</option>`).join("")}</select><span>or</span>` : ""}
+      <input type="text" name="name" placeholder="A new person's name" maxlength="80" aria-label="A new narrator's name">
+      <button class="clear secondary">Add narrator</button>
+    </form></section>`;
+}
+
+/** A channel's narrators and activation, in its row of the channel table. */
+export function channelNarratorCell(line: ChannelLine, narrators: Narrator[]): string {
+  const s = line.setting;
+  if (s?.mode !== "delegated") return "You";
+  const primary = narrators.find((n) => n.id === s.primaryId);
+  const ready = primary && primary.active && primary.stage === "active";
+  return `<form method="post" action="/narration/channel/narrators" class="narr-chf">
+      <input type="hidden" name="channel" value="${esc(line.ch.id)}">
+      <select name="primary" aria-label="${esc(line.ch.name)}'s narrator">${narratorOptions(narrators, s.primaryId, "No narrator yet")}</select>
+      <select name="backup" aria-label="${esc(line.ch.name)}'s backup narrator">${narratorOptions(narrators, s.backupId, "No backup")}</select>
+      <button class="linkbtn">Save</button></form>
+    ${
+      s.activatedAt
+        ? `<small class="narr-own assigned">Active since ${esc(usDate(dateIn(ORG_TZ, s.activatedAt)))} — new VOs go to them</small>
+           <form method="post" action="/narration/channel/activate" class="narr-inl"><input type="hidden" name="channel" value="${esc(line.ch.id)}"><input type="hidden" name="on" value="0"><button class="linkbtn">Deactivate</button></form>`
+        : primary
+          ? ready
+            ? `<form method="post" action="/narration/channel/activate" class="narr-inl" onsubmit="return confirm('Activate ${esc(primary.name).replace(/'/g, "")} for ${esc(line.ch.name).replace(/'/g, "")}? Its waiting VOs go to them, and its upcoming uploads move to every 4 days (with Undo).')"><input type="hidden" name="channel" value="${esc(line.ch.id)}"><input type="hidden" name="on" value="1"><button class="clear">Activate</button></form>`
+            : `<small class="narr-own unassigned">${esc(primary.name)} isn't confirmed yet (${esc(STAGE_LABEL[primary.stage])}${primary.active ? "" : ", inactive"})</small>`
+          : ""
+    }`;
+}
+
+/** Uploaded narrators' videos whose credit comment still needs posting and pinning. */
+export function pinsSection(items: Array<{ record: StoredRecord; narrator: string; credit: string }>): string {
+  if (!items.length) return "";
+  return `<section class="panel" id="pins"><h2>Pinned comments <span class="sub">— ${items.length} uploaded video${items.length === 1 ? "" : "s"} to credit: post the comment, pin it, then tick it</span></h2>
+    <div class="narr-list">${items
+      .map((x) => {
+        const text = creditComment(x.narrator, x.credit);
+        return `<div class="narr-vo">
+          <div class="narr-main"><a class="wt" href="/r/${x.record.id}#narration">${esc(x.record.title ?? x.record.code ?? "(untitled)")}</a>
+            <div class="wmeta">${x.record.channel ? chip(x.record.channel) : ""}<span>${x.record.airDate ? `aired ${esc(usDate(x.record.airDate).replace(/\/\d{4}$/, ""))}` : ""}</span><code class="narr-credit">${esc(text)}</code></div></div>
+          <button class="linkbtn" type="button" onclick="navigator.clipboard&&navigator.clipboard.writeText(${esc(JSON.stringify(text))}).then(()=>{this.textContent='✓ Copied'})">Copy</button>
+          <form method="post" action="/narration/video/${x.record.id}/pinned">${backTo("/narration#pins")}<input type="hidden" name="on" value="1"><button class="clear secondary">Posted &amp; pinned</button></form>
+        </div>`;
+      })
+      .join("")}</div></section>`;
+}
+
+/** The workflow block in a video's Narration panel: who has it, the next step, the review, the pay, the pinned comment. */
+export function workflowBlock(r: StoredRecord, a: Assignment | null, narrators: Narrator[], credit: { name: string; credit: string } | null): string {
+  if (r.voOwner !== "narrator") return "";
+  const state = a?.state ?? "unassigned";
+  const back = `/r/${r.id}#narration`;
+  const parts: string[] = [];
+  if (canStep(state, "assign")) {
+    parts.push(`<form method="post" action="/narration/video/${r.id}/assign" class="narr-wf">${backTo(back)}
+      <label>Narrator <select name="narrator">${narratorOptions(narrators, a?.narratorId ?? null, a?.narratorId ? "Take it back" : "Pick a narrator")}</select></label>
+      <label class="narr-opt"><input type="checkbox" name="trial" value="1"${a?.trial ? " checked" : ""}> Paid trial</label>
+      <button class="clear secondary">${a?.narratorId ? "Change" : "Give it to them"}</button></form>`);
+  }
+  if (a?.narratorId) {
+    const pay = a.compensationCents !== null ? `Pays ${money(a.compensationCents)}, fixed when it was given` : "Pay set when it's approved (their pay model can't work it out)";
+    parts.push(`<p class="narr-pay-line">${esc(pay)}${a.trial ? " · paid trial" : ""} · <a href="/finance/contractors/${a.narratorId}">their pay in Finance</a></p>`);
+  }
+  if (state === "assigned") parts.push(`<form method="post" action="/narration/video/${r.id}/script" class="narr-wf">${backTo(back)}<input type="hidden" name="on" value="1"><button class="clear">Script approved for recording</button><small>Having the script isn't the same as it being final: approve it when they can record.</small></form>`);
+  if (state === "recording") parts.push(`<form method="post" action="/narration/video/${r.id}/script" class="narr-wf">${backTo(back)}<input type="hidden" name="on" value="0"><small>Script approved ${a?.scriptOkAt ? esc(renderIn(a.scriptOkAt, ORG_TZ, "ET")) : ""}.</small><button class="linkbtn">Take back</button></form>`);
+  if (canStep(state, "submit") && a?.narratorId) {
+    parts.push(`<form method="post" action="/narration/video/${r.id}/submit" class="narr-wf">${backTo(back)}<input type="url" name="url" placeholder="Link to their recording" maxlength="500" aria-label="Link to the recording"><button class="clear secondary">Mark submitted</button></form>`);
+  }
+  if (state === "revisions" && a?.revisionNotes) parts.push(`<p class="narr-notes"><b>Revisions asked for:</b> ${esc(a.revisionNotes)}</p>`);
+  if (state === "submitted" && a) {
+    const link = safeHref(a.submissionUrl);
+    parts.push(`<div class="narr-wf col">${link ? `<a class="clear secondary" href="${esc(link)}" target="_blank" rel="noopener noreferrer">Listen to the submission</a>` : "<small>No link was given with the submission.</small>"}
+      <form method="post" action="/narration/video/${r.id}/approve" class="narr-pay">${backTo(back)}<input type="text" name="amount" inputmode="decimal" placeholder="${esc(a.compensationCents === null ? "Pay, e.g. 25" : money(a.compensationCents))}" aria-label="What it pays" maxlength="12"${a.compensationCents === null ? " required" : ""}><button class="clear">Approve and pay</button></form>
+      <form method="post" action="/narration/video/${r.id}/revisions" class="narr-rev">${backTo(back)}<textarea name="notes" rows="2" placeholder="What to change" maxlength="2000" aria-label="What to change"></textarea><button class="clear secondary">Request revisions</button></form></div>`);
+  }
+  if (state === "approved" && a) {
+    parts.push(`<div class="narr-wf"><span class="narr-state approved">Approved ${a.approvedAt ? esc(renderIn(a.approvedAt, ORG_TZ, "ET")) : ""}${a.compensationCents !== null ? ` · ${money(a.compensationCents)}` : ""}</span>${a.expenseId ? `<a class="linkbtn" href="/finance/expenses/${a.expenseId}">Its expense</a>` : ""}
+      <form method="post" action="/narration/video/${r.id}/unapprove" class="narr-inl" onsubmit="return confirm('Take the approval back? The VO is submitted again; its expense is removed if it's still unpaid.')">${backTo(back)}<button class="linkbtn">Undo approval</button></form></div>`);
+    if (credit) {
+      const text = creditComment(credit.name, credit.credit);
+      parts.push(`<div class="narr-wf"><code class="narr-credit">${esc(text)}</code>${
+        a.commentPinnedAt
+          ? `<span class="narr-state approved">Pinned ${esc(renderIn(a.commentPinnedAt, ORG_TZ, "ET"))}</span><form method="post" action="/narration/video/${r.id}/pinned" class="narr-inl">${backTo(back)}<input type="hidden" name="on" value="0"><button class="linkbtn">Not pinned after all</button></form>`
+          : `<form method="post" action="/narration/video/${r.id}/pinned" class="narr-inl">${backTo(back)}<input type="hidden" name="on" value="1"><button class="clear secondary">Comment posted &amp; pinned</button></form>`
+      }</div>`);
+    }
+  }
+  return `<div class="narr-flow">${parts.join("")}</div>`;
+}
+
+/** A narrator's own page: their profile, pay (in Finance), channels and VOs. */
+export function renderNarrator(shell: Shell, n: Narrator, vos: Array<{ record: StoredRecord; a: Assignment }>, msg: string): string {
+  const opt = (s: NarratorStage) => `<option value="${s}"${n.stage === s ? " selected" : ""}>${esc(STAGE_LABEL[s])}</option>`;
+  const list = vos
+    .map(({ record: r, a }) => `<tr><td class="l"><a href="/r/${r.id}#narration">${esc(r.title ?? r.code ?? "(untitled)")}</a></td><td class="l">${r.channel ? chip(r.channel) : ""}</td>
+      <td class="l"><span class="narr-state ${a.state}">${esc(VO_STATE_LABEL[a.state])}</span>${a.trial ? " <small>trial</small>" : ""}</td><td>${r.voDue ? esc(md(r.voDue)) : "—"}</td><td>${a.compensationCents !== null ? esc(money(a.compensationCents)) : "<small>—</small>"}</td></tr>`)
+    .join("");
+  return layout(
+    n.name,
+    shell,
+    `${pageHeader(`🎙️ ${n.name}`, `<a class="clear secondary" href="/narration#narrators">Narration</a><a class="clear secondary" href="/finance/contractors/${n.id}">Pay in Finance</a>`)}
+    ${msg ? `<div class="mtoast" role="status"><span>${esc(msg)}</span><a class="x" href="/narration/narrators/${n.id}" aria-label="Dismiss">×</a></div>` : ""}
+    <form method="post" action="/narration/narrators/${n.id}" class="panel setgroup settings narr-prof">
+      <h2>Profile <span class="sub">— their name, notes, pay and whether they're active are on Finance's People list</span></h2>
+      <label>Stage <select name="stage">${NARRATOR_STAGES.map(opt).join("")}</select></label>
+      <label>Contact <input type="text" name="contact" value="${esc(n.contact)}" maxlength="200" placeholder="Email, Discord…"></label>
+      <label>Credit in the pinned comment <input type="text" name="credit" value="${esc(n.credit)}" maxlength="120" placeholder="${esc(n.name)}"></label>
+      <label>Turnaround (days) <input type="number" name="turnaround" value="${n.turnaroundDays ?? ""}" min="0" max="60" inputmode="numeric"></label>
+      <label>Availability <input type="text" name="availability" value="${esc(n.availability)}" maxlength="300" placeholder="e.g. weekdays, 3 VOs a week"></label>
+      <div class="setsave"><button class="clear">Save</button></div>
+      <p class="hint" style="padding:0">Channels: ${esc([...n.primaryOf, ...n.backupOf.map((c) => `${c} (backup)`)].join(", ") || "none yet — set them on the Narration page")}.${n.active ? "" : " Inactive in Finance: they're given nothing by themselves."}</p>
+    </form>
+    <section class="panel"><h2>Their VOs <span class="sub">— ${n.open} open · ${n.approved} approved</span></h2>
+      ${list ? `<div class="nt-scroll"><table class="nt-table narr-table"><thead><tr><th class="l">Video</th><th class="l">Channel</th><th class="l">Where it is</th><th>VO due</th><th>Pays</th></tr></thead><tbody>${list}</tbody></table></div>` : `<div class="empty">None yet.</div>`}
+    </section>`,
+  );
 }

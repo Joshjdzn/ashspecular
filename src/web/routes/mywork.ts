@@ -13,7 +13,7 @@ import { titleOnDay } from "../page.js";
 import { repeatTask, setTaskStatus } from "../../db/tasks.js";
 import { openMyDayBatches } from "../../jobs/batches.js";
 import { loadWork, shell } from "../shell.js";
-import { narrationCounts } from "../../db/narration.js";
+import { narrationCounts, toReview } from "../../db/narration.js";
 import type { FastifyInstance } from "fastify";
 
 // ── My Day, timers, the VO Queue, recording mode, forgotten work ──────
@@ -86,9 +86,10 @@ export function registerMyWork(app: FastifyInstance): void {
     const ended = hasDatabase ? await getDayEnd() : null;
     const workday = workdayOf(now, ended);
     const today = workday.day;
-    const [s, loaded, tracked, narration] = await Promise.all([
+    const [s, loaded, tracked, narration, review] = await Promise.all([
       shell("myday"), loadWork(now, { today, since: workday.startedAt }), hasDatabase ? minutesSince(workday.startedAt) : Promise.resolve(0),
       hasDatabase ? narrationCounts().catch(() => null) : Promise.resolve(null),
+      hasDatabase ? toReview().catch((err) => (console.error("[my day] couldn't read the VOs to review:", err), [])) : Promise.resolve([]),
     ]);
     const days = nextDays(7, now, today);
     const offs = new Set(s.daysOff ?? []);
@@ -102,18 +103,20 @@ export function registerMyWork(app: FastifyInstance): void {
     const all = [...work.items, ...projected];
     const budget = [15, 30, 60, 120].includes(Number(request.query.budget)) ? Number(request.query.budget) : null;
     const asked = request.query.next !== undefined;
-    const required = work.items.filter((i) => isRequired(i, today)).sort((a, b) => (a.due?.getTime() ?? Infinity) - (b.due?.getTime() ?? Infinity));
+    // A narrator's submission waits on Ash now, past midnight too: it's in To review, never Do ahead.
+    const reviewing = (i: (typeof work.items)[number]) => i.type === "narration" && i.record?.status === "open";
+    const required = work.items.filter((i) => isRequired(i, today) || reviewing(i)).sort((a, b) => (a.due?.getTime() ?? Infinity) - (b.due?.getTime() ?? Infinity));
     const vos = work.items.filter((i) => isVo(i.type));
     return reply.type("text/html").send(
       renderMyDay(s, {
         now, today, workday, lastEnd: ended, required, removed: await removedNote(request.query.removed),
         // Still on the day before past midnight: the next day's batches (opened by the clock) wait for End my day.
-        ahead: doAhead(work.items.filter((i) => !(workday.carried && i.record?.batchNo && i.airDate && i.airDate > today)), now, 10, today),
+        ahead: doAhead(work.items.filter((i) => !reviewing(i) && !(workday.carried && i.record?.batchNo && i.airDate && i.airDate > today)), now, 10, today),
         done: work.doneItems,
         loads: dayLoads(all, days, today), trackedToday: tracked, running: work.timer,
         focus: asked ? whatNext(work.items, now, budget, today) : null, budget, asked,
         voLeft: { n: vos.length, minutes: vos.reduce((n, i) => n + remaining(i), 0) },
-        hidden, exploded, narration,
+        hidden, exploded, narration, review: shown.has("narration") ? review : [],
         log: { range: logRange, days: await timeLog(logRange, workday.calendar, shown), daysOff: s.daysOff ?? [] },
       }),
     );

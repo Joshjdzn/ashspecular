@@ -2593,6 +2593,22 @@ section("Claude errors: in plain words");
   t("a rejected key says where to fix it, not the raw 401; a rate limit tries again", [rejected.message.includes("Settings → Keys"), rejected.message.includes("401"), rejected.retryable, busy.retryable], [true, false, false, true]);
 }
 
+section("Narration: the workflow");
+{
+  const { canStep, autoNarratorFor, canAutoAssign, creditComment } = await import("../src/narration/rules.js");
+  t("a narrator's VO steps only from where it is: script once assigned, approve once submitted, nothing after approval but undo", [
+    canStep("assigned", "script"), canStep("unassigned", "script"), canStep("recording", "submit"), canStep("revisions", "submit"),
+    canStep("recording", "approve"), canStep("submitted", "approve"), canStep("approved", "approve"), canStep("approved", "unapprove"), canStep("submitted", "assign"), canStep(null, "assign"),
+  ], [true, false, true, true, false, true, false, true, false, true]);
+  const people = new Map([[1, { stage: "active" as const, active: true }], [2, { stage: "trial" as const, active: true }], [3, { stage: "active" as const, active: false }], [4, { stage: "active" as const, active: true }]]);
+  const ch = (primaryId: number | null, backupId: number | null, activated = true, mode: "delegated" | "personal" = "delegated") => ({ mode, primaryId, backupId, activatedAt: activated ? new Date() : null });
+  t("only a confirmed, active narrator on an activated, delegated channel is given VOs by themselves; the backup covers a primary who can't", [
+    autoNarratorFor(ch(1, null), people), autoNarratorFor(ch(1, null, false), people), autoNarratorFor(ch(1, null, true, "personal"), people),
+    autoNarratorFor(ch(2, null), people), autoNarratorFor(ch(3, 4), people), autoNarratorFor(ch(2, 3), people), canAutoAssign({ stage: "approved", active: true }),
+  ], [1, null, null, null, 4, null, false]);
+  t("the pinned comment credits their handle, else their name", [creditComment("Nia", "@nianarrates"), creditComment("Nia", "  ")], ["🎙️ Narrated by @nianarrates", "🎙️ Narrated by Nia"]);
+}
+
 section("Database: channel names");
 {
   // Every column that stores a channel's name, read from the migrations themselves.

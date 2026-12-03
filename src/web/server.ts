@@ -54,6 +54,7 @@ import { registerNetwork } from "./routes/network.js";
 import { registerReset } from "./routes/reset.js";
 import { registerEvenOut } from "./routes/evenout.js";
 import { registerNarration } from "./routes/narration.js";
+import { startNarrationJobs } from "../jobs/narration.js";
 
 const PUBLIC = new Set(["/login", "/healthz"]);
 
@@ -106,6 +107,8 @@ export async function startWeb(): Promise<void> {
     startStoryIdeas(storyContext);
     // YouTube read hourly, then the posting check, breakouts and avatars.
     startHourlyRead();
+    // Narrators' VOs given out on activated channels.
+    startNarrationJobs();
   }
 
   await app.listen({ port: config.port, host: "0.0.0.0" });

@@ -73,14 +73,22 @@ export async function eventsFor(recordId: number): Promise<VoEvent[]> {
 }
 
 /** What a video's Narration panel shows: its channel's setting, its own override, its history. */
-export async function videoNarration(r: StoredRecord): Promise<{ channelMode: NarrationMode; override: Override | null; events: VoEvent[] }> {
-  const [ch, a, events] = await Promise.all([
+export async function videoNarration(r: StoredRecord): Promise<{
+  channelMode: NarrationMode; override: Override | null; events: VoEvent[]; assignment: Assignment | null; narrators: Narrator[]; credit: { name: string; credit: string } | null;
+}> {
+  const [ch, a, events, narrators] = await Promise.all([
     r.channel ? pool.query("SELECT mode FROM channel_narration WHERE channel = $1", [r.channel]) : Promise.resolve({ rows: [] as Array<{ mode: string }> }),
-    pool.query("SELECT override FROM vo_assignments WHERE record_id = $1", [r.id]),
+    pool.query("SELECT * FROM vo_assignments WHERE record_id = $1", [r.id]),
     eventsFor(r.id),
+    listNarrators(),
   ]);
   const o = a.rows[0]?.override;
-  return { channelMode: ch.rows[0]?.mode === "delegated" ? "delegated" : "personal", override: o === "personal" || o === "delegated" ? o : null, events };
+  const assignment = a.rows[0] ? assignmentOf(a.rows[0]) : null;
+  const who = assignment?.narratorId ? narrators.find((n) => n.id === assignment.narratorId) : null;
+  return {
+    channelMode: ch.rows[0]?.mode === "delegated" ? "delegated" : "personal", override: o === "personal" || o === "delegated" ? o : null, events,
+    assignment, narrators, credit: who ? { name: who.name, credit: who.credit } : null,
+  };
 }
 
 /** Whose each open video's VO is right now, by id: to see who a change moved. */

@@ -10,8 +10,9 @@ import { PRIORITY, TASK_CATEGORY } from "../../tasks/parse.js";
 import type { UploadGap } from "../gaps.js";
 import { esc, safeHref } from "../html.js";
 import { scriptFor } from "../scriptindex.js";
-import type { NarrationCounts } from "../../db/narration.js";
-import { narrationLine } from "./narration.js";
+import type { Assignment, NarrationCounts } from "../../db/narration.js";
+import type { StoredRecord } from "../../db/records.js";
+import { narrationLine, reviewSection } from "./narration.js";
 
 export interface TimerState {
   recordId: number | null;
@@ -456,6 +457,8 @@ export interface MyDayData {
   log?: { range: LogRange; days: LoggedDay[]; daysOff: string[] };
   /** Narration, counted: only what needs Ash shows (narrationLine). */
   narration?: NarrationCounts | null;
+  /** Narrators' VOs submitted and waiting for Ash: their own To review section. */
+  review?: Array<{ record: StoredRecord; a: Assignment }>;
 }
 
 /** "Friday 10/17": a day by name, for when My Day isn't on the calendar day. */
@@ -539,10 +542,13 @@ export function renderMyDay(shell: Shell, d: MyDayData): string {
 
   const w = d.workday;
   const dayName = w && (w.carried || w.ahead) ? dayLabel(d.today) : "Today";
+  // Submissions to review have their own section (To review), with Listen and Approve.
+  const reviewIds = new Set((d.review ?? []).map((x) => x.record.id));
+  const todayWork = d.required.filter((i) => !(i.type === "narration" && i.id !== null && reviewIds.has(i.id)));
   const todayList = `<section class="panel"><h2>${esc(dayName)} <span class="sub">— ${d.required.length} to do · ${esc(fmtMin(leftToday))} left${
     d.required.some((i) => whyNow(i, d.now, d.today).endsWith("late")) ? ` · <b class="late">${d.required.filter((i) => whyNow(i, d.now, d.today).endsWith("late")).length} late</b>` : ""
   }</span></h2>
-    ${d.required.length ? `<div class="wlist">${groupBatches(d.required, d.now, running, back, d.exploded ?? [], d.today)}</div>` : `<div class="empty">Everything due ${w && (w.carried || w.ahead) ? `on ${esc(dayName)}` : "today"} is done. Do ahead is below.</div>`}
+    ${todayWork.length ? `<div class="wlist">${groupBatches(todayWork, d.now, running, back, d.exploded ?? [], d.today)}</div>` : `<div class="empty">Everything due ${w && (w.carried || w.ahead) ? `on ${esc(dayName)}` : "today"} is done. Do ahead is below.</div>`}
   </section>`;
 
   const doneList = d.done.length ? doneToday(d.done, d.today) : "";
@@ -563,6 +569,7 @@ export function renderMyDay(shell: Shell, d: MyDayData): string {
     ${timerBar(d.running, back)}
     ${mydaySwitches(d.hidden ?? [])}
     ${narrationLine(d.narration)}
+    ${reviewSection(d.review ?? [], d.now, "/my-day#review")}
     <div class="stats">${tiles}</div>
     ${focus}
     <div class="mydaygrid">${todayList}${week}</div>

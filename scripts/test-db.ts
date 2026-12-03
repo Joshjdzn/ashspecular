@@ -939,6 +939,137 @@ t("every page opens with a little of everything in it", await crawl(), []);
   t("every page opens with narration set up", await crawl(), []);
 }
 
+// ── Narration phases 2–3, end to end: a narrator, a channel activated, a VO through to paid and credited ──
+const { CHANNELS: CHANNELS_E2E } = await import("../src/catalog.js");
+{
+  const { getRecord, setUploaded } = await import("../src/db/records.js");
+  const { addPayModel } = await import("../src/db/finance.js");
+  const { autoAssign, narrationCounts, listChannelNarration } = await import("../src/db/narration.js");
+  const { everyFor } = await import("../src/web/targets.js");
+  const file = async (code: string, title: string, channel: string, days: number) =>
+    Number(await saveRecord(derive({
+      kind: "assignment", code, title, category: "stories", channel, tag: null, air_date: shiftDate(today, days), stage: "script", word_count: 3000,
+      assignee: null, script_due: null, vo_due: null, deadline: null, version: null, links: [], brief: null, note: null, confidence: 0.9,
+    } as never, title, new Date()), { messageId: `e2e-${code}`, channelId: "c", guildId: null, author: "ash", url: "", raw: title, parsedBy: "pattern" }));
+  const state = async (id: number) => (await pool.query("SELECT state, narrator_id, compensation_cents, expense_id FROM vo_assignments WHERE record_id = $1", [id])).rows[0] ?? null;
+  const expenses = async (id: number) => (await pool.query("SELECT id, amount_cents, status, person_id, type FROM fin_expenses WHERE record_id = $1 ORDER BY id", [id])).rows;
+  const loc = (r: { location?: string }) => decodeURIComponent((r.location ?? "").replace(/\+/g, " "));
+  const horror = "Specular Horror";
+  const v1 = await file("E-1", "What If Freddy Krueger Met Pennywise?", horror, 10);
+  const v2 = await file("E-2", "What If Jason Joined The Avengers?", horror, 14);
+
+  // A narrator: added from the Narration page (a new person on Finance's People list), paid $25 a video there.
+  const added = await post("/narration/narrators", { name: "Nia Narrator" });
+  const nia = Number((added.location ?? "").split("/").pop());
+  await addPayModel(nia, "per_video", { rate: 2500 }, shiftDate(today, -1), "");
+  const person = (await pool.query("SELECT name, role, active FROM fin_people WHERE id = $1", [nia])).rows[0];
+  t("Narration e2e: a narrator added on the Narration page is a person on Finance's People list, with a profile", [Number.isInteger(nia) && nia > 0, person?.role, person?.active, (await pool.query("SELECT stage FROM narrator_profiles WHERE person_id = $1", [nia])).rows[0]?.stage], [true, "Narrator", true, "candidate"]);
+
+  // Their channel: Horror (delegated by the set-up). Not confirmed yet, so activating is refused and nothing is given out.
+  const hid = CHANNELS_E2E.find((c) => c.name === horror)!.id;
+  await post("/narration/channel/narrators", { channel: hid, primary: String(nia), backup: "" });
+  const early = await post("/narration/channel/activate", { channel: hid, on: "1" });
+  await autoAssign();
+  t("…a channel's narrator who isn't confirmed (an Active narrator) can't be activated, and gets nothing by themselves", [loc(early).includes("isn't confirmed yet"), (await state(v1))?.narrator_id ?? null], [true, null]);
+
+  // Confirmed: stage Active narrator. Activating gives its waiting VOs to them (pay fixed at $25) and moves it to every 4 days, with Undo.
+  await post(`/narration/narrators/${nia}`, { stage: "active", contact: "nia@example.com", credit: "@nianarrates", turnaround: "3", availability: "weekdays" });
+  const airsBefore = (await pool.query("SELECT id, to_char(air_date, 'YYYY-MM-DD') AS air FROM records WHERE channel = $1 AND status = 'open' AND batch_no IS NULL ORDER BY id", [horror])).rows;
+  const activated = await post("/narration/channel/activate", { channel: hid, on: "1" });
+  const token = new URL(activated.location ?? "/", "http://x").searchParams.get("undo") ?? "";
+  const s1 = await state(v1);
+  t("…activated: its waiting VOs go to the narrator with their pay fixed, the channel posts every 4 days, and its upcoming uploads moved with an Undo", [
+    s1?.state, Number(s1?.narrator_id), Number(s1?.compensation_cents), Number((await state(v2))?.narrator_id), everyFor(horror), (await listChannelNarration()).get(horror)?.activatedAt instanceof Date, token.length,
+  ], ["assigned", nia, 2500, nia, 4, true, 36]);
+  await post("/moves/undo", { token });
+  const airsUndone = (await pool.query("SELECT id, to_char(air_date, 'YYYY-MM-DD') AS air FROM records WHERE channel = $1 AND status = 'open' AND batch_no IS NULL ORDER BY id", [horror])).rows;
+  t("…Undo puts the respaced uploads back", JSON.stringify(airsUndone), JSON.stringify(airsBefore));
+
+  // A new video on the activated channel reaches its narrator by itself (the job), never one on a channel that isn't activated.
+  const v3 = await file("E-3", "What If Michael Myers Was In Stranger Things?", horror, 20);
+  const other = await file("E-4", "What If Sonic Met Mario?", "Specular Verse", 15);
+  const given = await autoAssign();
+  t("…a new video on the activated channel goes to its narrator by itself; one on a channel not activated waits", [given >= 1, Number((await state(v3))?.narrator_id), (await state(other))?.narrator_id ?? null], [true, nia, null]);
+
+  // The VO, step by step: script approved for recording, submitted, sent back, resubmitted.
+  await post(`/narration/video/${v1}/script`, { on: "1", back: `/r/${v1}` });
+  const afterScript = (await state(v1))?.state;
+  const early2 = await post(`/narration/video/${v2}/approve`, { back: `/r/${v2}` });
+  await post(`/narration/video/${v1}/submit`, { url: "https://example.com/nia/freddy.wav", back: `/r/${v1}` });
+  const myDay = await app.inject({ method: "GET", url: "/my-day", headers: { cookie } });
+  const counts = await narrationCounts();
+  t("…script approved → recording; nothing can be approved before it's submitted; submitted shows in My Day's To review with Listen and Approve", [
+    afterScript, loc(early2).includes("can't be done now"), (await state(v1))?.state, myDay.body.includes('id="review"'), myDay.body.includes("What If Freddy Krueger Met Pennywise?"),
+    myDay.body.includes("https://example.com/nia/freddy.wav"), counts.review,
+  ], ["recording", true, "submitted", true, true, true, 1]);
+  await post(`/narration/video/${v1}/revisions`, { notes: "Slower on the intro, please.", back: `/r/${v1}` });
+  const rev = await state(v1);
+  await post(`/narration/video/${v1}/submit`, { url: "https://example.com/nia/freddy-v2.wav", back: `/r/${v1}` });
+  t("…revisions send it back with notes; it's resubmitted", [rev?.state, (await state(v1))?.state], ["revisions", "submitted"]);
+
+  // Approved: one expense, $25 to Nia on the video, and the video's VO done. Undo removes an unpaid expense; approving again makes one.
+  await post(`/narration/video/${v1}/approve`, { back: `/r/${v1}` });
+  const e1 = await expenses(v1);
+  const twice = await post(`/narration/video/${v1}/approve`, { back: `/r/${v1}` });
+  t("…approved: the video's VO is done and exactly one contractor expense of $25 goes to the narrator; approving again is refused", [
+    (await state(v1))?.state, (await getRecord(v1))?.status, e1.length, Number(e1[0]?.amount_cents), Number(e1[0]?.person_id), e1[0]?.type, e1[0]?.status, loc(twice).includes("can't be done now"), (await expenses(v1)).length,
+  ], ["approved", "done", 1, 2500, nia, "contractor", "unpaid", true, 1]);
+  await post(`/narration/video/${v1}/unapprove`, { back: `/r/${v1}` });
+  const undone = { state: (await state(v1))?.state, status: (await getRecord(v1))?.status, n: (await expenses(v1)).length };
+  await post(`/narration/video/${v1}/approve`, { back: `/r/${v1}` });
+  const again = await expenses(v1);
+  await pool.query("UPDATE fin_expenses SET status = 'paid', paid_on = CURRENT_DATE WHERE id = $1", [again[0].id]);
+  await post(`/narration/video/${v1}/unapprove`, { back: `/r/${v1}` });
+  const kept = await expenses(v1);
+  await post(`/narration/video/${v1}/approve`, { back: `/r/${v1}` });
+  const final = await expenses(v1);
+  t("…undo, approve, pay, undo, approve again: never more than one expense, and a paid one is kept and reused", [
+    undone, again.length, kept.length, kept[0]?.status, final.length, final[0]?.id === again[0]?.id, Number((await state(v1))?.expense_id) === Number(final[0]?.id),
+  ], [{ state: "submitted", status: "open", n: 0 }, 1, 1, "paid", 1, true, true]);
+
+  // A VO with no pay worked out needs an amount typed; a typed amount is what's paid.
+  await pool.query("UPDATE vo_assignments SET compensation_cents = NULL WHERE record_id = $1", [v2]);
+  await post(`/narration/video/${v2}/submit`, { url: "", back: `/r/${v2}` });
+  const noPay = await post(`/narration/video/${v2}/approve`, { back: `/r/${v2}` });
+  await post(`/narration/video/${v2}/approve`, { amount: "30", back: `/r/${v2}` });
+  t("…with no pay worked out, approving asks for an amount; the amount typed is the expense", [loc(noPay).includes("Enter what it pays"), (await expenses(v2)).map((e) => Number(e.amount_cents))], [true, [3000]]);
+
+  // The pinned comment: once the video's up, it's on the checklist with the narrator's credit; ticked, it's off.
+  await setUploaded(v1, true);
+  const narr = await app.inject({ method: "GET", url: "/narration", headers: { cookie } });
+  await post(`/narration/video/${v1}/pinned`, { on: "1", back: "/narration#pins" });
+  const narr2 = await app.inject({ method: "GET", url: "/narration", headers: { cookie } });
+  t("…once it's up, the pinned-comment checklist has it with the narrator's credit; ticked, it's done", [
+    narr.body.includes('id="pins"'), narr.body.includes("Narrated by @nianarrates"), narr2.body.includes('id="pins"'),
+    (await pool.query("SELECT comment_pinned_at IS NOT NULL AS ok FROM vo_assignments WHERE record_id = $1", [v1])).rows[0].ok,
+  ], [true, true, false, true]);
+
+  // A day off of Ash's moves her VO due that day, never the narrator's.
+  const v5 = await file("E-5", "What If Chucky Met Annabelle?", horror, 18);
+  await autoAssign();
+  const ashVo = await file("E-6", "What If Spider-Man Lost His Mask?", "Specular Studios", 18);
+  const dueDay = async (id: number) => (await getRecord(id))?.voDue?.toISOString() ?? null;
+  const [narrBefore, ashBefore] = [await dueDay(v5), await dueDay(ashVo)];
+  await post("/days-off", { date: shiftDate(today, 12) });
+  const [narrAfter, ashAfter] = [await dueDay(v5), await dueDay(ashVo)];
+  t("…your day off moves your VO due that day, but not the narrator's", [narrAfter === narrBefore, ashAfter !== ashBefore, (await getRecord(v5))?.voOwner], [true, true, "narrator"]);
+  await post(`/days-off/${shiftDate(today, 12)}`, { on: "0" });
+
+  // Pages: the narrator's own page, a video's workflow, and the Narration page's sections all open.
+  const np = await app.inject({ method: "GET", url: `/narration/narrators/${nia}`, headers: { cookie } });
+  const vp = await app.inject({ method: "GET", url: `/r/${v3}`, headers: { cookie } });
+  t("…the narrator's page lists their VOs; a video's page has its next step", [
+    np.statusCode, np.body.includes("What If Freddy Krueger Met Pennywise?"), vp.body.includes("Script approved for recording"), narr.body.includes('id="narrators"'), narr.body.includes('id="progress"'),
+  ], [200, true, true, true, true]);
+
+  // Deactivated: new VOs wait again; what was given stays.
+  await post("/narration/channel/activate", { channel: hid, on: "0" });
+  const v7 = await file("E-7", "What If Ghostface Met Scream Queens?", horror, 22);
+  await autoAssign();
+  t("…deactivated, new VOs wait for a narrator again; ones already given stay theirs", [(await state(v7))?.narrator_id ?? null, Number((await state(v3))?.narrator_id)], [null, nia]);
+  t("every page opens with narrators working", await crawl(), []);
+}
+
 await app.close();
 await pool.end().catch(() => undefined);
 console.log(`\n${pass} passed, ${fail} failed\n`);

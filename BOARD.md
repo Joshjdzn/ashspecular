@@ -967,6 +967,74 @@ It only adds rows beside the videos (migration 057) and a line in each
 video's history; no video's record is changed. Running it again adds nothing
 that's there already.
 
+### Narrators
+
+A narrator is a person on **Finance → People** with a narration profile on
+top. Add one on the Narration page (**Narrators**: pick someone already on
+People, or type a new name, who's added there as a Narrator). Their own page
+(click their name) has their **stage** (Candidate, Paid trial assigned, Trial
+submitted, Trial under review, Approved, Active narrator, On hold, Rejected or
+inactive), contact, how they're credited in the pinned comment (a handle, or
+their name), turnaround and availability, and every VO they've had. Their
+**pay** is their pay model in Finance (*Pay in Finance*): per video, or per
+minute of the script read aloud (its word count at 150 words a minute).
+
+### A channel's narrator, and activating it
+
+On the Narration page, each Delegated channel has a **narrator** and a
+**backup**. Picking them gives them nothing yet. **Activate** confirms the
+narrator for the channel. It only works once they're an *Active narrator* and
+active in Finance; it isn't offered otherwise. Activating:
+
+- gives the channel's waiting VOs to them;
+- sets the channel to post **every 4 days** and moves its upcoming uploads to
+  that spacing, their VO and script deadlines with them (the same respacing as
+  Settings, nothing nearer than the VO buffer). The note at the top has
+  **Undo the schedule** (15 minutes).
+
+From then on, every new VO on the channel goes to its narrator by itself
+(checked every 10 minutes, so a video filed from Discord gets there too), or
+to the backup while the narrator is on hold or inactive. Changing the
+narrator takes the activation back until you activate again. **Deactivate**
+stops new VOs going out; anything already given stays where it is. A channel
+that isn't activated never gives anything out by itself: give VOs by hand.
+
+### A narrator's VO, step by step
+
+You drive every step on the narrator's behalf, from the video's **Narration**
+panel or the Narration page.
+
+1. **Given** to a narrator, by itself or by hand (*Give to…* on the Narration
+   page, or the panel's narrator picker; tick *Paid trial* for a trial). Its
+   pay is fixed now from their pay model; a later rate change leaves it alone.
+   *Take it back* returns it to nobody.
+2. **Script approved for recording.** Having the script isn't the same as it
+   being final: approve it when they can record (*Take back* undoes it).
+3. **Submitted**, with a link to their recording. It's in **To review** at
+   the top of My Day (and on the Narration page): *Listen*, then **Approve**
+   or **Revisions…** (what to change goes back to them; they resubmit).
+4. **Approved**: the video's VO is done, and their pay is logged as **one**
+   contractor expense on the video in Finance (owed until you pay it). If the
+   pay couldn't be worked out, type the amount; a typed amount always wins.
+   **Undo approval** sends it back to submitted and removes the expense if
+   it's still unpaid; one already paid stays and is reused if it's approved
+   again. A VO is never paid twice, however often it's approved and undone.
+
+The steps happen only in order: nothing is approved before it's submitted,
+and nothing can be approved twice. Each one is a line in the video's history.
+
+### The pinned comment
+
+Once a narrated video is up (or its air day has come), it's on the Narration
+page's **Pinned comments** checklist with the comment to post ("🎙️ Narrated
+by @handle", with Copy). Post it on YouTube, pin it, and tick **Posted &
+pinned**. It's on the video's panel too.
+
+### Days off
+
+Your days off move your own deadlines, never a narrator's: their VO deadlines
+stay where they are, and a day off spreads only your work.
+
 ## Uploads — every category, its own way
 
 The switch at the top of **Uploads** picks a category, and the whole page
