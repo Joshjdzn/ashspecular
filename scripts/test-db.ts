@@ -1068,7 +1068,7 @@ const { CHANNELS: CHANNELS_E2E } = await import("../src/catalog.js");
   const edited = await app.inject({ method: "GET", url: "/narration", headers: { cookie } });
   const vPage = await app.inject({ method: "GET", url: `/r/${v1}`, headers: { cookie } });
   t("…the pinned comment's wording is edited once on the Narration page, and every narrated video uses it with its narrator's credit", [
-    narr.body.includes("This is a draft, not your wording yet"), edited.body.includes("this story is voiced by @nianarrates"), vPage.body.includes("this story is voiced by @nianarrates"), edited.body.includes("This is a draft"),
+    narr.body.includes("introducing new human narrators across Specular"), edited.body.includes("this story is voiced by @nianarrates"), vPage.body.includes("this story is voiced by @nianarrates"), edited.body.includes("introducing new human narrators"),
   ], [true, true, true, false]);
   await post(`/narration/video/${v1}/pinned`, { on: "1", back: "/narration#pins" });
   const narr2 = await app.inject({ method: "GET", url: "/narration", headers: { cookie } });

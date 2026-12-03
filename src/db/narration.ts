@@ -794,7 +794,7 @@ export async function getCommentTemplate(): Promise<{ text: string; saved: boole
   return v.trim() ? { text: v, saved: true } : { text: DEFAULT_COMMENT, saved: false };
 }
 
-/** Save it (empty: back to the default draft). */
+/** Save it (empty: back to the studio's original). */
 export async function saveCommentTemplate(text: string): Promise<void> {
   const clean = text.replace(/\r\n/g, "\n").trim().slice(0, COMMENT_MAX);
   if (!clean) {

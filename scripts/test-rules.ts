@@ -2609,7 +2609,7 @@ section("Narration: the workflow");
   ], [1, null, null, null, 4, null, false]);
   t("the pinned comment is the studio's explanation with the narrator's credit where it says {narrator}, else added at the end; their handle, else their name", [
     creditComment("Nia", "@nianarrates", "New voices are here! Voiced by {narrator}."), creditComment("Nia", "  ", "We've brought human narrators onto the team."),
-    creditComment("Nia", "@nia").startsWith("You might notice a new voice"), creditComment("Nia", "@nia", "   ").endsWith("🎙️ Narrated by @nia"),
+    creditComment("Nia", "@nia").startsWith("Hey everyone! You might notice a different voice"), creditComment("Nia", "@nia", "   ").endsWith("🎙️ Narrated by @nia"),
   ], ["New voices are here! Voiced by @nianarrates.", "We've brought human narrators onto the team.\n\n🎙️ Narrated by Nia", true, true]);
 }
 

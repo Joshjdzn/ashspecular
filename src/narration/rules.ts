@@ -214,13 +214,15 @@ export function autoNarratorFor(
 }
 
 /**
- * The pinned comment's text until one is saved on the Narration page: a
- * draft explaining the new narrators, to be replaced with the studio's own
- * wording. `{narrator}` is where the narrator's credit goes.
+ * The pinned comment's text until another is saved on the Narration page:
+ * the studio's explanation of its new human narrators. With no `{narrator}`
+ * in it, the narrator's credit goes on its own line at the end.
  */
-export const DEFAULT_COMMENT = `You might notice a new voice on this one! We're bringing human narrators onto the team so we can keep the stories coming. Every script is still ours — let us know what you think.
+export const DEFAULT_COMMENT = `Hey everyone! You might notice a different voice in today's video. I'm currently introducing new human narrators across Specular to help us upload more consistently and bring some fresh personalities to our channels.
 
-🎙️ Narrated by {narrator}`;
+I'm still actively involved in the creative and production process, and rest assured, these are real people, not AI-generated voices!
+
+I'd love to hear your thoughts on the new narrator as we experiment with this over the next few weeks. Thank you for your continued support!`;
 
 /** The pinned comment's template, at most this long (well inside YouTube's limit). */
 export const COMMENT_MAX = 2000;

@@ -1036,7 +1036,8 @@ of bringing human narrators onto the team, with the narrator's credit. Edit
 its wording once, for every video, in **Pinned comment** on the Narration
 page: write `{narrator}` where the credit goes (their handle from their
 profile, else their name); without it, "🎙️ Narrated by …" is added at the
-end. Until it's saved, a draft is shown with a note to replace it.
+end. It starts as the studio's announcement of its new human narrators, with
+the credit on its own line; **Back to the original** returns to it.
 
 Once a narrated video is up (or its air day has come), it's on the Narration
 page's **Pinned comments** checklist with its comment to copy. Post it on

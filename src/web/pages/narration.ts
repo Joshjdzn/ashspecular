@@ -76,7 +76,7 @@ export interface NarrationPageData {
   pins?: Array<{ record: StoredRecord; narrator: string; credit: string }>;
   /** Undo for the schedule a channel's activation respaced. */
   undo?: string;
-  /** The pinned comment's wording for every narrated video, and whether it's been saved (else the default draft). */
+  /** The pinned comment's wording for every narrated video, and whether it's been changed (else the studio's original). */
   comment?: { text: string; saved: boolean };
 }
 
@@ -565,9 +565,8 @@ export function renderNarrator(shell: Shell, n: Narrator, vos: Array<{ record: S
 export function commentEditor(c: { text: string; saved: boolean }): string {
   return `<form method="post" action="/narration/comment" class="panel narr-commentf" id="comment">
     <h2>Pinned comment <span class="sub">— the explanation every narrated video gets, pinned once it's up. Write <code>{narrator}</code> where their credit goes; without it, "🎙️ Narrated by …" is added at the end.</span></h2>
-    ${c.saved ? "" : `<p class="narr-warn">This is a draft, not your wording yet: replace it with the studio's explanation, then save.</p>`}
     <textarea name="text" rows="6" maxlength="${COMMENT_MAX}" aria-label="The pinned comment">${esc(c.text)}</textarea>
-    <div class="setsave"><button class="clear">Save the comment</button>${c.saved ? `<button class="clear secondary" name="text" value="" formnovalidate onclick="return confirm('Go back to the default draft?')">Back to the draft</button>` : ""}</div>
+    <div class="setsave"><button class="clear">Save the comment</button>${c.saved ? `<button class="clear secondary" name="text" value="" formnovalidate onclick="return confirm('Go back to the studio\\'s original wording?')">Back to the original</button>` : ""}</div>
   </form>`;
 }
 
