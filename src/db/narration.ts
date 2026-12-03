@@ -11,7 +11,7 @@ import { getRecord, openStoriesVideos, setStatus, voOwnerSql, type StoredRecord 
 import { minutesSpent, runningTimer, stopTimer } from "./timers.js";
 import { CHANNELS, type Channel } from "../catalog.js";
 import {
-  KEEP_PERSONAL, TO_DELEGATE, VO_STATE_LABEL, autoNarratorFor, canAutoAssign, canStep, findPiece, isDoomVsViltrumites, planSetup,
+  COMMENT_MAX, DEFAULT_COMMENT, KEEP_PERSONAL, TO_DELEGATE, VO_STATE_LABEL, autoNarratorFor, canAutoAssign, canStep, findPiece, isDoomVsViltrumites, planSetup,
   type NarrationMode, type NarratorStage, type Override, type SetupRow, type VoState, type VoStep,
 } from "../narration/rules.js";
 import { ORG_TZ, dateIn } from "../parse/derive.js";
@@ -74,20 +74,21 @@ export async function eventsFor(recordId: number): Promise<VoEvent[]> {
 
 /** What a video's Narration panel shows: its channel's setting, its own override, its history. */
 export async function videoNarration(r: StoredRecord): Promise<{
-  channelMode: NarrationMode; override: Override | null; events: VoEvent[]; assignment: Assignment | null; narrators: Narrator[]; credit: { name: string; credit: string } | null;
+  channelMode: NarrationMode; override: Override | null; events: VoEvent[]; assignment: Assignment | null; narrators: Narrator[]; credit: { name: string; credit: string } | null; comment: string;
 }> {
-  const [ch, a, events, narrators] = await Promise.all([
+  const [ch, a, events, narrators, comment] = await Promise.all([
     r.channel ? pool.query("SELECT mode FROM channel_narration WHERE channel = $1", [r.channel]) : Promise.resolve({ rows: [] as Array<{ mode: string }> }),
     pool.query("SELECT * FROM vo_assignments WHERE record_id = $1", [r.id]),
     eventsFor(r.id),
     listNarrators(),
+    getCommentTemplate(),
   ]);
   const o = a.rows[0]?.override;
   const assignment = a.rows[0] ? assignmentOf(a.rows[0]) : null;
   const who = assignment?.narratorId ? narrators.find((n) => n.id === assignment.narratorId) : null;
   return {
     channelMode: ch.rows[0]?.mode === "delegated" ? "delegated" : "personal", override: o === "personal" || o === "delegated" ? o : null, events,
-    assignment, narrators, credit: who ? { name: who.name, credit: who.credit } : null,
+    assignment, narrators, credit: who ? { name: who.name, credit: who.credit } : null, comment: comment.text,
   };
 }
 
@@ -782,4 +783,27 @@ export async function commentsToPin(today: string): Promise<Array<{ record: Stor
     if (record) out.push({ record, narrator: row.name, credit: row.credit });
   }
   return out;
+}
+
+// ── the pinned comment's wording ────────────────────────────────────────────
+
+/** The pinned comment's template for every narrated video (DEFAULT_COMMENT until one is saved). */
+export async function getCommentTemplate(): Promise<{ text: string; saved: boolean }> {
+  const { rows } = await pool.query("SELECT value FROM app_settings WHERE key = 'narration_comment'");
+  const v = rows[0]?.value ? String(rows[0].value) : "";
+  return v.trim() ? { text: v, saved: true } : { text: DEFAULT_COMMENT, saved: false };
+}
+
+/** Save it (empty: back to the default draft). */
+export async function saveCommentTemplate(text: string): Promise<void> {
+  const clean = text.replace(/\r\n/g, "\n").trim().slice(0, COMMENT_MAX);
+  if (!clean) {
+    await pool.query("DELETE FROM app_settings WHERE key = 'narration_comment'");
+    return;
+  }
+  await pool.query(
+    `INSERT INTO app_settings (key, value, secret, updated_at) VALUES ('narration_comment', $1, false, now())
+     ON CONFLICT (key) DO UPDATE SET value = $1, updated_at = now()`,
+    [clean],
+  );
 }

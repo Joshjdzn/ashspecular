@@ -213,7 +213,26 @@ export function autoNarratorFor(
   return null;
 }
 
-/** The pinned comment crediting a narrator: their credit ("@handle") or their name. */
-export function creditComment(name: string, credit: string): string {
-  return `🎙️ Narrated by ${credit.trim() || name}`;
+/**
+ * The pinned comment's text until one is saved on the Narration page: a
+ * draft explaining the new narrators, to be replaced with the studio's own
+ * wording. `{narrator}` is where the narrator's credit goes.
+ */
+export const DEFAULT_COMMENT = `You might notice a new voice on this one! We're bringing human narrators onto the team so we can keep the stories coming. Every script is still ours — let us know what you think.
+
+🎙️ Narrated by {narrator}`;
+
+/** The pinned comment's template, at most this long (well inside YouTube's limit). */
+export const COMMENT_MAX = 2000;
+
+/**
+ * The pinned comment for a narrated video: the studio's explanation
+ * (`template`, edited on the Narration page) with the narrator's credit
+ * ("@handle", else their name) where it says {narrator}, or on its own line
+ * after it when the template doesn't say where.
+ */
+export function creditComment(name: string, credit: string, template: string = DEFAULT_COMMENT): string {
+  const who = credit.trim() || name;
+  const t = template.trim() || DEFAULT_COMMENT;
+  return t.includes("{narrator}") ? t.split("{narrator}").join(who) : `${t}\n\n🎙️ Narrated by ${who}`;
 }

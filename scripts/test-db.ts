@@ -836,7 +836,9 @@ t("every page opens with a little of everything in it", await crawl(), []);
   const soon = await file("N-7", "What If Kakashi Trained Naruto Alone?", "Specular Manga", "stories", 6);
   await pool.query("UPDATE records SET status = 'done', done_at = now() WHERE id = $1", [finished]);
   await pool.query("INSERT INTO time_entries (record_id, started_at, ended_at) VALUES ($1, now() - interval '50 minutes', now() - interval '30 minutes')", [started]);
-  // The Doom video was half recorded without the timer: the set-up keeps it by name, not by tracked time.
+  // The Doom video is half recorded (its tracked recording kept): the set-up keeps it by name, not by tracked time.
+  await pool.query("INSERT INTO time_entries (record_id, started_at, ended_at) VALUES ($1, now() - interval '3 hours', now() - interval '2 hours')", [doom]);
+  const law = await file("N-9", "Every Law Of The Multiverse, Explained", "Specular Law", "stories", 7);
   const owner = async (id: number) => (await getRecord(id))?.voOwner ?? null;
   const mine = async () => new Set((await loadWork()).items.map((i) => i.id));
 
@@ -866,6 +868,13 @@ t("every page opens with a little of everything in it", await crawl(), []);
   const recordsAfter = JSON.stringify((await pool.query("SELECT * FROM records ORDER BY id")).rows);
   t("…set up: no video's record or tracked time changed at all", [recordsAfter === recordsBefore, JSON.stringify((await pool.query("SELECT * FROM time_entries ORDER BY id")).rows) === timeBefore], [true, true]);
   const after = await mine();
+  const modesNow = await listChannelNarration();
+  t("…your long-term plan: Studios, Anime and FNAF personal; the ten delegated; Doom yours with its tracked hour kept; Specular Law untouched", [
+    ["Specular Studios", "Specular Anime", "Specular FNAF"].map((c) => modesNow.get(c)?.mode),
+    ["Specular Comics", "Specular Animation", "Specular Manga", "Specular Force", "Specular Verse", "Specular Horror", "Specular YOU", "Specular Battles", "Specular Survives", "Specular Piece Stories"].every((c) => modesNow.get(c)?.mode === "delegated"),
+    modesNow.has("Specular Law"), await owner(law), await owner(doom),
+    Number((await pool.query("SELECT COALESCE(sum(extract(epoch from ended_at - started_at)), 0) AS s FROM time_entries WHERE record_id = $1", [doom])).rows[0].s) >= 3600,
+  ], [["personal", "personal", "personal"], true, false, "ash", "ash", true]);
   t("…Studios and Doom stay yours, the started Comics VO stays yours, the fresh one and Piece's go to the narrators; done stays yours; Movies untouched", [
     await owner(studios), await owner(doom), await owner(started), await owner(fresh), await owner(piece), await owner(finished), await owner(movie),
     [studios, doom, started].every((id) => after.has(id)), [fresh, piece, soon].some((id) => after.has(id)),
@@ -968,19 +977,36 @@ const { CHANNELS: CHANNELS_E2E } = await import("../src/catalog.js");
   // Their channel: Horror (delegated by the set-up). Not confirmed yet, so activating is refused and nothing is given out.
   const hid = CHANNELS_E2E.find((c) => c.name === horror)!.id;
   await post("/narration/channel/narrators", { channel: hid, primary: String(nia), backup: "" });
-  const early = await post("/narration/channel/activate", { channel: hid, on: "1" });
+  const early = await post("/narration/channel/activate", { channel: hid, on: "1", confirm: "1" });
   await autoAssign();
   t("…a channel's narrator who isn't confirmed (an Active narrator) can't be activated, and gets nothing by themselves", [loc(early).includes("isn't confirmed yet"), (await state(v1))?.narrator_id ?? null], [true, null]);
 
   // Confirmed: stage Active narrator. Activating gives its waiting VOs to them (pay fixed at $25) and moves it to every 4 days, with Undo.
   await post(`/narration/narrators/${nia}`, { stage: "active", contact: "nia@example.com", credit: "@nianarrates", turnaround: "3", availability: "weekdays" });
+  // Committed work keeps its day: one VO given to Nia by hand before activation, and one of yours on the channel.
+  const committedVo = await file("E-0", "What If Leatherface Met Jigsaw?", horror, 9);
+  await post(`/narration/video/${committedVo}/assign`, { narrator: String(nia), back: "/narration" });
+  const yours = await file("E-00", "What If Slender Man Was Real?", horror, 11);
+  await post(`/narration/video/${yours}/owner`, { owner: "personal", back: "/narration" });
+  const airOf = async (id: number) => (await pool.query("SELECT to_char(air_date, 'YYYY-MM-DD') AS d, vo_due FROM records WHERE id = $1", [id])).rows[0];
+  const [committedBefore, yoursBefore] = [await airOf(committedVo), await airOf(yours)];
   const airsBefore = (await pool.query("SELECT id, to_char(air_date, 'YYYY-MM-DD') AS air FROM records WHERE channel = $1 AND status = 'open' AND batch_no IS NULL ORDER BY id", [horror])).rows;
-  const activated = await post("/narration/channel/activate", { channel: hid, on: "1" });
+  const preview = await app.inject({ method: "GET", url: `/narration/channel/${hid}/activate`, headers: { cookie } });
+  const unticked = await post("/narration/channel/activate", { channel: hid, on: "1" });
+  const airsPreviewed = (await pool.query("SELECT id, to_char(air_date, 'YYYY-MM-DD') AS air FROM records WHERE channel = $1 AND status = 'open' AND batch_no IS NULL ORDER BY id", [horror])).rows;
+  t("…activating starts with a preview of what's given out, what moves and what keeps its day; it changes nothing until ticked", [
+    preview.statusCode, preview.body.includes("What activating does"), preview.body.includes("keeps its day — Nia Narrator has it"), preview.body.includes("keeps its day — your VO"),
+    unticked.location, JSON.stringify(airsPreviewed) === JSON.stringify(airsBefore), (await state(v1))?.narrator_id ?? null,
+  ], [200, true, true, true, `/narration/channel/${hid}/activate`, true, null]);
+  const activated = await post("/narration/channel/activate", { channel: hid, on: "1", confirm: "1" });
   const token = new URL(activated.location ?? "/", "http://x").searchParams.get("undo") ?? "";
   const s1 = await state(v1);
   t("…activated: its waiting VOs go to the narrator with their pay fixed, the channel posts every 4 days, and its upcoming uploads moved with an Undo", [
     s1?.state, Number(s1?.narrator_id), Number(s1?.compensation_cents), Number((await state(v2))?.narrator_id), everyFor(horror), (await listChannelNarration()).get(horror)?.activatedAt instanceof Date, token.length,
   ], ["assigned", nia, 2500, nia, 4, true, 36]);
+  t("…committed work kept its day and deadline: the VO already given out, and yours", [
+    JSON.stringify(await airOf(committedVo)) === JSON.stringify(committedBefore), JSON.stringify(await airOf(yours)) === JSON.stringify(yoursBefore),
+  ], [true, true]);
   await post("/moves/undo", { token });
   const airsUndone = (await pool.query("SELECT id, to_char(air_date, 'YYYY-MM-DD') AS air FROM records WHERE channel = $1 AND status = 'open' AND batch_no IS NULL ORDER BY id", [horror])).rows;
   t("…Undo puts the respaced uploads back", JSON.stringify(airsUndone), JSON.stringify(airsBefore));
@@ -1037,6 +1063,13 @@ const { CHANNELS: CHANNELS_E2E } = await import("../src/catalog.js");
   // The pinned comment: once the video's up, it's on the checklist with the narrator's credit; ticked, it's off.
   await setUploaded(v1, true);
   const narr = await app.inject({ method: "GET", url: "/narration", headers: { cookie } });
+  // The comment's wording is one template for every narrated video, edited on the Narration page.
+  await post("/narration/comment", { text: "We're welcoming human narrators to the channel — this story is voiced by {narrator}. Tell us what you think!" });
+  const edited = await app.inject({ method: "GET", url: "/narration", headers: { cookie } });
+  const vPage = await app.inject({ method: "GET", url: `/r/${v1}`, headers: { cookie } });
+  t("…the pinned comment's wording is edited once on the Narration page, and every narrated video uses it with its narrator's credit", [
+    narr.body.includes("This is a draft, not your wording yet"), edited.body.includes("this story is voiced by @nianarrates"), vPage.body.includes("this story is voiced by @nianarrates"), edited.body.includes("This is a draft"),
+  ], [true, true, true, false]);
   await post(`/narration/video/${v1}/pinned`, { on: "1", back: "/narration#pins" });
   const narr2 = await app.inject({ method: "GET", url: "/narration", headers: { cookie } });
   t("…once it's up, the pinned-comment checklist has it with the narrator's credit; ticked, it's done", [

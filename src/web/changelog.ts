@@ -23,9 +23,9 @@ export const RELEASES: Release[] = [
     title: "Narrators: profiles, assignments, review and pay",
     changes: [
       { text: "Narration → Narrators: add narrators from Finance's People, with their stage, contact, credit and turnaround. Their pay is their Finance pay model.", href: "/narration#narrators" },
-      { text: "Give a channel a narrator and Activate it: its VOs go to them by themselves, and it moves to an upload every 4 days (with Undo).", href: "/narration" },
+      { text: "Give a channel a narrator and Activate it, from a preview: its VOs go to them by themselves, and it moves to an upload every 4 days. Work already committed keeps its day; Undo puts the schedule back.", href: "/narration" },
       { text: "Each narrator's VO: script approved for recording, submitted, revisions, approved. Submitted VOs are in My Day's To review; approving logs one expense in Finance and finishes the VO.", href: "/my-day#review" },
-      { text: "Pinned comments: a checklist of uploaded narrated videos to credit, with the comment to copy. Your days off no longer move narrators' deadlines.", href: "/narration#pins" },
+      { text: "Pinned comments: one explanation of the new narrators, edited once on the Narration page, with each narrator's credit; a checklist of uploaded videos to post and pin it on. Your days off no longer move narrators' deadlines.", href: "/narration#comment" },
     ],
   },
   {

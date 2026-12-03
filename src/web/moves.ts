@@ -124,15 +124,26 @@ export async function moveWithRest(
  * paused and batch videos stay put. All or nothing; returns what moved and
  * how it was, for Undo.
  */
-export async function respaceChannel(channel: string, every: number): Promise<{ moved: number; snaps: MoveSnapshot[] }> {
-  const today = dateIn(ORG_TZ);
-  const [schedule, last] = await Promise.all([channelSchedule(channel, "posting", today), lastPostedDay(channel, today)]);
-  const videos = schedule.filter((r) => r.airDate && !r.uploadedAt).map((r) => ({ id: r.id, air: r.airDate! }));
-  const plan = respacePlan(videos, every, last, shiftDate(today, VO_BUFFER_DAYS));
+export async function respaceChannel(channel: string, every: number, keep?: (r: StoredRecord) => boolean): Promise<{ moved: number; snaps: MoveSnapshot[] }> {
+  const { plan } = await respacePreview(channel, every, keep);
   if (!plan.length) return { moved: 0, snaps: [] };
   const snaps = await snapshotMoves(plan.map((m) => m.id));
   await inTransaction(async (db) => {
     for (const m of plan) await moveAir(m.id, m.to, voFor(m.to), db, daysBetween(m.from, m.to));
   });
   return { moved: plan.length, snaps };
+}
+
+/**
+ * What respacing a channel would do, changing nothing: each upcoming upload
+ * that moves (from, to), and the channel's upcoming videos. `keep` marks
+ * videos whose day stays (work committed to it); the rest are spaced around them.
+ */
+export async function respacePreview(channel: string, every: number, keep?: (r: StoredRecord) => boolean): Promise<{ plan: Array<{ id: number; from: string; to: string }>; videos: StoredRecord[] }> {
+  const today = dateIn(ORG_TZ);
+  const [schedule, last] = await Promise.all([channelSchedule(channel, "posting", today), lastPostedDay(channel, today)]);
+  const upcoming = schedule.filter((r) => r.airDate && !r.uploadedAt);
+  const fixed = new Set(keep ? upcoming.filter(keep).map((r) => r.id) : []);
+  const plan = respacePlan(upcoming.map((r) => ({ id: r.id, air: r.airDate! })), every, last, shiftDate(today, VO_BUFFER_DAYS), fixed);
+  return { plan, videos: upcoming.sort((a, b) => a.airDate!.localeCompare(b.airDate!) || a.id - b.id) };
 }

@@ -9,11 +9,11 @@ import type { StoredRecord } from "../../db/records.js";
 import type { Assignment, ChannelNarration, ModeChange, NarrationCounts, Narrator, SetupDone, SetupPreview, VoEvent } from "../../db/narration.js";
 import { UNASSIGNED_SOON_DAYS, needsAsh } from "../../db/narration.js";
 import {
-  NARRATOR_STAGES, OWNERSHIP_LABEL, STAGE_LABEL, VO_STATE_LABEL, canStep, channelOwnership, creditComment,
+  COMMENT_MAX, DEFAULT_COMMENT, NARRATOR_STAGES, OWNERSHIP_LABEL, STAGE_LABEL, VO_STATE_LABEL, canStep, channelOwnership, creditComment,
   type NarrationMode, type NarratorStage, type Override, type SetupAction,
 } from "../../narration/rules.js";
 import { fmtMoney } from "../../finance/money.js";
-import { ORG_TZ, dateIn, renderIn, usDate } from "../../parse/derive.js";
+import { ORG_TZ, VO_BUFFER_DAYS, dateIn, renderIn, shiftDate, usDate } from "../../parse/derive.js";
 import { type Shell, channelColour, fmtMin, layout, pageHeader, scriptMark } from "../page.js";
 import { esc, safeHref } from "../html.js";
 import { channelInk } from "../../catalog.js";
@@ -76,6 +76,8 @@ export interface NarrationPageData {
   pins?: Array<{ record: StoredRecord; narrator: string; credit: string }>;
   /** Undo for the schedule a channel's activation respaced. */
   undo?: string;
+  /** The pinned comment's wording for every narrated video, and whether it's been saved (else the default draft). */
+  comment?: { text: string; saved: boolean };
 }
 
 function setupCard(d: NarrationPageData): string {
@@ -194,7 +196,8 @@ export function renderNarration(shell: Shell, d: NarrationPageData): string {
     ${channelTable(d)}
     ${needs}
     ${inProgressSection(d.vos, d.assignments ?? new Map(), d.now)}
-    ${pinsSection(d.pins ?? [])}
+    ${pinsSection(d.pins ?? [], d.comment?.text ?? DEFAULT_COMMENT)}
+    ${commentEditor(d.comment ?? { text: DEFAULT_COMMENT, saved: false })}
     ${narratorsSection(d.narrators ?? [], d.people ?? [])}
     ${kept}`,
   );
@@ -298,6 +301,8 @@ export interface VideoNarration {
   assignment?: Assignment | null;
   narrators?: Narrator[];
   credit?: { name: string; credit: string } | null;
+  /** The pinned comment's wording, as edited on the Narration page. */
+  comment?: string;
 }
 
 const EVENT_TEXT: Record<string, string> = { ash: "you", narrator: "the narrators", channel: "its channel" };
@@ -348,7 +353,7 @@ export function narrationPanel(r: StoredRecord, v: VideoNarration): string {
           </form>`
         : ""
     }
-    ${workflowBlock(r, v.assignment ?? null, v.narrators ?? [], v.credit ?? null)}
+    ${workflowBlock(r, v.assignment ?? null, v.narrators ?? [], v.credit ?? null, v.comment)}
     ${history}
   </section>`;
 }
@@ -462,22 +467,22 @@ export function channelNarratorCell(line: ChannelLine, narrators: Narrator[]): s
            <form method="post" action="/narration/channel/activate" class="narr-inl"><input type="hidden" name="channel" value="${esc(line.ch.id)}"><input type="hidden" name="on" value="0"><button class="linkbtn">Deactivate</button></form>`
         : primary
           ? ready
-            ? `<form method="post" action="/narration/channel/activate" class="narr-inl" onsubmit="return confirm('Activate ${esc(primary.name).replace(/'/g, "")} for ${esc(line.ch.name).replace(/'/g, "")}? Its waiting VOs go to them, and its upcoming uploads move to every 4 days (with Undo).')"><input type="hidden" name="channel" value="${esc(line.ch.id)}"><input type="hidden" name="on" value="1"><button class="clear">Activate</button></form>`
+            ? `<a class="clear narr-inl" href="/narration/channel/${esc(line.ch.id)}/activate">Activate…</a>`
             : `<small class="narr-own unassigned">${esc(primary.name)} isn't confirmed yet (${esc(STAGE_LABEL[primary.stage])}${primary.active ? "" : ", inactive"})</small>`
           : ""
     }`;
 }
 
 /** Uploaded narrators' videos whose credit comment still needs posting and pinning. */
-export function pinsSection(items: Array<{ record: StoredRecord; narrator: string; credit: string }>): string {
+export function pinsSection(items: Array<{ record: StoredRecord; narrator: string; credit: string }>, template: string): string {
   if (!items.length) return "";
   return `<section class="panel" id="pins"><h2>Pinned comments <span class="sub">— ${items.length} uploaded video${items.length === 1 ? "" : "s"} to credit: post the comment, pin it, then tick it</span></h2>
     <div class="narr-list">${items
       .map((x) => {
-        const text = creditComment(x.narrator, x.credit);
+        const text = creditComment(x.narrator, x.credit, template);
         return `<div class="narr-vo">
           <div class="narr-main"><a class="wt" href="/r/${x.record.id}#narration">${esc(x.record.title ?? x.record.code ?? "(untitled)")}</a>
-            <div class="wmeta">${x.record.channel ? chip(x.record.channel) : ""}<span>${x.record.airDate ? `aired ${esc(usDate(x.record.airDate).replace(/\/\d{4}$/, ""))}` : ""}</span><code class="narr-credit">${esc(text)}</code></div></div>
+            <div class="wmeta">${x.record.channel ? chip(x.record.channel) : ""}<span>${x.record.airDate ? `aired ${esc(usDate(x.record.airDate).replace(/\/\d{4}$/, ""))}` : ""}</span><span>${esc(x.narrator)}</span></div><pre class="narr-credit">${esc(text)}</pre></div>
           <button class="linkbtn" type="button" onclick="navigator.clipboard&&navigator.clipboard.writeText(${esc(JSON.stringify(text))}).then(()=>{this.textContent='✓ Copied'})">Copy</button>
           <form method="post" action="/narration/video/${x.record.id}/pinned">${backTo("/narration#pins")}<input type="hidden" name="on" value="1"><button class="clear secondary">Posted &amp; pinned</button></form>
         </div>`;
@@ -486,7 +491,7 @@ export function pinsSection(items: Array<{ record: StoredRecord; narrator: strin
 }
 
 /** The workflow block in a video's Narration panel: who has it, the next step, the review, the pay, the pinned comment. */
-export function workflowBlock(r: StoredRecord, a: Assignment | null, narrators: Narrator[], credit: { name: string; credit: string } | null): string {
+export function workflowBlock(r: StoredRecord, a: Assignment | null, narrators: Narrator[], credit: { name: string; credit: string } | null, template?: string): string {
   if (r.voOwner !== "narrator") return "";
   const state = a?.state ?? "unassigned";
   const back = `/r/${r.id}#narration`;
@@ -517,12 +522,12 @@ export function workflowBlock(r: StoredRecord, a: Assignment | null, narrators: 
     parts.push(`<div class="narr-wf"><span class="narr-state approved">Approved ${a.approvedAt ? esc(renderIn(a.approvedAt, ORG_TZ, "ET")) : ""}${a.compensationCents !== null ? ` · ${money(a.compensationCents)}` : ""}</span>${a.expenseId ? `<a class="linkbtn" href="/finance/expenses/${a.expenseId}">Its expense</a>` : ""}
       <form method="post" action="/narration/video/${r.id}/unapprove" class="narr-inl" onsubmit="return confirm('Take the approval back? The VO is submitted again; its expense is removed if it's still unpaid.')">${backTo(back)}<button class="linkbtn">Undo approval</button></form></div>`);
     if (credit) {
-      const text = creditComment(credit.name, credit.credit);
-      parts.push(`<div class="narr-wf"><code class="narr-credit">${esc(text)}</code>${
+      const text = creditComment(credit.name, credit.credit, template);
+      parts.push(`<div class="narr-wf col"><pre class="narr-credit">${esc(text)}</pre><div class="narr-wf"><button class="linkbtn" type="button" onclick="navigator.clipboard&&navigator.clipboard.writeText(${esc(JSON.stringify(text))}).then(()=>{this.textContent='✓ Copied'})">Copy the comment</button>${
         a.commentPinnedAt
           ? `<span class="narr-state approved">Pinned ${esc(renderIn(a.commentPinnedAt, ORG_TZ, "ET"))}</span><form method="post" action="/narration/video/${r.id}/pinned" class="narr-inl">${backTo(back)}<input type="hidden" name="on" value="0"><button class="linkbtn">Not pinned after all</button></form>`
           : `<form method="post" action="/narration/video/${r.id}/pinned" class="narr-inl">${backTo(back)}<input type="hidden" name="on" value="1"><button class="clear secondary">Comment posted &amp; pinned</button></form>`
-      }</div>`);
+      }</div></div>`);
     }
   }
   return `<div class="narr-flow">${parts.join("")}</div>`;
@@ -553,5 +558,61 @@ export function renderNarrator(shell: Shell, n: Narrator, vos: Array<{ record: S
     <section class="panel"><h2>Their VOs <span class="sub">— ${n.open} open · ${n.approved} approved</span></h2>
       ${list ? `<div class="nt-scroll"><table class="nt-table narr-table"><thead><tr><th class="l">Video</th><th class="l">Channel</th><th class="l">Where it is</th><th>VO due</th><th>Pays</th></tr></thead><tbody>${list}</tbody></table></div>` : `<div class="empty">None yet.</div>`}
     </section>`,
+  );
+}
+
+/** The pinned comment's wording, for every narrated video: one template, edited here. */
+export function commentEditor(c: { text: string; saved: boolean }): string {
+  return `<form method="post" action="/narration/comment" class="panel narr-commentf" id="comment">
+    <h2>Pinned comment <span class="sub">— the explanation every narrated video gets, pinned once it's up. Write <code>{narrator}</code> where their credit goes; without it, "🎙️ Narrated by …" is added at the end.</span></h2>
+    ${c.saved ? "" : `<p class="narr-warn">This is a draft, not your wording yet: replace it with the studio's explanation, then save.</p>`}
+    <textarea name="text" rows="6" maxlength="${COMMENT_MAX}" aria-label="The pinned comment">${esc(c.text)}</textarea>
+    <div class="setsave"><button class="clear">Save the comment</button>${c.saved ? `<button class="clear secondary" name="text" value="" formnovalidate onclick="return confirm('Go back to the default draft?')">Back to the draft</button>` : ""}</div>
+  </form>`;
+}
+
+/**
+ * Activating a channel, previewed: who gets its VOs, its new spacing, every
+ * upcoming upload that moves (and its VO deadline) and every one that keeps
+ * its day because work is committed to it. Nothing changes until it's ticked.
+ */
+export function renderActivation(shell: Shell, p: {
+  ch: Channel; narrator: string; ready: boolean; why: string | null; respaces: boolean; every: number | null; activeAlready: boolean; waiting: number;
+  rows: Array<{ record: StoredRecord; to: string | null; kept: string | null }>;
+}): string {
+  const short = (d: string) => usDate(d).replace(/\/\d{4}$/, "");
+  const vo = (air: string) => short(shiftDate(air, -VO_BUFFER_DAYS));
+  const moving = p.rows.filter((x) => x.to);
+  const rows = p.rows.map((x) => {
+    const r = x.record;
+    const air = r.airDate!;
+    const upload = x.to ? `upload <s>${esc(short(air))}</s> → <b>${esc(short(x.to))}</b>` : `upload ${esc(short(air))}`;
+    const voDue = x.to ? `VO due <s>${r.voDue ? esc(md(r.voDue)) : "—"}</s> → <b>${esc(vo(x.to))}</b>` : `VO due ${r.voDue ? esc(md(r.voDue)) : "—"}`;
+    const what = x.kept ? `keeps its day — ${esc(x.kept)}` : x.to ? "moves, then goes to the narrator" : "stays, then goes to the narrator";
+    return `<div class="narr-vo${x.to ? " moves" : ""}${x.kept ? " kept" : ""}"><div class="narr-main"><a class="wt" href="/r/${r.id}#narration">${esc(r.title ?? r.code ?? "(untitled)")}</a>
+      <div class="wmeta"><span>${upload}</span><span>${voDue}</span><span class="narr-what">${what}</span></div></div></div>`;
+  }).join("");
+  return layout(
+    `Activate ${p.ch.name}`,
+    shell,
+    `${pageHeader(`Activate ${p.ch.name}`, `<a class="clear secondary" href="/narration">← Narration</a>`)}
+    <section class="panel">
+      <h2>What activating does <span class="sub">— nothing changes until you tick the box and press Activate</span></h2>
+      ${p.why ? `<p class="narr-warn">${esc(p.why)}</p>` : ""}
+      <ul class="narr-plan-list">
+        <li><b>${esc(p.narrator || "Its narrator")}</b> is confirmed for ${esc(p.ch.name)}: its ${p.waiting} VO${p.waiting === 1 ? "" : "s"} waiting for a narrator go to them now, and every new one after, by itself.</li>
+        ${p.respaces ? `<li>${esc(p.ch.name)} posts <b>every 4 days</b>${p.every && p.every !== 4 ? ` (now every ${p.every})` : ""}. ${moving.length ? `<b>${moving.length}</b> upcoming upload${moving.length === 1 ? "" : "s"} move to that spacing, each VO and script deadline with it` : "No upcoming upload has to move"}; nothing moves nearer than ${VO_BUFFER_DAYS} days from today.</li>` : ""}
+        <li><b>Committed work keeps its day:</b> VOs a narrator already has (or is partway through), yours, and ones done aren't moved; the rest are spaced around them.</li>
+        <li>Afterwards, <b>Undo the schedule</b> puts every moved upload back (for 15 minutes). Deactivating later stops new VOs going out; what's given stays.</li>
+      </ul>
+    </section>
+    <section class="panel"><h2>Its upcoming uploads <span class="sub">— ${p.rows.length} · ${moving.length} move</span></h2>
+      ${rows ? `<div class="narr-list narr-act-list">${rows}</div>` : `<div class="empty">No upcoming uploads.</div>`}
+    </section>
+    ${p.ready ? `<form method="post" action="/narration/channel/activate" class="panel rsapply">
+      <input type="hidden" name="channel" value="${esc(p.ch.id)}"><input type="hidden" name="on" value="1">
+      <label class="rsconfirm"><input type="checkbox" name="confirm" value="1" required> Activate ${esc(p.narrator)} for ${esc(p.ch.name)}${p.respaces ? ", and move its uploads as shown" : ""}.</label>
+      <button class="clear">Activate</button>
+    </form>` : ""}`,
   );
 }

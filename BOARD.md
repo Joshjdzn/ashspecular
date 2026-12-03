@@ -982,15 +982,21 @@ minute of the script read aloud (its word count at 150 words a minute).
 ### A channel's narrator, and activating it
 
 On the Narration page, each Delegated channel has a **narrator** and a
-**backup**. Picking them gives them nothing yet. **Activate** confirms the
-narrator for the channel. It only works once they're an *Active narrator* and
-active in Finance; it isn't offered otherwise. Activating:
+**backup**. Picking them gives them nothing yet. **Activate…** confirms the
+narrator for the channel. It's only offered once they're an *Active narrator*
+and active in Finance, and it opens a **preview** first: who gets the VOs,
+the channel's new spacing, and every upcoming upload with what happens to it
+(old and new upload day and VO deadline, or why it keeps its day). Nothing
+changes until you tick the box and press **Activate**, which:
 
-- gives the channel's waiting VOs to them;
-- sets the channel to post **every 4 days** and moves its upcoming uploads to
-  that spacing, their VO and script deadlines with them (the same respacing as
-  Settings, nothing nearer than the VO buffer). The note at the top has
-  **Undo the schedule** (15 minutes).
+- sets the channel to post **every 4 days** and moves only its VOs still
+  waiting for a narrator to that spacing, their VO and script deadlines with
+  them (nothing nearer than the VO buffer). **Committed work keeps its day:**
+  a VO a narrator already has (or is anywhere along the way), one of yours,
+  and one done aren't moved; the rest are spaced around them. The note at the
+  top has **Undo the schedule** (15 minutes);
+- then gives the channel's waiting VOs to the narrator, with their new
+  deadlines.
 
 From then on, every new VO on the channel goes to its narrator by itself
 (checked every 10 minutes, so a video filed from Discord gets there too), or
@@ -1025,10 +1031,16 @@ and nothing can be approved twice. Each one is a line in the video's history.
 
 ### The pinned comment
 
+Every narrated video gets the same pinned comment: the studio's explanation
+of bringing human narrators onto the team, with the narrator's credit. Edit
+its wording once, for every video, in **Pinned comment** on the Narration
+page: write `{narrator}` where the credit goes (their handle from their
+profile, else their name); without it, "🎙️ Narrated by …" is added at the
+end. Until it's saved, a draft is shown with a note to replace it.
+
 Once a narrated video is up (or its air day has come), it's on the Narration
-page's **Pinned comments** checklist with the comment to post ("🎙️ Narrated
-by @handle", with Copy). Post it on YouTube, pin it, and tick **Posted &
-pinned**. It's on the video's panel too.
+page's **Pinned comments** checklist with its comment to copy. Post it on
+YouTube, pin it, and tick **Posted & pinned**. It's on the video's panel too.
 
 ### Days off
 

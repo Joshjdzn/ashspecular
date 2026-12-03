@@ -6,24 +6,52 @@ import type { FastifyInstance } from "fastify";
 import { CHANNELS } from "../../catalog.js";
 import { openStoriesVideos, getRecord } from "../../db/records.js";
 import {
-  activateChannel, addNarrator, applySetup, approveScript, approveVo, assignVo, assignmentsFor, commentsToPin, dismissSetup, getSetup,
+  activateChannel, addNarrator, applySetup, getCommentTemplate, saveCommentTemplate, approveScript, approveVo, assignVo, assignmentsFor, commentsToPin, dismissSetup, getSetup,
   listChannelNarration, listNarrators, narrationCounts, previewSetup, requestRevisions, saveNarratorProfile, setChannelMode,
   setChannelNarrators, setCommentPinned, setOverride, submitVo, toReview, unapproveVo,
 } from "../../db/narration.js";
-import { NARRATOR_STAGES, narrationChannels, type NarratorStage, type Override } from "../../narration/rules.js";
+import { NARRATOR_STAGES, VO_STATE_LABEL, narrationChannels, type NarratorStage, type Override } from "../../narration/rules.js";
+import type { Channel } from "../../catalog.js";
+import type { StoredRecord } from "../../db/records.js";
 import { loadChannelSettings, setChannelEvery } from "../../db/channelsettings.js";
 import { pool } from "../../db/pool.js";
 import { parseMoney } from "../../finance/money.js";
 import { ORG_TZ, dateIn } from "../../parse/derive.js";
 import { formId, formText, localPath } from "../http.js";
 import { safeUrl } from "../html.js";
-import { keepUndo, respaceChannel } from "../moves.js";
-import { modeMessage, renderNarration, renderNarrator, renderSetup, type ChannelLine } from "../pages/narration.js";
+import { keepUndo, respaceChannel, respacePreview } from "../moves.js";
+import { modeMessage, renderActivation, renderNarration, renderNarrator, renderSetup, type ChannelLine } from "../pages/narration.js";
 import { forgetGaps, forgetPaces, refreshOwnPaces, shell } from "../shell.js";
 import { canSetEvery, everyFor } from "../targets.js";
 
 /** The upload frequency a channel moves to when its narrator is activated. */
 export const ACTIVATED_EVERY = 4;
+
+/**
+ * Work committed to its day, which activating a channel never moves: a VO
+ * done, one of Ash's, or one a narrator already has (or is anywhere along
+ * the way). Only VOs still waiting for a narrator are respaced.
+ */
+export const committed = (r: StoredRecord) => r.status !== "open" || r.voOwner !== "narrator" || Boolean(r.voNarrator) || (r.voState != null && r.voState !== "unassigned");
+const whyKept = (r: StoredRecord) =>
+  r.status !== "open" ? "VO done" : r.voOwner !== "narrator" ? "your VO" : r.voNarrator ? `${r.voNarrator} has it (${VO_STATE_LABEL[r.voState ?? "assigned"].toLowerCase()})` : "already under way";
+
+/** What activating a channel would do: who gets its VOs, which waiting VOs move to the every-4-days spacing, and what keeps its day. */
+async function activationPlan(ch: Channel) {
+  const [settings, narrators] = await Promise.all([listChannelNarration(), listNarrators()]);
+  const s = settings.get(ch.name);
+  const narrator = s?.primaryId ? narrators.find((n) => n.id === s.primaryId) ?? null : null;
+  const why = s?.mode !== "delegated" ? `${ch.name} isn't delegated.` : !narrator ? `Pick ${ch.name}'s narrator first.` : narrator.stage !== "active" || !narrator.active ? `${narrator.name} isn't confirmed yet: set their stage to Active narrator, and make sure they're active in Finance.` : null;
+  const respaces = canSetEvery(ch);
+  const { plan, videos } = respaces ? await respacePreview(ch.name, ACTIVATED_EVERY, committed) : { plan: [], videos: [] as StoredRecord[] };
+  const to = new Map(plan.map((m) => [m.id, m.to]));
+  return {
+    ch, narrator: narrator?.name ?? "", ready: !why, why, respaces, every: everyFor(ch.name), activeAlready: Boolean(s?.activatedAt),
+    rows: videos.map((r) => ({ record: r, to: to.get(r.id) ?? null, kept: committed(r) ? whyKept(r) : null })),
+    waiting: videos.filter((r) => !committed(r)).length,
+  };
+}
+export type ActivationPlan = Awaited<ReturnType<typeof activationPlan>>;
 
 /** Back where the form was, with what happened (or why not) as the note on top. */
 const goBack = (back: string, msg: string) => {
@@ -35,9 +63,10 @@ const goBack = (back: string, msg: string) => {
 export function registerNarration(app: FastifyInstance): void {
   app.get<{ Querystring: { msg?: string; undo?: string } }>("/narration", async (request, reply) => {
     const now = new Date();
-    const [s, settings, videos, counts, setup, narrators, review, pins, people] = await Promise.all([
+    const [s, settings, videos, counts, setup, narrators, review, pins, people, comment] = await Promise.all([
       shell("narration"), listChannelNarration(), openStoriesVideos(), narrationCounts(), getSetup(), listNarrators(), toReview(), commentsToPin(dateIn(ORG_TZ)),
       pool.query("SELECT id, name FROM fin_people WHERE active ORDER BY name").then((r) => r.rows.map((x) => ({ id: Number(x.id), name: String(x.name) }))),
+      getCommentTemplate(),
     ]);
     const live = videos.filter((r) => !r.pausedAt);
     const delegated = new Set([...settings.values()].filter((x) => x.mode === "delegated").map((x) => x.channel));
@@ -59,7 +88,7 @@ export function registerNarration(app: FastifyInstance): void {
         vos: live.filter((r) => r.voOwner === "narrator"),
         kept: live.filter((r) => r.voOwner === "ash" && r.channel && delegated.has(r.channel)),
         msg: formText(request.query.msg).slice(0, 400),
-        narrators, people, review, pins, assignments: await assignmentsFor(live.filter((r) => r.voOwner === "narrator").map((r) => r.id)),
+        narrators, people, review, pins, comment, assignments: await assignmentsFor(live.filter((r) => r.voOwner === "narrator").map((r) => r.id)),
         undo: /^[0-9a-f-]{36}$/.test(formText(request.query.undo)) ? formText(request.query.undo) : undefined,
       }),
     );
@@ -85,6 +114,12 @@ export function registerNarration(app: FastifyInstance): void {
     if (!record || record.status !== "open") return reply.redirect(back);
     await setOverride(id, override);
     return reply.redirect(back);
+  });
+
+  // The pinned comment's wording, for every narrated video.
+  app.post<{ Body: { text?: string } }>("/narration/comment", async (request, reply) => {
+    await saveCommentTemplate(typeof request.body?.text === "string" ? request.body.text : "");
+    return reply.redirect(goBack("/narration#comment", "Pinned comment saved: every narrated video uses it."));
   });
 
   // ── narrators ──
@@ -121,29 +156,43 @@ export function registerNarration(app: FastifyInstance): void {
     if (ch) await setChannelNarrators(ch.name, formId(request.body?.primary), formId(request.body?.backup));
     return reply.redirect(ch ? goBack("/narration", `${ch.name}'s narrators saved.`) : "/narration");
   });
-  app.post<{ Body: { channel?: string; on?: string } }>("/narration/channel/activate", async (request, reply) => {
+  // Activating: a preview first (what's given out, what moves and what stays), then the POST that does it.
+  app.get<{ Params: { id: string } }>("/narration/channel/:id/activate", async (request, reply) => {
+    const ch = narrationChannels().find((c) => c.id === request.params.id);
+    if (!ch) return reply.redirect("/narration");
+    const [s, plan] = await Promise.all([shell("narration"), activationPlan(ch)]);
+    return reply.type("text/html").send(renderActivation(s, plan));
+  });
+  app.post<{ Body: { channel?: string; on?: string; confirm?: string } }>("/narration/channel/activate", async (request, reply) => {
     const ch = narrationChannels().find((c) => c.id === formText(request.body?.channel));
     if (!ch) return reply.redirect("/narration");
     const on = formText(request.body?.on) === "1";
-    const r = await activateChannel(ch.name, on);
-    if (!r.ok) return reply.redirect(goBack("/narration", r.why ?? "Couldn't do that."));
-    if (!on) return reply.redirect(goBack("/narration", `${ch.name} deactivated: its new VOs wait for a narrator again. Anything given out stays where it is.`));
-    // Activated: the channel posts every 4 days from now on, its upcoming uploads (and their deadlines) moved to it.
+    // Activating changes a schedule: only from its preview, ticked.
+    if (on && formText(request.body?.confirm) !== "1") return reply.redirect(`/narration/channel/${ch.id}/activate`);
+    if (!on) {
+      const r = await activateChannel(ch.name, false);
+      return reply.redirect(goBack("/narration", r.ok ? `${ch.name} deactivated: its new VOs wait for a narrator again. Anything given out stays where it is.` : r.why ?? "Couldn't do that."));
+    }
+    const plan = await activationPlan(ch);
+    if (!plan.ready) return reply.redirect(goBack("/narration", plan.why ?? "Couldn't activate it."));
+    // The schedule first, so the VOs given out carry their new deadlines; only the waiting VOs move — committed work keeps its day.
     let undo = "";
     let moved = 0;
-    if (canSetEvery(ch)) {
+    if (plan.respaces) {
       await setChannelEvery(ch.id, ACTIVATED_EVERY);
       await loadChannelSettings();
       forgetPaces();
       await refreshOwnPaces();
-      const res = await respaceChannel(ch.name, ACTIVATED_EVERY).catch((err) => (console.error("[narration] respacing failed:", err), null));
+      const res = await respaceChannel(ch.name, ACTIVATED_EVERY, committed).catch((err) => (console.error("[narration] respacing failed:", err), null));
       if (res?.moved) {
         moved = res.moved;
         undo = keepUndo(res.snaps, `${ch.name} respaced to every ${ACTIVATED_EVERY} days`);
       }
       forgetGaps();
     }
-    const msg = `${ch.name} activated: its waiting VOs went to its narrator, and it posts every ${ACTIVATED_EVERY} days${moved ? ` — ${moved} upcoming upload${moved === 1 ? "" : "s"} moved, their VO and script deadlines with them` : ""}.`;
+    const r = await activateChannel(ch.name, true);
+    if (!r.ok) return reply.redirect(goBack("/narration", r.why ?? "Couldn't activate it."));
+    const msg = `${ch.name} activated: its waiting VOs went to ${plan.narrator}, and it posts every ${ACTIVATED_EVERY} days${moved ? ` — ${moved} upcoming upload${moved === 1 ? "" : "s"} moved, their VO and script deadlines with them; committed work kept its days` : ""}.`;
     return reply.redirect(`/narration?msg=${encodeURIComponent(msg)}${undo ? `&undo=${undo}` : ""}`);
   });
 

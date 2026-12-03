@@ -1903,6 +1903,7 @@ t("…My Day says which day it's still on, with End my day", [banner.includes("s
     respacePlan(vids("2026-10-22", "2026-11-05"), 3, "2026-10-01", "2026-10-26").map((m) => [m.id, m.to]),
     respacePlan(vids("2026-11-01", "2026-11-02"), 7, null, "2026-10-26").map((m) => [m.id, m.to]),
   ], [[[2, "2026-10-26"]], [[2, "2026-11-08"]]]);
+  t("…videos with work committed to them keep their day; the rest are spaced around them", [respacePlan(vids("2026-10-24", "2026-10-29", "2026-10-30", "2026-11-03"), 4, "2026-10-20", "2026-10-26", new Set([2])).map((m) => [m.id, m.to]), respacePlan(vids("2026-10-24", "2026-10-29", "2026-10-30", "2026-11-03"), 4, "2026-10-20", "2026-10-26").map((m) => [m.id, m.to])], [[[3, "2026-11-02"], [4, "2026-11-06"]], [[2, "2026-10-28"], [3, "2026-11-01"], [4, "2026-11-05"]]]);
   t("…already on the spacing: nothing moves", respacePlan(vids("2026-10-27", "2026-11-03"), 7, "2026-10-20", "2026-10-26").length, 0);
 }
 
@@ -2606,7 +2607,10 @@ section("Narration: the workflow");
     autoNarratorFor(ch(1, null), people), autoNarratorFor(ch(1, null, false), people), autoNarratorFor(ch(1, null, true, "personal"), people),
     autoNarratorFor(ch(2, null), people), autoNarratorFor(ch(3, 4), people), autoNarratorFor(ch(2, 3), people), canAutoAssign({ stage: "approved", active: true }),
   ], [1, null, null, null, 4, null, false]);
-  t("the pinned comment credits their handle, else their name", [creditComment("Nia", "@nianarrates"), creditComment("Nia", "  ")], ["🎙️ Narrated by @nianarrates", "🎙️ Narrated by Nia"]);
+  t("the pinned comment is the studio's explanation with the narrator's credit where it says {narrator}, else added at the end; their handle, else their name", [
+    creditComment("Nia", "@nianarrates", "New voices are here! Voiced by {narrator}."), creditComment("Nia", "  ", "We've brought human narrators onto the team."),
+    creditComment("Nia", "@nia").startsWith("You might notice a new voice"), creditComment("Nia", "@nia", "   ").endsWith("🎙️ Narrated by @nia"),
+  ], ["New voices are here! Voiced by @nianarrates.", "We've brought human narrators onto the team.\n\n🎙️ Narrated by Nia", true, true]);
 }
 
 section("Database: channel names");

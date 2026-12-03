@@ -160,12 +160,25 @@ export function dailyFor(channel: string, uploads: Date[], perDay: number, now: 
  * the VO buffer, so no VO lands in the past) unless it was sooner already.
  * Only what changes comes back.
  */
-export function respacePlan(videos: Array<{ id: number; air: string }>, every: number, lastPosted: string | null, floor: string): Array<{ id: number; from: string; to: string }> {
+export function respacePlan(
+  videos: Array<{ id: number; air: string }>,
+  every: number,
+  lastPosted: string | null,
+  floor: string,
+  /** Videos that keep their day (work already committed to it): the ones after are spaced from them. */
+  fixed: Set<number> = new Set(),
+): Array<{ id: number; from: string; to: string }> {
   const list = [...videos].sort((a, b) => a.air.localeCompare(b.air) || a.id - b.id);
   if (!list.length || every <= 0) return [];
   let target = lastPosted ? shiftDate(lastPosted, every) : list[0]!.air;
   const out: Array<{ id: number; from: string; to: string }> = [];
   for (const v of list) {
+    if (fixed.has(v.id)) {
+      // It stays; the next goes at least the frequency after it (or after one moved past it).
+      const after = shiftDate(v.air, every);
+      if (after > target) target = after;
+      continue;
+    }
     const lowest = v.air < floor ? v.air : floor;
     const to = target > lowest ? target : lowest;
     if (to !== v.air) out.push({ id: v.id, from: v.air, to });
