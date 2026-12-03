@@ -36,6 +36,7 @@ import { scriptFor, setScriptIndex } from "./scriptindex.js";
 import { shortsDay } from "../jobs/batches.js";
 import { strongUnseen } from "../db/ideas.js";
 import { unseenAlerts } from "../db/competitors.js";
+import { narrationCounts, needsAsh } from "../db/narration.js";
 
 /**
  * The request's cookies, for code deep in a page (the sidebar's switched-off
@@ -155,6 +156,8 @@ export async function shell(active: string): Promise<Shell> {
       calendar: month.length,
       behind,
       vo: work ? work.items.filter((i) => isVo(i.type)).length : undefined,
+      // Narration that needs Ash herself: a submitted VO to review, a late one, one due soon with nobody on it.
+      narration: hasDatabase ? needsAsh(await narrationCounts().catch(() => ({ review: 0, late: 0, unassignedSoon: 0, unassigned: 0, inProgress: 0 }))) || undefined : undefined,
       forgotten: work ? work.forgotten.length + gaps.length : undefined,
       tasks: work ? work.tasks.length : undefined,
       financeAlerts: hasDatabase ? (await financeAlerts().catch(() => [])).length || undefined : undefined,

@@ -19,6 +19,16 @@ export interface Release {
 
 export const RELEASES: Release[] = [
   {
+    id: "2026-12-03-narration",
+    title: "Narration: Stories VOs can go to narrators",
+    changes: [
+      { text: "New Narration page: each Stories channel is Personal (you record its VOs) or Delegated (narrators do). Delegated VOs leave My Day, the VO Queue and Focus, and are listed there — late ones and ones due soon with nobody on them flagged.", href: "/narration" },
+      { text: "Set it up once from the Narration page: a preview shows every open Stories VO and where it would go, and nothing changes until you confirm. Studios, Anime and FNAF stay yours; anything you've already started (time tracked) stays yours unless you hand it off; Doctor Doom vs. the Viltrumites stays yours. No video's deadline, status or tracked time is touched.", href: "/narration/setup" },
+      { text: "Any one video can go against its channel from its own page: I'll record it, or Give it to a narrator. Settings → Channels has the Narration setting too.", href: "/settings#colours" },
+      { text: "My Day shows one line when narration needs you — a late narrator VO, or one due within 3 days with nobody on it — and never the routine. Narrator VOs say so on every list and the calendar, and don't buzz your phone from the calendar feed.", href: "/my-day" },
+    ],
+  },
+  {
     id: "2026-11-22-remove-batch-group",
     title: "× a whole batch group in My Day",
     changes: [

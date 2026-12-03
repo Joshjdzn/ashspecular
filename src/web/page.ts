@@ -29,6 +29,7 @@ import { dayOf } from "./cadence.js";
 import { esc, safeHref, safeUrl } from "./html.js";
 import { everyFor } from "./targets.js";
 import { scriptFor } from "./scriptindex.js";
+import { VO_STATE_LABEL } from "../narration/rules.js";
 
 export const COLOURS: Record<string, string> = Object.fromEntries(
   CATEGORIES.map((c) => [c.id, c.color]),
@@ -55,7 +56,7 @@ export interface Shell {
   /** Channels with production paused, and the day each was paused (YYYY-MM-DD). */
   pausedChannels?: Record<string, string>;
   counts: Record<string, number>;
-  nav: { reviews: number; queue: number; recurring: number; calendar: number; behind?: number | null; vo?: number; forgotten?: number; tasks?: number; tasksUrgent?: number; financeAlerts?: number; ideas?: number; competitors?: number };
+  nav: { reviews: number; queue: number; recurring: number; calendar: number; behind?: number | null; vo?: number; narration?: number; forgotten?: number; tasks?: number; tasksUrgent?: number; financeAlerts?: number; ideas?: number; competitors?: number };
   lastIntake: Date | null;
   /** How many records are removed; the rail links to them when there are any. */
   removed?: number;
@@ -134,6 +135,7 @@ export const RAIL_ITEMS: Array<{ key: string; label: string; group: "Pages" | "C
   { key: "myday", label: "My Day", group: "Pages" },
   { key: "tasks", label: "Tasks", group: "Pages" },
   { key: "vo", label: "VO Queue", group: "Pages" },
+  { key: "narration", label: "Narration", group: "Pages" },
   { key: "forgotten", label: "Forgotten", group: "Pages" },
   { key: "calendar", label: "Calendar", group: "Pages" },
   { key: "reviews", label: "Revisions", group: "Pages" },
@@ -197,6 +199,13 @@ function sidebar(s: Shell): string {
             }${s.nav.tasks ? `<span class="n">${s.nav.tasks}</span>` : ""}</a>`
       }
       ${item("/vo", "VO Queue", s.nav.vo ?? null, "vo")}
+      ${
+        off.has("narration")
+          ? ""
+          : `<a class="${s.active === "narration" ? "on" : ""}" href="/narration">Narration${
+              s.nav.narration ? `<span class="sideflag" title="${s.nav.narration} narration thing${s.nav.narration === 1 ? "" : "s"} need${s.nav.narration === 1 ? "s" : ""} you: a submitted VO to review, a late one, or one due soon with no narrator">${s.nav.narration}</span>` : ""
+            }</a>`
+      }
       ${
         off.has("forgotten")
           ? ""
@@ -586,6 +595,14 @@ export function displayTitle(r: StoredRecord): string {
  * the second time zone live on the record's own page (and in the pill's
  * tooltip) — on a list they were only taking up room.
  */
+/** A small mark on a video row: a narrator's VO, and whose. */
+export function narratorTag(r: StoredRecord): string {
+  if (r.voOwner !== "narrator") return "";
+  const label = r.voNarrator ? `Narrator · ${r.voNarrator}` : r.status === "open" ? "Narrator · needs one" : "Narrator";
+  const state = r.voState && r.voState !== "unassigned" && r.status === "open" ? ` — ${VO_STATE_LABEL[r.voState]}` : "";
+  return `<a class="narr-tag${r.voNarrator ? "" : " none"}" href="/r/${r.id}#narration" title="${esc(`A narrator records this VO${state}`)}">${esc(label)}</a>`;
+}
+
 export function row(r: StoredRecord): string {
   const c = colourOf(r.category);
   // A batch is its channel; the deadline pill already says which day.
@@ -616,6 +633,8 @@ export function row(r: StoredRecord): string {
   // A revision is a link to watch; there's nothing about it to double-check.
   if (r.confidence < 0.7 && r.kind !== "review") meta.push(`<span class="warn">needs a look</span>`);
   if (typeof r.reviewScore === "number") meta.unshift(`<a class="revscore" href="/r/${r.id}#summary" style="--sc:${revColour(r.reviewScore)}" title="The cut's score, from its notes">${esc(fmtScore(r.reviewScore))}/10</a>`);
+  const nt = narratorTag(r);
+  if (nt) meta.unshift(nt);
   if (r.uploadedAt) meta.unshift(`<span class="uploaded-tag" title="Marked ${esc(usDate(dayOf(r.uploadedAt)))}">Uploaded</span>`);
   if (r.noScriptAt && r.status === "open") meta.unshift(`<span class="noscript-tag" title="Marked ${esc(usDate(dayOf(r.noScriptAt)))}">No script · waiting</span>`);
   if (r.pausedAt) meta.unshift(`<span class="paused-tag" title="Paused ${esc(usDate(dayOf(r.pausedAt)))}">Paused</span>`);

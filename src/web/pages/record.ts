@@ -11,6 +11,7 @@ import { dayOf } from "../cadence.js";
 import { esc, safeUrl } from "../html.js";
 import { scriptFor } from "../scriptindex.js";
 import { severityOf, themeLabel } from "../../revisions/score.js";
+import { narrationPanel, type VideoNarration } from "./narration.js";
 
 /**
  * A revision's Summary: its notes summed up, scored out of 10 with every point
@@ -66,6 +67,8 @@ export function renderRecord(
     summaryError?: string;
     /** The posting check pushed it: when it was due, where it went. */
     missed?: { id: number; day: string; pushedTo: string; moved: number } | null;
+    /** A Stories video's narration: whose VO it is and why. */
+    narration?: VideoNarration | null;
   } = {},
 ): string {
   const later = extra.later ?? 0;
@@ -121,6 +124,7 @@ export function renderRecord(
       ${r.note && r.title ? `<p style="color:var(--dim);margin:-8px 0 14px;font-size:13.5px">${esc(r.note)}</p>` : ""}
       <div class="rows">${table}</div>
     </section>
+    ${extra.narration ? narrationPanel(r, extra.narration) : ""}
     <section>
       <form class="airform" method="post" action="/r/${r.id}/air">
         <label for="air">Air date</label>
