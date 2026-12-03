@@ -768,6 +768,7 @@ projected batches.
 | Reading batch | 10 min |
 | Bits batch | 10 min |
 | Revision review | 15 min |
+| Narration review (a narrator's submitted VO) | 10 min |
 | Specular long-form (the daily batch) | 45 min |
 
 Each **recurring channel** can have its own time for its daily batch. Left
@@ -901,6 +902,70 @@ cracks, checked on every page load:
 - **Unsorted:** filed 2+ days ago and still not in a category
 
 Paused work never counts in any of these.
+
+## Narration — who records each Stories VO
+
+Each Stories channel's VOs are **Personal** (you record them, in My Day as
+always) or **Delegated** (narrators record them). A Delegated channel is
+*unassigned* until a narrator is confirmed for it. The setting is where each
+video's VO goes by default; any one video can go against it from its own page
+(**Narration** panel: Follow its channel · I'll record it · Give it to a
+narrator). Change a channel on the Narration page or in **Settings → Channels**.
+
+Whose VO a video is, in order:
+
+1. its own override, if you set one;
+2. a narrator on it — a VO given to someone stays theirs in the history, even
+   if the channel's narrator changes later;
+3. already done or removed — yours, so nothing finished is reattributed;
+4. its channel's setting (no setting: Personal).
+
+Only Stories videos' VOs: Movies, Gaming, the daily batches and revisions are
+never affected, and Specular Law is left as it is.
+
+**What a narrator's VO does and doesn't do.** It leaves My Day, the VO Queue,
+Focus, Do ahead, the week's load, Future reset, the dashboard's "VO to
+record", the digest's priorities and Forgotten's VO flags. Its deadline,
+status and tracked time are untouched: it's still an open VO, due when it
+was, on the calendar (marked with the narrator) and in the overdue nudge
+(naming the narrator, or saying nobody has it yet). The calendar feed still
+lists it but doesn't set an alarm for it. ✓ never completes one; neither does
+leaving My Day. Clearing one by hand keeps it the narrators' in the history.
+
+**Delegating never takes work you've started.** Setting a channel to
+Delegated keeps any of its open VOs with time tracked on them as yours (the
+note says which), and a running timer on a VO that goes to the narrators
+stops (what was tracked stays).
+
+**My Day** shows one amber line when narration needs you: a narrator's VO
+late, or one due within 3 days with nobody on it. The routine — VOs waiting
+for a narrator, VOs with narrators — stays on the Narration page.
+
+**The Narration page**: what needs you, VOs needing a narrator, with
+narrators, and late; each channel with its setting, upload frequency, open
+VOs, next deadline and late count; the VOs needing a narrator, soonest first,
+each with **I'll record it**; and the ones kept as yours on delegated
+channels, each with **Give to the narrators**.
+
+**The first set-up** (Narration → Preview the set-up) shows every open
+Stories VO on the channels it delegates and what happens to each, and
+changes nothing until **Set it up**:
+
+- Studios, Anime and FNAF: Personal. Comics, Animation, Manga, Force, Verse,
+  Horror, YOU, Battles, Survives and Piece: Delegated. A channel you've
+  already set by hand keeps its setting.
+- Specular Piece was added on the board, so it's found by its name, an
+  earlier name or an alias; if several channels could be it you pick one, and
+  if none, it's skipped (no channel is ever added).
+- "What If Doctor Doom Fought The Viltrumites?" (however it's typed) stays
+  yours; if more than one video matches you pick it.
+- A VO you've started (time tracked) stays yours unless you tick **Hand it off
+  anyway**. One not started goes to the narrators.
+- Done, removed and uploaded videos aren't touched.
+
+It only adds rows beside the videos (migration 057) and a line in each
+video's history; no video's record is changed. Running it again adds nothing
+that's there already.
 
 ## Uploads — every category, its own way
 

@@ -810,6 +810,135 @@ t("every page opens with a little of everything in it", await crawl(), []);
   ], [true, true, true, 0, false]);
 }
 
+// ── Narration: the set-up, whose VO each video is, and nothing else touched ──
+// Videos on a personal channel (Studios), the Battles video that stays Ash's
+// by name, a Comics VO not started and one with time tracked, a Comics VO
+// already done, and a Movies VO. Before the set-up every VO is Ash's; the
+// set-up changes no video's record, and running it again changes nothing.
+{
+  const { loadWork } = await import("../src/web/shell.js");
+  const { getRecord } = await import("../src/db/records.js");
+  const { applySetup, previewSetup, setChannelMode, setOverride, narrationCounts, listChannelNarration } = await import("../src/db/narration.js");
+  const { voOwnerOf } = await import("../src/narration/rules.js");
+  const { renameChannel } = await import("../src/db/channelsettings.js");
+  const { CHANNELS } = await import("../src/catalog.js");
+  const file = async (code: string, title: string, channel: string, category: string, days: number) =>
+    Number(await saveRecord(derive({
+      kind: "assignment", code, title, category, channel, tag: null, air_date: shiftDate(today, days), stage: "script", word_count: 3000,
+      assignee: null, script_due: null, vo_due: null, deadline: null, version: null, links: [], brief: null, note: null, confidence: 0.9,
+    } as never, title, new Date()), { messageId: `narr-${code}`, channelId: "c", guildId: null, author: "ash", url: "", raw: title, parsedBy: "pattern" }));
+  const studios = await file("N-1", "What If Spider-Man Was In Jujutsu Kaisen?", "Specular Studios", "stories", 9);
+  const doom = await file("N-2", "What If Doctor Doom Fought The Viltrumites?", "Specular Battles", "stories", 4);
+  const fresh = await file("N-3", "What If Venom Joined The Avengers?", "Specular Comics", "stories", 12);
+  const started = await file("N-4", "What If Hulk Lost His Powers?", "Specular Comics", "stories", 8);
+  const finished = await file("N-5", "What If Thor Was Unworthy?", "Specular Comics", "stories", 2);
+  const movie = await file("N-6", "Specular Movie Night", "Specular", "movies", 5);
+  const soon = await file("N-7", "What If Kakashi Trained Naruto Alone?", "Specular Manga", "stories", 6);
+  await pool.query("UPDATE records SET status = 'done', done_at = now() WHERE id = $1", [finished]);
+  await pool.query("INSERT INTO time_entries (record_id, started_at, ended_at) VALUES ($1, now() - interval '50 minutes', now() - interval '30 minutes')", [started]);
+  // The Doom video was half recorded without the timer: the set-up keeps it by name, not by tracked time.
+  const owner = async (id: number) => (await getRecord(id))?.voOwner ?? null;
+  const mine = async () => new Set((await loadWork()).items.map((i) => i.id));
+
+  const before = await mine();
+  t("Narration: before the set-up every Stories VO is yours, as always (Movies isn't touched)", [
+    await owner(studios), await owner(doom), await owner(fresh), await owner(started), await owner(finished), await owner(movie), [studios, doom, fresh, started, soon].every((id) => before.has(id)),
+  ], ["ash", "ash", "ash", "ash", "ash", null, true]);
+
+  // Specular Piece: added on the board under another name and renamed since — found by its earlier name, not duplicated.
+  await post("/settings/channels/add", { name: "Specular One Piece", category: "stories", colour: "#AA3344" });
+  const pieceId = CHANNELS.find((c) => c.name === "Specular One Piece")!.id;
+  await renameChannel(pieceId, "Specular Piece Stories");
+  const piece = await file("N-8", "What If Luffy Ate Two Devil Fruits?", "Specular Piece Stories", "stories", 10);
+
+  const preview = await previewSetup();
+  const actionOf = (id: number) => preview.rows.find((r) => r.video.id === id)?.action ?? "not listed";
+  t("…the preview: the plan's channels (Piece found under its new name), Doom kept, started kept, the rest to narrators — and nothing changed yet", [
+    preview.personal.map((c) => c.id), preview.delegate.length, preview.piece.map((c) => c.name), actionOf(doom), actionOf(started), actionOf(fresh), actionOf(studios), actionOf(finished), actionOf(piece),
+    (await pool.query("SELECT count(*)::int AS n FROM channel_narration")).rows[0].n,
+  ], [["studios", "anime", "fnaf"], 10, ["Specular Piece Stories"], "exception", "started", "delegate", "not listed", "not listed", "delegate", 0]);
+  const pageRes = await app.inject({ method: "GET", url: "/narration/setup", headers: { cookie } });
+  t("…the preview page opens, and says nothing changes until it's confirmed", [pageRes.statusCode, pageRes.body.includes("Nothing changes until you press"), pageRes.body.includes("What If Doctor Doom Fought The Viltrumites?")], [200, true, true]);
+
+  const recordsBefore = JSON.stringify((await pool.query("SELECT * FROM records ORDER BY id")).rows);
+  const timeBefore = JSON.stringify((await pool.query("SELECT * FROM time_entries ORDER BY id")).rows);
+  await post("/narration/setup", {});
+  const recordsAfter = JSON.stringify((await pool.query("SELECT * FROM records ORDER BY id")).rows);
+  t("…set up: no video's record or tracked time changed at all", [recordsAfter === recordsBefore, JSON.stringify((await pool.query("SELECT * FROM time_entries ORDER BY id")).rows) === timeBefore], [true, true]);
+  const after = await mine();
+  t("…Studios and Doom stay yours, the started Comics VO stays yours, the fresh one and Piece's go to the narrators; done stays yours; Movies untouched", [
+    await owner(studios), await owner(doom), await owner(started), await owner(fresh), await owner(piece), await owner(finished), await owner(movie),
+    [studios, doom, started].every((id) => after.has(id)), [fresh, piece, soon].some((id) => after.has(id)),
+  ], ["ash", "ash", "ash", "narrator", "narrator", "ash", null, true, false]);
+
+  // The database's rule and the code's agree on every Stories video on the board.
+  const modes = await listChannelNarration();
+  const { rows: all } = await pool.query("SELECT r.id, a.override, a.narrator_id FROM records r LEFT JOIN vo_assignments a ON a.record_id = r.id");
+  const disagree: number[] = [];
+  for (const row of all) {
+    const r = (await getRecord(Number(row.id)))!;
+    const ts = voOwnerOf(r, row.override || row.narrator_id ? { override: row.override, narratorId: row.narrator_id === null ? null : Number(row.narrator_id) } : null, modes.get(r.channel ?? "")?.mode ?? null);
+    if (ts !== r.voOwner) disagree.push(r.id);
+  }
+  t("…the database and the code decide whose VO it is the same way, for every video", disagree, []);
+
+  const vo = await app.inject({ method: "GET", url: "/vo", headers: { cookie } });
+  const narrationPage = await app.inject({ method: "GET", url: "/narration", headers: { cookie } });
+  const counts = await narrationCounts();
+  t("…the VO Queue drops the narrators' VOs; the Narration page lists them; every video got one line of history", [
+    vo.body.includes("What If Venom Joined The Avengers?"), vo.body.includes("What If Doctor Doom Fought The Viltrumites?"),
+    narrationPage.body.includes("What If Venom Joined The Avengers?"), narrationPage.body.includes("Set up on"), counts.unassigned >= 3,
+    (await pool.query("SELECT count(*)::int AS n FROM vo_events WHERE kind = 'setup' AND record_id = ANY($1::bigint[])", [[doom, started, fresh, piece]])).rows[0].n,
+  ], [false, true, true, true, true, 4]);
+
+  const snapshot = async () => JSON.stringify((await pool.query(
+    `SELECT (SELECT json_agg(x ORDER BY x.channel) FROM channel_narration x) AS c, (SELECT json_agg(y ORDER BY y.record_id) FROM vo_assignments y) AS a, (SELECT count(*) FROM vo_events) AS e`,
+  )).rows[0]);
+  const once = await snapshot();
+  await applySetup({ handOff: new Set() });
+  t("…running the set-up again changes nothing", [await snapshot() === once, JSON.stringify((await pool.query("SELECT * FROM records ORDER BY id")).rows) === recordsAfter], [true, true]);
+
+  // One video against its channel, either way, and back.
+  await setOverride(fresh, "personal");
+  const pulled = await mine();
+  await post(`/narration/video/${fresh}/owner`, { owner: "channel", back: "/narration" });
+  t("Narration: one video set to you comes into My Day; following its channel again sends it back", [pulled.has(fresh), await owner(fresh), (await mine()).has(fresh)], [true, "narrator", false]);
+  await setOverride(studios, "delegated");
+  t("…and a video on a personal channel can be given to the narrators", [await owner(studios), (await mine()).has(studios)], ["narrator", false]);
+  await setOverride(studios, null);
+
+  // ✓ on a narrator's VO never completes it; clearing one keeps it the narrators' in the history.
+  const tick = await post("/timer/done", { id: String(fresh), back: "/my-day" });
+  t("Narration: ✓ on a narrator's VO doesn't complete it — it goes to its page", [tick.location, (await getRecord(fresh))?.status], [`/r/${fresh}#narration`, "open"]);
+  await post(`/r/${soon}/done`, {});
+  t("…cleared by hand, a narrator's VO stays the narrators' (it isn't counted as yours)", [(await getRecord(soon))?.status, await owner(soon)], ["done", "narrator"]);
+  await post(`/r/${soon}/open`, {});
+
+  // A channel back to Personal brings its open VOs home; delegating again keeps what you've started.
+  const back = await setChannelMode("Specular Comics", "personal");
+  const home = await mine();
+  await pool.query("INSERT INTO time_entries (record_id, started_at, ended_at) VALUES ($1, now() - interval '20 minutes', now() - interval '10 minutes')", [fresh]);
+  const again = await setChannelMode("Specular Comics", "delegated");
+  t("Narration: a channel set Personal brings its VOs back; delegating again keeps the one you've since started", [
+    back.toAsh >= 1, home.has(fresh), again.kept.map((k) => k.id), await owner(fresh), await owner(started),
+  ], [true, true, [fresh], "ash", "ash"]);
+
+  // A rename takes the setting along.
+  await renameChannel(CHANNELS.find((c) => c.name === "Specular Manga")!.id, "Specular Manga Stories");
+  t("…a renamed channel keeps its narration", [(await listChannelNarration()).get("Specular Manga Stories")?.mode, await owner(soon)], ["delegated", "narrator"]);
+  await renameChannel(CHANNELS.find((c) => c.name === "Specular Manga Stories")!.id, "Specular Manga");
+
+  // Settings → Channels sets it too, and its page and the video's own page show it.
+  const set = await post("/settings/colours", { [`nm_${CHANNELS.find((c) => c.name === "Specular Studios")!.id}`]: "delegated" });
+  const studiosNow = await owner(studios);
+  await post("/settings/colours", { [`nm_${CHANNELS.find((c) => c.name === "Specular Studios")!.id}`]: "personal" });
+  const recPage = await app.inject({ method: "GET", url: `/r/${doom}`, headers: { cookie } });
+  t("…Settings → Channels sets a channel's narration; a video's page shows whose VO it is and why", [
+    set.location?.includes("chmsg="), studiosNow, await owner(studios), recPage.body.includes('id="narration"'), recPage.body.includes("Set to you by hand"),
+  ], [true, "narrator", "ash", true, true]);
+  t("every page opens with narration set up", await crawl(), []);
+}
+
 await app.close();
 await pool.end().catch(() => undefined);
 console.log(`\n${pass} passed, ${fail} failed\n`);

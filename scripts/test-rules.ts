@@ -1091,7 +1091,7 @@ t("what's left stays", [slim.includes('href="/calendar"'), slim.includes('href="
 t("Settings is always there", slim.includes('href="/settings"'), true);
 const noCats = railOf(renderList({ ...shellFix, railHide: CATEGORIES.map((c) => `cat-${c.id}`) }, "Queue", "", []));
 t("no categories left, no Categories heading", noCats.includes("<h3>Categories</h3>"), false);
-t("every sidebar item can be switched off", RAIL_ITEMS.length, 16 + CATEGORIES.length + 5);
+t("every sidebar item can be switched off", RAIL_ITEMS.length, 17 + CATEGORIES.length + 5);
 const setPage = renderSettings({ ...shellFix, active: "settings" }, { railHide: ["queue"], dashHide: ["channels"], daysOff: [], shifted: [], saved: true, scripts: false });
 t("Settings shows each item, ticked unless it's off", [/value="queue">/.test(setPage), /value="calendar" checked>/.test(setPage)], [true, true]);
 t("…Scripts only when there's a Scripts tab", setPage.includes('value="scripts"'), false);
@@ -1724,13 +1724,13 @@ const myDay = renderMyDay(shellFix, {
 });
 t("My Day: the load, a timer running, the week by kind, and What next", [myDay.includes('class="timerbar"'), myDay.includes("today&#39;s load"), myDay.includes('class="lrow today"'), myDay.includes("2 pieces that fit 30 min"), /class="fchip on"[^>]*>30 min/.test(myDay)], [true, true, true, true, true]);
 t("…each piece shows tracked against its estimate, with start and done", [myDay.includes("25m / 40m"), myDay.includes('action="/timer/start"'), myDay.includes('action="/timer/done"'), myDay.includes('class="wbtn on"')], [true, true, true, true]);
-t("My Day switches: a kind switched off leaves the page", [[...shownTypes(["vo", "batch"])].sort(), shownTypes([]).size], [["gaming", "longform", "revision", "task"], 8]);
+t("My Day switches: a kind switched off leaves the page", [[...shownTypes(["vo", "batch"])].sort(), shownTypes([]).size], [["gaming", "longform", "narration", "revision", "task"], 9]);
 const bitsRec = mk({ id: 230, category: "bits", channel: "Specular FNAF Bits", title: "Specular FNAF Bits", batchNo: 1, batchTarget: 5, batchDone: 2, airDate: wToday });
 const exploded = renderMyDay(shellFix, { now: wNow, today: wToday, required: [toItem(bitsRec)!], ahead: [], done: [{ ...toItem(lateVo)!, untracked: true }, { ...toItem(todayVo)!, spent: 20 }], loads, trackedToday: 0, running: null, focus: null, budget: null, asked: false, voLeft: { n: 0, minutes: 0 }, hidden: ["task"] });
 t("My Day: switches (Task off), a batch on its own a row with its progress, and No time on what's done", [
   (exploded.match(/name="show" value="[a-z]+" checked/g) ?? []).length, exploded.includes('value="task" onchange'), exploded.includes('<span class="wunits">2/5 uploaded</span>'),
   exploded.includes("my-day/unit"), exploded.includes("logged · no time"), (exploded.match(/action="\/timer\/clear"/g) ?? []).length,
-], [5, true, true, false, true, 1]);
+], [6, true, true, false, true, 1]);
 {
   // Batches group by kind and by day: today's Bits, Sat's Bits (opened ahead), today's Reading; one on its own stays a row.
   const b = (id: number, category: "bits" | "reading", air: string, workDay: string | null = null) => toItem({ ...mk({ id, category, channel: `Ch ${id}`, title: `Ch ${id}`, batchNo: 1, airDate: air, deadline: new Date(`${air}T22:00:00Z`) }), workDay })!;
@@ -2913,6 +2913,68 @@ section("Network Overview");
   const html = netContribution([{ d: { id: "a", name: evil, colour: "#4A5CD4", position: 0 }, v: 120 }, { d: { id: "b", name: "Bits", colour: "#AC63C8", position: 1 }, v: -40 }], "subs", "USD");
   t("contribution: subscribers (which can fall) as diverging bars, names escaped", [html.includes("nt-diverge"), html.includes("<img src=x"), html.includes("−40")], [true, false, true]);
   t("money and counts read plainly", [netFmtNum(184203), netFmtNum(1_250_000), netFmtNum(-40, { sign: true }), netFmtNum(null), netFmtMoney(5240, "USD"), netFmtMoney(0.84, "USD"), netFmtMoney(152_400, "USD")], ["184K", "1.25M", "−40", "—", "$5,240", "$0.84", "$152.4K"]);
+}
+
+section("Narration: whose VO each Stories video is");
+{
+  const { voOwnerOf, channelOwnership, findPiece, isDoomVsViltrumites, planSetup, hasVoOwner } = await import("../src/narration/rules.js");
+  const { narratorTag, row: rowHtml } = await import("../src/web/page.js");
+  const { narrationLine } = await import("../src/web/pages/narration.js");
+  const open = { category: "stories", batchNo: null, kind: "assignment", status: "open" };
+  t("the rule: an override wins; a narrator on it keeps it theirs; finished is Ash's; then the channel (none: Personal)", [
+    voOwnerOf(open, { override: "personal", narratorId: 4 }, "delegated"),
+    voOwnerOf(open, { override: "delegated", narratorId: null }, "personal"),
+    voOwnerOf({ ...open, status: "done" }, { override: null, narratorId: 4 }, "personal"),
+    voOwnerOf({ ...open, status: "done" }, null, "delegated"),
+    voOwnerOf(open, null, "delegated"),
+    voOwnerOf(open, null, null),
+    voOwnerOf({ ...open, category: "movies" }, null, "delegated"),
+    voOwnerOf({ ...open, batchNo: 1 }, null, "delegated"),
+    voOwnerOf({ ...open, kind: "review" }, null, "delegated"),
+  ], ["ash", "narrator", "narrator", "ash", "narrator", "ash", null, null, null]);
+  t("…only a Stories video's VO has an owner", [hasVoOwner(open), hasVoOwner({ ...open, category: "gaming" })], [true, false]);
+  t("a channel reads Personal, Delegated — unassigned, or Delegated — assigned (worked out, never stored)", [
+    channelOwnership(null, null), channelOwnership("personal", 3), channelOwnership("delegated", null), channelOwnership("delegated", 3),
+  ], ["personal", "personal", "unassigned", "assigned"]);
+
+  const ch = (id: string, name: string, extra: Record<string, unknown> = {}) => ({ id, name, color: "#123456", category: "stories" as const, ...extra });
+  t("Specular Piece: found by its name, an earlier name or an alias — never a word inside another ('Pieces', 'Masterpiece'); none or several, it asks", [
+    findPiece([ch("a", "Specular Piece")]).map((c) => c.id),
+    findPiece([ch("b", "Specular Arcs", { formerly: ["Specular One Piece"] })]).map((c) => c.id),
+    findPiece([ch("c", "Specular Masterpieces"), ch("d", "Specular Pieces")]).length,
+    findPiece([ch("e", "Specular Piece"), ch("f", "Piece Bits", { category: "bits", recurring: { perDay: 1, opensAt: "06:00", dueAt: "18:00", units: 3 } })]).map((c) => c.id),
+    findPiece([ch("g", "Specular Piece"), ch("h", "Specular One Piece")]).length,
+  ], [["a"], ["b"], 0, ["e"], 2]);
+  t("Doctor Doom vs. the Viltrumites, however it was typed — and nothing else", [
+    isDoomVsViltrumites("What If Doctor Doom Fought The Viltrumites?"), isDoomVsViltrumites("what if dr. doom fought the viltrumites"),
+    isDoomVsViltrumites("WHAT IF DOOM VS VILTRUMITE EMPIRE"), isDoomVsViltrumites("What If Doctor Doom Was A Hero?"), isDoomVsViltrumites("Doomsday vs the Viltrumites"), isDoomVsViltrumites(null),
+  ], [true, true, true, false, false, false]);
+  const v = (id: number, channel: string, tracked = 0, status = "open", decided = false) => ({ id, title: `V${id}`, channel, status, tracked, decided });
+  const plan = planSetup([v(1, "Specular Comics"), v(2, "Specular Comics", 25), v(3, "Specular Battles"), v(4, "Specular Studios"), v(5, "Specular Comics", 0, "done"), v(6, "Specular Comics", 0, "open", true)], new Set(["Specular Comics", "Specular Battles"]), new Set([3]));
+  t("the set-up: not started goes, started stays (flagged), the named one stays, set by hand is left; personal channels and finished videos aren't listed", plan.map((r) => [r.video.id, r.action]), [[1, "delegate"], [2, "started"], [3, "exception"], [6, "decided"]]);
+
+  const narr = mk({ id: 301, category: "stories", channel: "Specular Comics", title: "Narrated", voDue: new Date("2026-09-30T03:59:00Z"), voOwner: "narrator", voState: null });
+  const sub = mk({ id: 302, category: "stories", channel: "Specular Comics", title: "Submitted", voDue: new Date("2026-09-30T03:59:00Z"), voOwner: "narrator", voState: "submitted", voNarrator: "Sam" });
+  const approved = mk({ id: 303, category: "stories", channel: "Specular Comics", title: "Approved", status: "done", voOwner: "narrator", voState: "approved", voNarrator: "Sam" });
+  const kept = mk({ id: 304, category: "stories", channel: "Specular Battles", title: "Kept", voOwner: "ash" });
+  t("My Day: a narrator's VO isn't Ash's work; one submitted is a 10-minute narration review; approved, it's what she did", [
+    typeOf(narr), toItem(narr), typeOf(sub), toItem(sub)?.est, typeOf(approved), typeOf(kept), typeOf(mk({ category: "movies", title: "M", voOwner: null })),
+  ], [null, null, "narration", 10, "narration", "vo", "moviesvo"]);
+  t("…not in the VO Queue, not a VO left", [voQueue([toItem(sub)!, toItem(kept)!], wNow).map((i) => i.id)], [[304]]);
+  const lateNarr = mk({ id: 305, category: "stories", channel: "Specular Comics", title: "Late narr", voDue: new Date("2026-09-20T03:59:00Z"), voOwner: "narrator" });
+  const lateMine = mk({ id: 306, category: "stories", channel: "Specular Studios", title: "Late mine", voDue: new Date("2026-09-20T03:59:00Z"), voOwner: "ash" });
+  t("Forgotten: a narrator's late VO is flagged on Narration, not here; Ash's still is", forgottenWork([lateNarr, lateMine], wNow, { script: () => true, revision: () => true }).map((f) => f.record.id), [306]);
+  t("a row says a narrator has it, and who (or that nobody does yet); Ash's says nothing extra", [
+    narratorTag(narr).includes("Narrator · needs one"), narratorTag(sub).includes("Narrator · Sam"), narratorTag(kept), rowHtml(sub).includes('class="narr-tag"'),
+  ], [true, true, "", true]);
+  const none = { review: 0, late: 0, unassignedSoon: 0, unassigned: 9, inProgress: 4 };
+  t("My Day's narration line: only what needs Ash — the routine (unassigned, with narrators) stays off it", [
+    narrationLine(none), narrationLine(null), narrationLine({ ...none, review: 1, late: 2 }).includes("1 submitted VO to review · 2 narrator VOs late"),
+  ], ["", "", true]);
+  const md = renderMyDay(shellFix, { now: wNow, today: wToday, required: [], ahead: [], done: [], loads, trackedToday: 0, running: null, focus: null, budget: null, asked: false, voLeft: { n: 0, minutes: 0 }, narration: { ...none, unassignedSoon: 1 } });
+  t("…and it's on My Day when there is something", md.includes('class="narr-line"'), true);
+  const reviewRow = renderMyDay(shellFix, { now: wNow, today: wToday, required: [toItem(sub)!], ahead: [], done: [], loads, trackedToday: 0, running: null, focus: null, budget: null, asked: false, voLeft: { n: 0, minutes: 0 } });
+  t("…a narration review's ✓ opens the video to approve it — it never clears it", [reviewRow.includes(`href="/r/302#narration"`), reviewRow.includes('action="/timer/done"')], [true, false]);
 }
 
 section("Every route is behind the sign-in");
