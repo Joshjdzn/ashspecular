@@ -1116,21 +1116,22 @@ const { CHANNELS: CHANNELS_E2E } = await import("../src/catalog.js");
   } as never, "", new Date()), { messageId: "pq-1", channelId: "c", guildId: null, author: "ash", url: "", raw: "", parsedBy: "pattern" });
   const battlesOf = async () => (await productionView())!.plan.channels.find((c) => c.channel === "Specular Battles")!;
   const b1 = await battlesOf();
-  const lead = 6 + leadFor("Specular Battles");
-  t("Production queue: an empty upload is worked back to its latest safe and recommended assign-by days", [b1.first?.date, b1.first?.latest, b1.first?.lead.total, b1.last! >= lined], [shiftDate(b1.last!, 4), shiftDate(b1.last!, 4 - lead), lead, true]);
+  // Battles is delegated with no narrator turnaround set: one is assumed (never 0), and marked as an estimate.
+  const lead = 6 + b1.lead.narrator + leadFor("Specular Battles");
+  t("Production queue: an empty upload is worked back to its latest safe and recommended assign-by days; a missing narrator turnaround is assumed, not 0", [b1.first?.date, b1.first?.latest, b1.first?.lead.total, b1.last! >= lined, b1.lead.narratorAssumed, b1.lead.narrator >= 3], [shiftDate(b1.last!, 4), shiftDate(b1.last!, 4 - lead), lead, true, true, true]);
   const dash = await app.inject({ method: "GET", url: "/", headers: { cookie } });
   t("…on the dashboard: the queue with the next to assign as a card, its Assign button, the coverage timeline with today marked", [
     dash.body.includes('aria-label="Production queue"'), dash.body.includes("Next to assign"), /href="\/assign\?channel=/.test(dash.body), dash.body.includes('id="coverage"'), dash.body.includes("cc s-assigned"), dash.body.includes(" today"),
   ], [true, true, true, true, true, true]);
   const prod = await app.inject({ method: "GET", url: "/production", headers: { cookie } });
-  t("…/production: every channel's lead time, the reasons, and the margin", [prod.statusCode, prod.body.includes("Specular Battles"), prod.body.includes("How it's worked out"), prod.body.includes('name="margin"')], [200, true, true, true]);
+  t("…/production: every channel's lead time, the reasons, and the margin; prep not set is marked as the default estimate", [prod.statusCode, prod.body.includes("Specular Battles"), prod.body.includes("How it's worked out"), prod.body.includes('name="margin"'), prod.body.includes("Some lead times are estimates."), prod.body.includes("prep 2 (default)")], [200, true, true, true, true, true]);
   const bad = await post("/production/margin", { margin: "99" });
   const good = await post("/production/margin", { margin: "3" });
   const b2 = await battlesOf();
   t("…the margin: out of range refused, in range saved and used", [decodeURIComponent(bad.location ?? "").includes("out of range"), decodeURIComponent(good.location ?? "").includes("Margin saved"), b2.first?.recommended], [true, true, shiftDate(b2.first!.latest, -3)]);
   await post("/settings/colours", { [`l_${battles.id}`]: "5" });
   const b3 = await battlesOf();
-  t("…a channel's prep days (Settings → Channels) lengthen its lead time", [leadFor("Specular Battles"), b3.first?.lead.total, b3.first?.latest], [5, 11, shiftDate(b3.first!.date, -11)]);
+  t("…a channel's prep days (Settings → Channels) lengthen its lead time, and it's no longer marked the default", [leadFor("Specular Battles"), b3.first?.lead.total, b3.first?.latest, b3.lead.prepDefault], [5, 11 + b3.lead.narrator, shiftDate(b3.first!.date, -(11 + b3.lead.narrator)), false]);
   await post("/settings/colours", { [`l_${battles.id}`]: "" });
 
   const form = await app.inject({ method: "GET", url: `/assign?channel=${encodeURIComponent("Specular Battles")}&date=${b3.first!.date}`, headers: { cookie } });
@@ -1153,10 +1154,15 @@ const { CHANNELS: CHANNELS_E2E } = await import("../src/catalog.js");
 
   const focus = await app.inject({ method: "GET", url: "/my-day?next=1", headers: { cookie } });
   t("My Day's What should I do next opens with the production plan in it", [focus.statusCode, focus.body.includes('id="focus"')], [200, true]);
+  const before = (await productionView())!.plan;
   await post("/channels/pause", { channel: "Specular Battles" });
   const narrPage = await app.inject({ method: "GET", url: "/narration", headers: { cookie } });
-  const paused = await battlesOf().catch(() => null);
-  t("a paused channel: off the production plan, and folded away on the Narration page", [paused, /paused channels? hidden: [^<]*Battles/.test(narrPage.body)], [null, true]);
+  const pausedPlan = (await productionView())!;
+  const focusPaused = await app.inject({ method: "GET", url: "/my-day?next=1", headers: { cookie } });
+  t("a paused channel: no assignment, no video at risk, no urgency, no timeline row, not in Focus; folded away on the Narration page", [
+    before.queue.some((q) => q.channel === "Specular Battles"), pausedPlan.plan.queue.filter((q) => q.channel === "Specular Battles").length, pausedPlan.plan.channels.some((c) => c.channel === "Specular Battles"),
+    pausedPlan.timeline.some((r) => r.channel.channel === "Specular Battles"), focusPaused.body.includes("Assign Specular Battles"), /paused channels? hidden: [^<]*Battles/.test(narrPage.body),
+  ], [true, 0, false, false, false, true]);
   await post("/channels/resume", { channel: "Specular Battles" });
   t("every page opens with the production queue", await crawl(), []);
 }

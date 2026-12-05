@@ -9,8 +9,10 @@ import { esc } from "../html.js";
 import { type Shell, channelColour, layout, pageHeader } from "../page.js";
 import { usDate } from "../../parse/derive.js";
 import { daysBetween } from "../cadence.js";
+import { LEAD_BOUNDS } from "../targets.js";
+import { TURNAROUND_BOUNDS } from "../../narration/rules.js";
 import {
-  CELL_LABEL, CELL_STATES, HEALTH_LABEL, MARGIN_BOUNDS, type Health, type QueueItem, type Risk, type Slot, dayName, standing,
+  CELL_LABEL, CELL_STATES, HEALTH_LABEL, MARGIN_BOUNDS, type Health, type Lead, type QueueItem, type Risk, type Slot, dayName, standing,
 } from "../production.js";
 import type { ProductionView, TimelineRow } from "../productiondata.js";
 
@@ -23,6 +25,24 @@ const inText = (n: number) => (n === 0 ? "today" : n === 1 ? "tomorrow" : n < 0 
 export function assignHref(s: Pick<Slot, "channel" | "date" | "code">): string {
   const q = new URLSearchParams({ channel: s.channel, date: s.date, ...(s.code ? { code: s.code } : {}) });
   return `/assign?${q.toString().replace(/&/g, "&amp;")}`;
+}
+
+/** How a lead time adds up, each estimated part marked: "VO 6 + narrator 3 (assumed) + prep 2 (default)". */
+export function leadParts(l: Lead): string {
+  return [`VO ${l.vo}`, l.narrator || l.narratorAssumed ? `narrator ${l.narrator}${l.narratorAssumed ? " (assumed)" : ""}` : "", `prep ${l.prep}${l.prepDefault ? " (default)" : ""}`].filter(Boolean).join(" + ");
+}
+const estTag = (estimates: string[]) => (estimates.length ? `<span class="pqest" title="${esc(estimates.join(" "))}">Estimate</span>` : "");
+
+/** The settings the plan is missing, and where to set them: shown until they're all set. */
+export function setupNote(v: ProductionView): string {
+  const { defaultPrep, noTurnaround } = v.plan.setup;
+  if (!defaultPrep.length && !noTurnaround.length) return "";
+  const list = (xs: string[]) => esc(xs.map(short).join(", "));
+  return `<div class="pqsetup"><b>Some lead times are estimates.</b>${
+    noTurnaround.length ? ` <span>Narrator turnaround not set for ${list(noTurnaround)}: a turnaround is assumed (the longest any narrator has, at least ${days(TURNAROUND_BOUNDS.fallback)}), so these are never ranked as less urgent than they might be. <a href="/narration#narrators">Set it on each narrator's profile</a>.</span>` : ""
+  }${
+    defaultPrep.length ? ` <span>Prep days not set for ${defaultPrep.length === v.plan.channels.length ? "any channel" : list(defaultPrep)}: the default ${days(LEAD_BOUNDS.fallback)} is used. <a href="/settings#colours">Set them in Settings → Channels</a>.</span>` : ""
+  }</div>`;
 }
 
 const pill = (h: Health, text = HEALTH_LABEL[h]) => `<span class="pqpill h-${h}">${esc(text)}</span>`;
@@ -53,7 +73,7 @@ function featured(s: Slot, today: string, margin: number): string {
       ${fact("Assign by", esc(dayName(s.recommended)), s.recommended < today ? "recommended, passed" : "recommended")}
       ${fact("Latest safe", esc(dayName(s.latest)), inText(s.buffer))}
       ${fact("Buffer", buffer, s.buffer < 0 ? "past the latest safe day" : `to the latest safe day · margin ${days(margin)}`)}
-      ${fact("Lead time", esc(days(s.lead.total)), [`VO ${s.lead.vo}`, s.lead.narrator ? `narrator ${s.lead.narrator}` : "", `prep ${s.lead.prep}`].filter(Boolean).join(" + "))}
+      ${fact("Lead time", `${esc(days(s.lead.total))}${estTag(s.estimates)}`, leadParts(s.lead))}
       ${fact("Last lined up", esc(dayName(s.after)), s.covered ? `${days(s.covered)} from today` : "nothing ahead of today")}
       ${fact("Cadence", `every ${esc(days(s.every))}`)}
     </dl>
@@ -72,7 +92,7 @@ function queueRow(x: QueueItem): string {
     return `<details class="pqrow h-${x.health}" style="--ch:${channelColour(x.channel)}"><summary>
         <i class="pqbar"></i>
         <span class="pqwhat"><b>${esc(short(x.channel))}</b>${x.code ? ` <span class="pqcode">${esc(x.code)}</span>` : ""}<small>uploads ${esc(dayName(x.date))} · ${esc(inText(x.inDays))}</small></span>
-        <span class="pqwhen"><b>${esc(standing(x))}</b><small>latest ${esc(dayName(x.latest))}</small></span>
+        <span class="pqwhen"><b>${esc(standing(x))}</b><small>latest ${esc(dayName(x.latest))}${x.estimates.length ? " · estimate" : ""}</small></span>
         ${pill(x.health)}
       </summary>
       <div class="pqbody">${whyList(x.reasons)}
@@ -100,6 +120,7 @@ export function productionQueue(v: ProductionView | null, limit: number | null =
   const more = limit === null ? [] : rest.slice(limit);
   return `<section class="pq" aria-label="Production queue" id="queue">
     <div class="pqhead"><h2>Production queue</h2><p class="pqattn">${attentionLine(v)}</p>${limit !== null ? `<a class="clear secondary" href="/production">Schedule &amp; details</a>` : ""}</div>
+    ${setupNote(v)}
     ${next ? featured(next, v.plan.today, v.plan.margin) : `<div class="panel"><div class="empty">Every channel with an upload frequency has its uploads lined up past what the plan looks at.</div></div>`}
     ${shown.length ? `<div class="pqlist">${shown.map(queueRow).join("")}</div>` : ""}
     ${more.length ? `<details class="pqmore"><summary>Show all ${rest.length}</summary><div class="pqlist">${more.map(queueRow).join("")}</div></details>` : ""}
@@ -160,7 +181,7 @@ export function renderProduction(shell: Shell, v: ProductionView | null, msg: st
       const s = c.first;
       return `<tr class="h-${c.health}"><td class="l"><a class="pqch sm" href="${chanHref(c.channel)}" style="--ch:${channelColour(c.channel)}"><i></i>${esc(c.channel)}</a></td>
         <td>every ${esc(days(c.every))}</td>
-        <td>${s ? `${esc(days(s.lead.total))}<small>VO ${s.lead.vo}${s.lead.narrator ? ` + narrator ${s.lead.narrator}` : ""} + prep ${s.lead.prep}</small>` : "<small>—</small>"}</td>
+        <td>${esc(days(c.lead.total))}${estTag(c.estimates)}<small>${esc(leadParts(c.lead))}</small></td>
         <td>${c.last ? esc(dayName(c.last)) : "<small>—</small>"}<small>${esc(c.covered ? `${days(c.covered)} ahead` : "nothing ahead")}</small></td>
         <td>${s ? `${esc(dayName(s.date))}${s.code ? `<small>${esc(s.code)}</small>` : ""}` : "<small>—</small>"}</td>
         <td>${s ? `${esc(dayName(s.recommended))}<small>latest ${esc(dayName(s.latest))}</small>` : "<small>—</small>"}</td>

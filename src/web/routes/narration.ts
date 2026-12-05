@@ -11,7 +11,7 @@ import {
   listChannelNarration, listNarrators, narrationCounts, previewSetup, requestRevisions, saveNarratorProfile, setChannelMode,
   setChannelNarrators, setCommentPinned, setOverride, submitVo, toReview, unapproveVo,
 } from "../../db/narration.js";
-import { NARRATOR_STAGES, VO_STATE_LABEL, narrationChannels, type NarratorStage, type Override } from "../../narration/rules.js";
+import { NARRATOR_STAGES, TURNAROUND_BOUNDS, VO_STATE_LABEL, narrationChannels, type NarratorStage, type Override } from "../../narration/rules.js";
 import type { Channel } from "../../catalog.js";
 import type { StoredRecord } from "../../db/records.js";
 import { loadChannelSettings, setChannelEvery } from "../../db/channelsettings.js";
@@ -148,7 +148,7 @@ export function registerNarration(app: FastifyInstance): void {
     if (!id || !stage) return reply.redirect("/narration#narrators");
     await saveNarratorProfile(id, {
       stage, contact: formText(b.contact), credit: formText(b.credit), availability: formText(b.availability),
-      turnaroundDays: formText(b.turnaround) !== "" && Number.isInteger(t) && t >= 0 && t <= 60 ? t : null,
+      turnaroundDays: formText(b.turnaround) !== "" && Number.isInteger(t) && t >= TURNAROUND_BOUNDS.min && t <= TURNAROUND_BOUNDS.max ? t : null,
     });
     return reply.redirect(goBack(`/narration/narrators/${id}`, "Saved."));
   });

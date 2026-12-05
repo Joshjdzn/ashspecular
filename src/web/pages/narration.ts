@@ -9,7 +9,7 @@ import type { StoredRecord } from "../../db/records.js";
 import type { Assignment, ChannelNarration, ModeChange, NarrationCounts, Narrator, SetupDone, SetupPreview, VoEvent } from "../../db/narration.js";
 import { UNASSIGNED_SOON_DAYS, needsAsh } from "../../db/narration.js";
 import {
-  COMMENT_MAX, DEFAULT_COMMENT, NARRATOR_STAGES, OWNERSHIP_LABEL, STAGE_LABEL, VO_STATE_LABEL, canStep, channelOwnership, creditComment,
+  COMMENT_MAX, DEFAULT_COMMENT, NARRATOR_STAGES, TURNAROUND_BOUNDS, OWNERSHIP_LABEL, STAGE_LABEL, VO_STATE_LABEL, canStep, channelOwnership, creditComment,
   type NarrationMode, type NarratorStage, type Override, type SetupAction,
 } from "../../narration/rules.js";
 import { fmtMoney } from "../../finance/money.js";
@@ -443,7 +443,7 @@ export function narratorsSection(narrators: Narrator[], people: Array<{ id: numb
       <td class="l"><span class="narr-stage ${n.stage}">${esc(STAGE_LABEL[n.stage])}</span>${n.active ? "" : " <small>inactive in Finance</small>"}</td>
       <td class="l">${[...n.primaryOf.map((c) => `${esc(c.replace(/^Specular /, ""))}`), ...n.backupOf.map((c) => `${esc(c.replace(/^Specular /, ""))} <small>backup</small>`)].join(", ") || "<small>—</small>"}</td>
       <td>${n.open}</td><td>${n.approved}</td>
-      <td>${n.turnaroundDays !== null ? `${n.turnaroundDays}d` : "<small>—</small>"}</td>
+      <td>${n.turnaroundDays !== null ? `${n.turnaroundDays}d` : `<small class="narr-unset" title="Not set: the production plan assumes a turnaround until it is">not set</small>`}</td>
     </tr>`)
     .join("");
   return `<section class="panel" id="narrators"><h2>Narrators <span class="sub">— people on Finance's People list; their pay is set there. Only an Active narrator, active in Finance, is given a channel's VOs by themselves.</span></h2>
@@ -555,7 +555,7 @@ export function renderNarrator(shell: Shell, n: Narrator, vos: Array<{ record: S
       <label>Stage <select name="stage">${NARRATOR_STAGES.map(opt).join("")}</select></label>
       <label>Contact <input type="text" name="contact" value="${esc(n.contact)}" maxlength="200" placeholder="Email, Discord…"></label>
       <label>Credit in the pinned comment <input type="text" name="credit" value="${esc(n.credit)}" maxlength="120" placeholder="${esc(n.name)}"></label>
-      <label>Turnaround (days) <input type="number" name="turnaround" value="${n.turnaroundDays ?? ""}" min="0" max="60" inputmode="numeric"></label>
+      <label>Turnaround (days) <input type="number" name="turnaround" value="${n.turnaroundDays ?? ""}" min="${TURNAROUND_BOUNDS.min}" max="${TURNAROUND_BOUNDS.max}" inputmode="numeric" placeholder="Not set"></label>
       <label>Availability <input type="text" name="availability" value="${esc(n.availability)}" maxlength="300" placeholder="e.g. weekdays, 3 VOs a week"></label>
       <div class="setsave"><button class="clear">Save</button></div>
       <p class="hint" style="padding:0">Channels: ${esc([...n.primaryOf, ...n.backupOf.map((c) => `${c} (backup)`)].join(", ") || "none yet — set them on the Narration page")}.${n.active ? "" : " Inactive in Finance: they're given nothing by themselves."}</p>

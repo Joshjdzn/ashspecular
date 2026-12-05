@@ -30,6 +30,14 @@ export const VO_STATE_LABEL: Record<VoState, string> = {
   approved: "Approved",
 };
 
+/**
+ * A narrator's turnaround, in days (their profile; the database allows 0–60).
+ * With none set, the production plan assumes the longest any narrator has,
+ * else the fallback, so a missing setting never makes a channel look less
+ * urgent than it is.
+ */
+export const TURNAROUND_BOUNDS = { min: 0, max: 60, fallback: 3 };
+
 /** A narrator's onboarding, in order. Only an active narrator is given a channel's VOs by itself. */
 export const NARRATOR_STAGES = ["candidate", "trial", "trial_submitted", "trial_review", "approved", "active", "on_hold", "inactive"] as const;
 export type NarratorStage = (typeof NARRATOR_STAGES)[number];

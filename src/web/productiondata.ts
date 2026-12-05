@@ -13,7 +13,8 @@ import { minutesSpent } from "../db/timers.js";
 import { hasDatabase } from "../config.js";
 import { dayOf } from "./cadence.js";
 import { withCodes } from "./gaps.js";
-import { leadFor } from "./targets.js";
+import { leadFor, leadIsSet } from "./targets.js";
+import { TURNAROUND_BOUNDS } from "../narration/rules.js";
 import { gapInputs } from "./shell.js";
 import {
   type ChannelHealth, type CoverageCell, type CoverageVideo, type ProductionPlan, type RiskInput, type Slot,
@@ -54,10 +55,13 @@ export async function productionView(now: Date = new Date()): Promise<Production
     usedCodes().catch(() => []),
   ]);
   const byId = new Map(narrators.map((n) => [n.id, n]));
+  // A turnaround that isn't set is assumed to be the longest any working narrator has (else the fallback): never shorter than what's known.
+  const known = narrators.filter((n) => n.stage !== "inactive" && n.turnaroundDays !== null).map((n) => n.turnaroundDays!);
+  const assumed = known.length ? Math.max(TURNAROUND_BOUNDS.fallback, ...known) : TURNAROUND_BOUNDS.fallback;
   const narrationOf = (channel: string) => {
     const n = narration.get(channel);
     const primary = n?.primaryId ? byId.get(n.primaryId) ?? null : null;
-    return { delegated: n?.mode === "delegated", narrator: primary?.name ?? null, turnaround: primary?.turnaroundDays ?? null };
+    return { delegated: n?.mode === "delegated", narrator: primary?.name ?? null, turnaround: primary?.turnaroundDays ?? null, assumed };
   };
   const planned = new Set(inputs.channels.map((c) => c.channel));
   const records = entries.map((e) => e.record).filter((r) => r.channel && planned.has(r.channel) && r.airDate && r.status !== "removed");
@@ -77,7 +81,7 @@ export async function productionView(now: Date = new Date()): Promise<Production
     .map((r) => ({ id: r.id, channel: r.channel!, title: r.title ?? r.code ?? "Untitled", code: r.code, airDate: r.airDate!, voDay: r.voDue ? dayOf(r.voDue) : null, ...flags(r) }));
 
   const plan = productionPlan({
-    channels: inputs.channels.map((c) => ({ ...c, prep: leadFor(c.channel), narration: narrationOf(c.channel) })),
+    channels: inputs.channels.map((c) => ({ ...c, prep: leadFor(c.channel), prepSet: leadIsSet(c.channel), narration: narrationOf(c.channel) })),
     today,
     margin: margin ?? Number.NaN,
     risks,

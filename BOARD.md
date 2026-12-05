@@ -101,6 +101,16 @@ It goes by when each video has to be **assigned**, not when it uploads:
   margin before that (2 days unless changed on /production). **Buffer** =
   days left to the latest safe day; below zero it's overdue.
 
+**Settings it doesn't have yet are estimates, never zero.** A delegated
+channel whose narrator has no turnaround on their profile (or that has no
+narrator yet) is given an assumed one: the longest turnaround any working
+narrator has, and at least 3 days. A channel with no prep days set uses the
+default 2. Wherever a lead time includes either, it's marked **Estimate**
+(the lead time reads, for example, *VO 6 + narrator 3 (assumed) + prep 2
+(default)*), the reasons say so, and a yellow note above the queue lists the
+channels and links to where to set them. The Narrators table shows *not set*
+for a missing turnaround.
+
 The queue is ranked by buffer, least first, so two channels uploading the
 same day are told apart by how long each takes. Ties go to the channel with
 fewer days lined up. Videos already assigned that could miss their upload

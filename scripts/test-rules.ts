@@ -70,6 +70,7 @@ import { renderRecord } from "../src/web/pages/record.js";
 import { esc, jsonForScript, safeHref, safeUrl } from "../src/web/html.js";
 import { RELEASES, releaseNotices } from "../src/web/changelog.js";
 import { channelGaps, uploadGaps } from "../src/web/gaps.js";
+import { TURNAROUND_BOUNDS } from "../src/narration/rules.js";
 import { MARGIN_BOUNDS, QUEUE_PER_CHANNEL, type Slot, coverageCells, leadOf, marginOf, productionPlan, standing, videoState } from "../src/web/production.js";
 import { DEFAULT_ESTIMATES as ESTIMATE_MIN, setEstimates, typeEstimate, channelEstimate, taskCategoryEstimate, dayLoads, doAhead, forgottenWork, projectBatches, toItem, typeOf, voQueue, whatNext, readMinutes } from "../src/web/work.js";
 import { renderForgotten, renderMyDay, renderRecording, renderVoQueue } from "../src/web/pages/mywork.js";
@@ -1715,7 +1716,7 @@ t("…nothing fits: start the most pressing anyway", [next15.items[0]!.id, next1
 const aheadOnly = whatNext([toItem(aheadVo)!, toItem(wLongForm)!], wNow, null)!;
 t("…everything due done: from Do ahead", [aheadOnly.ahead, aheadOnly.items[0]!.id], [true, 203]);
 {
-  const slotsOf = (last: string) => productionPlan({ today: wToday, margin: 2, channels: [{ channel: "Specular Anime", every: 4, days: [last], prep: 2, narration: { delegated: false, narrator: null, turnaround: null } }] }).queue.filter((q): q is Slot => q.kind === "slot");
+  const slotsOf = (last: string) => productionPlan({ today: wToday, margin: 2, channels: [{ channel: "Specular Anime", every: 4, days: [last], prep: 2, prepSet: true, narration: { delegated: false, narrator: null, turnaround: null } }] }).queue.filter((q): q is Slot => q.kind === "slot");
   const overdue = slotsOf("2026-09-25"), dueNow = slotsOf("2026-10-02"), fine = slotsOf("2026-10-30");
   const withOverdue = whatNext(wItems, wNow, null, wToday, overdue)!;
   t("What should I do next weighs the production queue on the same clock: an assignment 6 days past its latest day outranks a VO a day late", [withOverdue.assign?.date, withOverdue.items.length, withOverdue.reason.startsWith("Assign Anime's next upload first")], ["2026-09-29", 0, true]);
@@ -2201,11 +2202,11 @@ t("My Day: the week's timeline, a block where the work happened, tabs for longer
 section("Production plan: which upload needs a video first, and why");
 {
   const pp = (o: Partial<Parameters<typeof productionPlan>[0]> & { channels: Parameters<typeof productionPlan>[0]["channels"] }) => productionPlan({ today: "2026-09-30", margin: 2, ...o });
-  const ch = (channel: string, every: number, days: string[], prep = 2, narration: { delegated: boolean; narrator: string | null; turnaround: number | null } = { delegated: false, narrator: null, turnaround: null }) => ({ channel, every, days, prep, narration });
+  const ch = (channel: string, every: number, days: string[], prep = 2, narration: { delegated: boolean; narrator: string | null; turnaround: number | null; assumed?: number } = { delegated: false, narrator: null, turnaround: null }, prepSet = true) => ({ channel, every, days, prep, prepSet, narration });
   // Same upload day (10/14), different lead: the delegated one with a 3-day narrator has to be assigned 3 days sooner.
   const same = pp({ channels: [ch("Alpha", 4, ["2026-09-28", "2026-10-10"]), ch("Zeta", 4, ["2026-09-28", "2026-10-10"], 2, { delegated: true, narrator: "Nia", turnaround: 3 })] });
   t("two channels uploading the same day: the one that needs longer comes first", [same.queue.slice(0, 2).map((q) => q.kind === "slot" && [q.channel, q.date, q.latest, q.recommended, q.buffer, q.health])], [[["Zeta", "2026-10-14", "2026-10-03", "2026-10-01", 3, "soon"], ["Alpha", "2026-10-14", "2026-10-06", "2026-10-04", 6, "ok"]]]);
-  t("…its lead is the VO buffer + the narrator's turnaround + prep, and the reasons say so", [same.next!.lead, same.next!.reasons.some((r) => r.includes("Nia takes 3 days to record it")), same.next!.reasons.some((r) => r.includes("assigned by Sat 10/3 at the latest"))], [{ vo: 6, narrator: 3, prep: 2, total: 11 }, true, true]);
+  t("…its lead is the VO buffer + the narrator's turnaround + prep, and the reasons say so", [same.next!.lead, same.next!.reasons.some((r) => r.includes("Nia takes 3 days to record it")), same.next!.reasons.some((r) => r.includes("assigned by Sat 10/3 at the latest"))], [{ vo: 6, narrator: 3, prep: 2, total: 11, prepDefault: false, narratorAssumed: false }, true, true]);
   const later = pp({ channels: [ch("Soon upload", 4, ["2026-10-06"], 0), ch("Later upload", 4, ["2026-10-08"], 9)] });
   t("a later upload with more prep outranks a sooner one with less", later.queue.map((q) => [q.channel, q.buffer]), [["Later upload", -3], ["Later upload", 1], ["Soon upload", 4], ["Later upload", 5], ["Soon upload", 8], ["Soon upload", 12]]);
   const st = pp({ channels: [ch("Overdue", 4, ["2026-09-28"]), ch("Now", 4, ["2026-10-05"]), ch("Fine", 4, ["2026-10-30"])] });
@@ -2233,7 +2234,16 @@ section("Production plan: which upload needs a video first, and why");
   t("where it stands, in a few words", [standing(st.queue[0]!), standing(st.channels[1]!.first!), standing(st.channels[2]!.first!), standing(rk.queue[1]!)], ["6 days overdue", "assign now · 1 day left", "assign by Sat 10/24", "sort now · 2 days left"]);
   t("the margin: within its bounds, else its default", [marginOf("5"), marginOf("99"), marginOf("x"), marginOf(0)], [5, MARGIN_BOUNDS.fallback, MARGIN_BOUNDS.fallback, 0]);
   t("…a margin of 0 makes the recommended day the latest day", pp({ channels: [ch("A", 4, ["2026-10-30"])], margin: 0 }).next!.recommended, "2026-10-26");
-  t("a delegated channel's narrator with no turnaround set adds nothing; a personal channel ignores it", [leadOf({ prep: 2, narration: { delegated: true, narrator: "N", turnaround: null } }).total, leadOf({ prep: 1, narration: { delegated: false, narrator: "N", turnaround: 5 } }).total], [8, 7]);
+  t("a delegated channel whose narrator has no turnaround set: assumed (the longest any narrator has, else the fallback), never 0; a personal channel ignores it", [
+    leadOf({ prep: 2, narration: { delegated: true, narrator: "N", turnaround: null } }).total, leadOf({ prep: 2, narration: { delegated: true, narrator: "N", turnaround: null, assumed: 5 } }).total,
+    leadOf({ prep: 2, narration: { delegated: true, narrator: "N", turnaround: 1, assumed: 5 } }).total, leadOf({ prep: 1, narration: { delegated: false, narrator: "N", turnaround: 5 } }).total,
+  ], [8 + TURNAROUND_BOUNDS.fallback, 13, 9, 7]);
+  const est = pp({ channels: [ch("Set", 4, ["2026-10-20"]), ch("Guessed", 4, ["2026-10-20"], 2, { delegated: true, narrator: "Nia", turnaround: null, assumed: 4 }, false), ch("Nobody", 4, ["2026-10-20"], 2, { delegated: true, narrator: null, turnaround: null, assumed: 4 })] });
+  const byCh = (n: string) => est.channels.find((c) => c.channel === n)!;
+  t("configured and estimated lead times are told apart: which part is assumed, and the plan lists what's missing", [
+    byCh("Set").estimates, byCh("Guessed").lead.narratorAssumed, byCh("Guessed").lead.prepDefault, byCh("Guessed").estimates.length, byCh("Nobody").estimates[0]?.startsWith("No narrator is confirmed"), est.setup,
+  ], [[], true, true, 2, true, { defaultPrep: ["Guessed"], noTurnaround: ["Guessed", "Nobody"] }]);
+  t("…an assumed turnaround ranks the channel ahead of a configured one uploading the same day, and its reasons say it's assumed", [est.next!.channel === "Guessed" || est.next!.channel === "Nobody", byCh("Guessed").first!.reasons.some((r) => r.includes("(assumed)")), byCh("Guessed").first!.reasons.some((r) => r.includes("(the default)"))], [true, true, true]);
   const cov = coverageCells("2026-10-01", "2026-10-04", [
     { id: 1, day: "2026-10-01", label: "Up", state: "published" }, { id: 2, day: "2026-10-02", label: "Assigned", state: "assigned" }, { id: 3, day: "2026-10-02", label: "Risky", state: "risk" },
   ], st.channels[0]!.slots.map((s) => ({ ...s, date: "2026-10-03" })).slice(0, 1));

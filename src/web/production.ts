@@ -31,6 +31,7 @@
 import { DEADLINE_TIME, ORG_TZ, VO_BUFFER_DAYS, instantIn, shiftDate, usDate } from "../parse/derive.js";
 import { daysBetween } from "./cadence.js";
 import { channelGaps } from "./gaps.js";
+import { TURNAROUND_BOUNDS } from "../narration/rules.js";
 
 /** The margin: assign this many days before the latest safe day. One setting for the studio, set on the dashboard's queue. */
 export const MARGIN_BOUNDS = { min: 0, max: 14, fallback: 2 };
@@ -50,8 +51,15 @@ export interface ChannelPlanInput {
   days: string[];
   /** Days to assign a video and get its script ready (Settings → Channels). */
   prep: number;
-  /** Who records its VOs: a delegated channel's narrator, and how long they take to (null: not set). */
-  narration: { delegated: boolean; narrator: string | null; turnaround: number | null };
+  /** Whether prep was set for this channel, or is the default (LEAD_BOUNDS' fallback). */
+  prepSet: boolean;
+  /**
+   * Who records its VOs: a delegated channel's narrator, and how long they
+   * take to (null: not set). `assumed` stands in for a turnaround that isn't
+   * set (no narrator, or none on their profile): never 0, so a missing
+   * setting can't make the channel look less urgent than it is.
+   */
+  narration: { delegated: boolean; narrator: string | null; turnaround: number | null; assumed?: number };
 }
 
 /** The days a video needs before it goes up. */
@@ -60,6 +68,10 @@ export interface Lead {
   narrator: number;
   prep: number;
   total: number;
+  /** Prep is the default, not set for the channel. */
+  prepDefault: boolean;
+  /** A delegated channel's narrator turnaround isn't set: `narrator` is assumed. */
+  narratorAssumed: boolean;
 }
 
 export interface Slot {
@@ -84,6 +96,8 @@ export interface Slot {
   nth: number;
   /** A delegated channel with no narrator confirmed: its VO has nobody to record it. */
   needsNarrator: boolean;
+  /** Where its lead time is an estimate rather than a setting, in words. Empty when it's all configured. */
+  estimates: string[];
   reasons: string[];
 }
 
@@ -132,6 +146,9 @@ export interface ChannelHealth {
   health: Health;
   /** Every empty upload ahead, within PLAN_HORIZON_DAYS. */
   slots: Slot[];
+  /** Its lead time, and where that's an estimate. */
+  lead: Lead;
+  estimates: string[];
 }
 
 export interface ProductionPlan {
@@ -143,6 +160,8 @@ export interface ProductionPlan {
   next: Slot | null;
   /** Every channel with a target, least healthy first. */
   channels: ChannelHealth[];
+  /** Settings that are missing, so the plan uses estimates: channels on default prep, delegated channels with no narrator turnaround. */
+  setup: { defaultPrep: string[]; noTurnaround: string[] };
 }
 
 const md = (d: string) => usDate(d).replace(/\/\d{4}$/, "");
@@ -157,10 +176,24 @@ export function marginOf(n: unknown): number {
   return Number.isInteger(v) && v >= MARGIN_BOUNDS.min && v <= MARGIN_BOUNDS.max ? v : MARGIN_BOUNDS.fallback;
 }
 
-export function leadOf(c: Pick<ChannelPlanInput, "prep" | "narration">): Lead {
-  const narrator = c.narration.delegated ? Math.max(0, c.narration.turnaround ?? 0) : 0;
+export function leadOf(c: Pick<ChannelPlanInput, "prep" | "narration"> & { prepSet?: boolean }): Lead {
+  const n = c.narration;
+  const narratorAssumed = n.delegated && n.turnaround == null;
+  const narrator = !n.delegated ? 0 : Math.max(0, n.turnaround ?? n.assumed ?? TURNAROUND_BOUNDS.fallback);
   const prep = Math.max(0, c.prep);
-  return { vo: VO_BUFFER_DAYS, narrator, prep, total: VO_BUFFER_DAYS + narrator + prep };
+  return { vo: VO_BUFFER_DAYS, narrator, prep, total: VO_BUFFER_DAYS + narrator + prep, prepDefault: c.prepSet === false, narratorAssumed };
+}
+
+/** Where a channel's lead time is an estimate, in words. */
+export function estimatesOf(c: ChannelPlanInput, lead: Lead = leadOf(c)): string[] {
+  return [
+    lead.narratorAssumed
+      ? c.narration.narrator
+        ? `${c.narration.narrator}'s turnaround isn't set on their profile, so ${days(lead.narrator)} is assumed.`
+        : `No narrator is confirmed for ${c.channel}, so their turnaround is assumed to be ${days(lead.narrator)}.`
+      : "",
+    lead.prepDefault ? `${c.channel}'s prep days aren't set (Settings → Channels), so the default ${days(lead.prep)} is used.` : "",
+  ].filter(Boolean);
 }
 
 /** How a deadline stands today, given its latest and recommended days. */
@@ -187,6 +220,7 @@ export function byUrgency(a: QueueItem, b: QueueItem): number {
 /** One channel's empty uploads, each worked back to when it has to be assigned. */
 export function channelSlots(c: ChannelPlanInput, today: string, margin: number, skip: (channel: string, date: string) => boolean = () => false): Slot[] {
   const lead = leadOf(c);
+  const estimates = estimatesOf(c, lead);
   const needsNarrator = c.narration.delegated && !c.narration.narrator;
   return channelGaps(c.channel, c.every, c.days, today, PLAN_HORIZON_DAYS)
     .filter((g) => !skip(g.channel, g.date))
@@ -200,8 +234,8 @@ export function channelSlots(c: ChannelPlanInput, today: string, margin: number,
         `${c.channel} uploads every ${days(c.every)}. Its last video lined up is ${dayName(g.after)}, so ${nth ? "this one" : "the next"} goes up ${dayName(g.date)} with nothing on it yet.`,
         `A video needs ${days(lead.total)} before it goes up: ${[
           `the VO is due ${days(lead.vo)} before the upload`,
-          lead.narrator ? `${c.narration.narrator ?? "the narrator"} takes ${days(lead.narrator)} to record it` : "",
-          `${days(lead.prep)} to assign it and get the script ready`,
+          lead.narrator ? `${c.narration.narrator ?? "the narrator"} takes ${days(lead.narrator)} to record it${lead.narratorAssumed ? " (assumed)" : ""}` : "",
+          `${days(lead.prep)} to assign it and get the script ready${lead.prepDefault ? " (the default)" : ""}`,
         ].filter(Boolean).join(", ")}.`,
         `So it has to be assigned by ${dayName(latest)} at the latest${margin ? `; assigning it by ${dayName(recommended)} leaves ${days(margin)} for slips` : ""}.`,
         buffer < 0
@@ -209,8 +243,9 @@ export function channelSlots(c: ChannelPlanInput, today: string, margin: number,
           : buffer === 0 ? "That's today." : `That leaves ${days(buffer)}.`,
         covered ? `${c.channel} has ${days(covered)} of uploads lined up.` : `${c.channel} has nothing lined up past today.`,
         ...(needsNarrator ? [`${c.channel}'s VOs go to a narrator and none is confirmed yet: give it one on the Narration page, or its VOs have nobody to record them.`] : []),
+        ...estimates,
       ];
-      return { kind: "slot" as const, channel: g.channel, date: g.date, inDays: g.inDays, after: g.after, every: c.every, latest, recommended, buffer, health, lead, covered, nth, needsNarrator, reasons };
+      return { kind: "slot" as const, channel: g.channel, date: g.date, inDays: g.inDays, after: g.after, every: c.every, latest, recommended, buffer, health, lead, covered, nth, needsNarrator, estimates, reasons };
     });
 }
 
@@ -255,7 +290,8 @@ export function productionPlan(o: {
     const known = [...new Set(c.days)].sort();
     const last = known[known.length - 1] ?? null;
     const first = slots[0] ?? null;
-    return { channel: c.channel, every: c.every, last, covered: last && last >= o.today ? daysBetween(o.today, last) : 0, first, health: first?.health ?? "ok", slots };
+    const lead = leadOf(c);
+    return { channel: c.channel, every: c.every, last, covered: last && last >= o.today ? daysBetween(o.today, last) : 0, first, health: first?.health ?? "ok", slots, lead, estimates: estimatesOf(c, lead) };
   });
   const turnaround = new Map(o.channels.map((c) => [c.channel, leadOf(c).narrator]));
   const risks = (o.risks ?? []).map((r) => riskOf(r, o.today, margin, turnaround.get(r.channel) ?? 0)).filter((r): r is Risk => r !== null);
@@ -266,7 +302,11 @@ export function productionPlan(o: {
   const queue: QueueItem[] = [...health.flatMap((c) => c.slots.slice(0, QUEUE_PER_CHANNEL)), ...risks].sort(byUrgency);
   const next = queue.find((q): q is Slot => q.kind === "slot") ?? null;
   health.sort((a, b) => HEALTH_ORDER[a.health] - HEALTH_ORDER[b.health] || (a.first?.buffer ?? Infinity) - (b.first?.buffer ?? Infinity) || a.covered - b.covered || a.channel.localeCompare(b.channel));
-  return { today: o.today, margin, queue, next, channels: health };
+  const setup = {
+    defaultPrep: o.channels.filter((c) => leadOf(c).prepDefault).map((c) => c.channel),
+    noTurnaround: o.channels.filter((c) => leadOf(c).narratorAssumed).map((c) => c.channel),
+  };
+  return { today: o.today, margin, queue, next, channels: health, setup };
 }
 
 /** When an assignment has to be done by: its latest safe day, at the studio's deadline time. */

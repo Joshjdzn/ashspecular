@@ -91,6 +91,12 @@ export function everyFor(channel: string): number | null {
  */
 export const LEAD_BOUNDS = { min: 0, max: 30, fallback: 2 };
 
+/** Whether a channel's prep days were set in Settings, rather than the default. */
+export function leadIsSet(channel: string): boolean {
+  const ch = CHANNELS.find((c) => c.name === channel);
+  return ch?.lead !== undefined && ch.lead >= LEAD_BOUNDS.min && ch.lead <= LEAD_BOUNDS.max;
+}
+
 export function leadFor(channel: string): number {
   const ch = CHANNELS.find((c) => c.name === channel);
   return ch?.lead !== undefined && ch.lead >= LEAD_BOUNDS.min && ch.lead <= LEAD_BOUNDS.max ? ch.lead : LEAD_BOUNDS.fallback;

@@ -27,6 +27,7 @@ export const RELEASES: Release[] = [
       { text: "Coverage: a timeline of every channel, two weeks back to four ahead, showing what's published, done, in production, assigned, at risk and still empty, with today marked.", href: "/#coverage" },
       { text: "Assign puts the next video on the board from the queue, filled in. Posting it in Discord too fills in the same video rather than adding it twice.", href: "/production" },
       { text: "Settings → Channels has Prep days for each channel; the margin is on /production. What should I do next? now weighs assignments against your work on the same clock.", href: "/settings#colours" },
+      { text: "Missing settings are estimates, never zero: a delegated channel with no narrator turnaround is assumed to take the longest any narrator does (at least 3 days), and prep not set uses the default. Lead times built on either are marked Estimate, and a note lists what to set.", href: "/production" },
       { text: "The Narration page folds paused channels away under one line.", href: "/narration" },
     ],
   },
