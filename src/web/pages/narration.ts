@@ -56,6 +56,8 @@ export interface ChannelLine {
   next: Date | null;
   /** Open VOs on it kept as Ash's though it's delegated. */
   kept: number;
+  /** Production paused on the channel: hidden from the list until shown. */
+  paused?: boolean;
 }
 
 export interface NarrationPageData {
@@ -119,8 +121,7 @@ function ownershipForm(line: ChannelLine): string {
 }
 
 function channelTable(d: NarrationPageData): string {
-  const rows = d.channels
-    .map((l) => {
+  const row = (l: ChannelLine) => {
       const own = channelOwnership(l.setting?.mode, l.setting?.primaryId);
       return `<tr>
         <td class="l"><span class="narr-ch" style="--ch:${l.ch.color};--ink:${channelInk(l.ch.color)}"><i></i>${esc(l.ch.name)}</span></td>
@@ -131,12 +132,16 @@ function channelTable(d: NarrationPageData): string {
         <td>${l.next ? esc(md(l.next)) : "<small>—</small>"}</td>
         <td>${l.late ? `<b class="late">${l.late}</b>` : "<small>0</small>"}</td>
       </tr>`;
-    })
-    .join("");
-  return `<section class="panel"><h2>Channels <span class="sub">— the setting is where each new video's VO goes; any one video can go against it from its own page</span></h2>
-    <div class="nt-scroll"><table class="nt-table narr-table"><thead><tr>
+  };
+  const head = `<thead><tr>
       <th class="l">Channel</th><th class="l">Narration</th><th class="l">Narrator</th><th>Uploads</th><th>Open VOs</th><th>Next VO</th><th>Late</th>
-    </tr></thead><tbody>${rows}</tbody></table></div>
+    </tr></thead>`;
+  const live = d.channels.filter((l) => !l.paused);
+  const paused = d.channels.filter((l) => l.paused);
+  return `<section class="panel"><h2>Channels <span class="sub">— the setting is where each new video's VO goes; any one video can go against it from its own page</span></h2>
+    <div class="nt-scroll"><table class="nt-table narr-table">${head}<tbody>${live.map(row).join("")}</tbody></table></div>
+    ${paused.length ? `<details class="narr-paused"><summary>${paused.length} paused channel${paused.length === 1 ? "" : "s"} hidden: ${esc(paused.map((l) => l.ch.name.replace(/^Specular /, "")).join(", "))}</summary>
+      <div class="nt-scroll"><table class="nt-table narr-table">${head}<tbody>${paused.map(row).join("")}</tbody></table></div></details>` : ""}
   </section>`;
 }
 

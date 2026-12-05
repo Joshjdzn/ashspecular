@@ -19,7 +19,7 @@
 import { CATEGORIES, CHANNELS, channelInk } from "../catalog.js";
 import { CSS } from "./styles.js";
 import { FORMAT_BY_ID, formatOfTitle } from "./stories/formats.js";
-import { GAP_HORIZON_DAYS, type UploadGap } from "./gaps.js";
+import { type UploadGap } from "./gaps.js";
 import type { Notice, NoticeKind, StoredRecord } from "../db/records.js";
 import { ORG_TZ, REVIEW_HOURS, TEAM_TZ, VO_BUFFER_DAYS, dateIn, daysUntil, relativeDay, renderIn, usDate } from "../parse/derive.js";
 import type { Release } from "./changelog.js";
@@ -695,36 +695,6 @@ export function offToggle(day: string, off: boolean): string {
 /** × on a "Nothing assigned" chip or slot: the channel isn't posting then after all. */
 export function gapDismiss(channel: string, days: string[], label: string): string {
   return `<form method="post" action="/gaps/dismiss" class="gapx"><input type="hidden" name="channel" value="${esc(channel)}"><input type="hidden" name="days" value="${esc(days.join(","))}"><button aria-label="${esc(label)}" title="${esc(label)} — it won't ask again">×</button></form>`;
-}
-
-/**
- * The next video to assign: whichever channel runs out of lined-up videos
- * first, however far ahead, and the day its next upload would be if nothing
- * is added. Always on the dashboard; add a video on that channel (or move
- * its schedule) and the next channel to run out takes its place.
- */
-export function nextAssignStrip(list: UploadGap[]): string {
-  const first = list[0];
-  if (!first) return "";
-  const when = (g: UploadGap) => `${weekdayOf(g.date)} ${usDate(g.date).replace(/\/\d{4}$/, "")}`;
-  const inText = first.inDays === 0 ? "today" : first.inDays === 1 ? "tomorrow" : `in ${first.inDays} days`;
-  const every = everyFor(first.channel);
-  const then = list.slice(1, 5);
-  return `<section class="nextassign${first.inDays <= GAP_HORIZON_DAYS ? " soon" : ""}" style="--ch:${channelColour(first.channel)}" aria-label="Next video to assign">
-    <div class="nalead">
-      <span class="nalbl">Next to assign</span>
-      <a class="nach" href="/day/${first.date}" title="Open ${esc(usDate(first.date))} on the calendar"><i></i>${esc(first.channel)}</a>
-      <span class="nawhen">next upload <b>${esc(when(first))}</b>${first.code ? ` · would be <b>${esc(first.code)}</b>` : ""} · ${esc(inText)}</span>
-      <span class="nasub">its last lined-up video is ${esc(usDate(first.after))}${every ? ` · one every ${every} day${every === 1 ? "" : "s"}` : ""}</span>
-    </div>
-    ${
-      then.length
-        ? `<div class="nathen"><span>Then</span>${then
-            .map((g) => `<a href="/day/${g.date}" style="--ch:${channelColour(g.channel)}" title="${esc(`${g.channel}: next upload ${usDate(g.date)}${g.code ? ` (${g.code})` : ""}, last lined up ${usDate(g.after)}`)}"><i></i>${esc(g.channel.replace(/^Specular /, ""))} <b>${esc(when(g))}</b>${g.code ? ` <small>${esc(g.code)}</small>` : ""}</a>`)
-            .join("")}</div>`
-        : ""
-    }
-  </section>`;
 }
 
 export function gapStrip(gaps: UploadGap[]): string {

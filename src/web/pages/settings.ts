@@ -9,6 +9,7 @@ import type { StoredRecord } from "../../db/records.js";
 import { TASK_CATEGORIES } from "../../tasks/parse.js";
 import { dayOf } from "../cadence.js";
 import { esc } from "../html.js";
+import { LEAD_BOUNDS } from "../targets.js";
 import { usDate } from "../../parse/derive.js";
 
 /**
@@ -35,6 +36,8 @@ export interface ColourRow {
   daily?: number | null;
   /** A long-form channel's upload frequency: what's set (days, 0 for none, null for its category's), and what that default is. */
   every?: { value: number | null; fallback: string } | null;
+  /** A long-form channel's prep days for the production queue: what's set (null for the default). Shown with its upload frequency. */
+  lead?: number | null;
   /** The categories it can be moved to (its own included); none when it can't move. */
   categories?: string[];
   /** A Shorts channel's uploads a day (its daily batch), when it can be set here. */
@@ -54,6 +57,16 @@ function categorySelect(r: ColourRow): string {
     .join("")}</select></label>`;
 }
 
+/** A long-form channel's prep days: how long to assign a video and get its script ready (LEAD_BOUNDS). */
+function leadSelect(r: ColourRow): string {
+  const opt = (value: string, label: string, on: boolean) => `<option value="${value}"${on ? " selected" : ""}>${esc(label)}</option>`;
+  const n = (d: number) => `${d} day${d === 1 ? "" : "s"}`;
+  return `<label class="every" title="Days to assign a video and get its script ready, before its VO work starts. The production queue on the dashboard works each upload back by it.">Prep <select name="l_${esc(r.id)}" aria-label="${esc(r.name)}'s prep days">
+    ${opt("", `Default: ${n(LEAD_BOUNDS.fallback)}`, r.lead == null)}
+    ${Array.from({ length: LEAD_BOUNDS.max - LEAD_BOUNDS.min + 1 }, (_, i) => i + LEAD_BOUNDS.min).map((d) => opt(String(d), n(d), r.lead === d)).join("")}
+  </select></label>`;
+}
+
 /** A long-form channel's upload frequency, as a select: its category's, every N days, or no target. */
 function everySelect(r: ColourRow): string {
   if (r.units) {
@@ -67,7 +80,7 @@ function everySelect(r: ColourRow): string {
     ${opt("", `Default: ${r.every.fallback}`, v === null)}
     ${days.map((d) => opt(String(d), d === 1 ? "Every day" : `Every ${d} days`, v === d)).join("")}
     ${opt("0", "No target", v === 0)}
-  </select></label>`;
+  </select></label>${leadSelect(r)}`;
 }
 
 export function renderSettings(

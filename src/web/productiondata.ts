@@ -1,0 +1,114 @@
+/**
+ * Gathers what the production plan (production.ts) works from: each
+ * channel's uploads and scheduled videos (as Next to assign always did), its
+ * prep days and narration, the studio's margin, the videos already on the
+ * board that are at risk, and the coverage timeline's days. One call for the
+ * dashboard and for My Day, so both rank assignments the same way.
+ */
+import { ORG_TZ, dateIn, shiftDate } from "../parse/derive.js";
+import { type StoredRecord, calendarRange, usedCodes } from "../db/records.js";
+import { listChannelNarration, listNarrators } from "../db/narration.js";
+import { getAssignMargin } from "../db/production.js";
+import { minutesSpent } from "../db/timers.js";
+import { hasDatabase } from "../config.js";
+import { dayOf } from "./cadence.js";
+import { withCodes } from "./gaps.js";
+import { leadFor } from "./targets.js";
+import { gapInputs } from "./shell.js";
+import {
+  type ChannelHealth, type CoverageCell, type CoverageVideo, type ProductionPlan, type RiskInput, type Slot,
+  coverageCells, productionPlan, videoState,
+} from "./production.js";
+
+/** The timeline's days: this far back, and this far ahead. */
+export const TIMELINE_BACK_DAYS = 14;
+export const TIMELINE_AHEAD_DAYS = 28;
+/** Videos this far ahead are checked for what could stop them going up. */
+export const RISK_AHEAD_DAYS = 45;
+
+export interface TimelineRow {
+  channel: ChannelHealth;
+  cells: CoverageCell[];
+}
+
+export interface ProductionView {
+  plan: ProductionPlan;
+  from: string;
+  to: string;
+  timeline: TimelineRow[];
+}
+
+const STARTED_STATES = new Set(["recording", "submitted", "revisions", "approved"]);
+
+export async function productionView(now: Date = new Date()): Promise<ProductionView | null> {
+  if (!hasDatabase) return null;
+  const today = dateIn(ORG_TZ, now);
+  const from = shiftDate(today, -TIMELINE_BACK_DAYS);
+  const to = shiftDate(today, TIMELINE_AHEAD_DAYS);
+  const [inputs, narration, narrators, margin, entries, codes] = await Promise.all([
+    gapInputs(),
+    listChannelNarration().catch(() => new Map()),
+    listNarrators().catch(() => []),
+    getAssignMargin().catch((err) => { console.error("[production] reading the margin failed:", err); return undefined; }),
+    calendarRange(from, shiftDate(today, RISK_AHEAD_DAYS), "posting", ORG_TZ, { batches: false }).catch((err) => { console.error("[production] reading the schedule failed:", err); return []; }),
+    usedCodes().catch(() => []),
+  ]);
+  const byId = new Map(narrators.map((n) => [n.id, n]));
+  const narrationOf = (channel: string) => {
+    const n = narration.get(channel);
+    const primary = n?.primaryId ? byId.get(n.primaryId) ?? null : null;
+    return { delegated: n?.mode === "delegated", narrator: primary?.name ?? null, turnaround: primary?.turnaroundDays ?? null };
+  };
+  const planned = new Set(inputs.channels.map((c) => c.channel));
+  const records = entries.map((e) => e.record).filter((r) => r.channel && planned.has(r.channel) && r.airDate && r.status !== "removed");
+  const spent = await minutesSpent(records.map((r) => r.id)).catch(() => new Map<number, number>());
+
+  const flags = (r: StoredRecord) => {
+    const narr = r.voOwner === "narrator";
+    return {
+      noScript: r.status === "open" && r.noScriptAt !== null,
+      needsNarrator: r.status === "open" && narr && (!r.voState || r.voState === "unassigned"),
+      // Late with a narrator on it; with nobody on it, it needs a narrator (the issue that says what to do).
+      narratorLate: r.status === "open" && narr && r.voDue !== null && r.voDue < now && (r.voState === "assigned" || r.voState === "recording" || r.voState === "revisions"),
+    };
+  };
+  const risks: RiskInput[] = records
+    .filter((r) => r.airDate! >= today && !r.uploadedAt)
+    .map((r) => ({ id: r.id, channel: r.channel!, title: r.title ?? r.code ?? "Untitled", code: r.code, airDate: r.airDate!, voDay: r.voDue ? dayOf(r.voDue) : null, ...flags(r) }));
+
+  const plan = productionPlan({
+    channels: inputs.channels.map((c) => ({ ...c, prep: leadFor(c.channel), narration: narrationOf(c.channel) })),
+    today,
+    margin: margin ?? Number.NaN,
+    risks,
+    skip: (channel, date) => inputs.dismissed.has(`${channel}|${date}`),
+  });
+  // The video # each empty upload would get, counted in the order they come up.
+  const slots = plan.channels.flatMap((c) => c.slots);
+  const coded = withCodes(slots, codes);
+  slots.forEach((s, i) => { if (coded[i]!.code) s.code = coded[i]!.code; });
+
+  const timeline = plan.channels.map((c): TimelineRow => {
+    const mine = records.filter((r) => r.channel === c.channel && r.airDate! <= to);
+    const videos: CoverageVideo[] = mine.map((r) => {
+      const f = flags(r);
+      const lateVo = r.status === "open" && r.voDue !== null && r.voDue < now;
+      return {
+        id: r.id, day: r.airDate!, label: `${r.code ? `${r.code} · ` : ""}${r.title ?? "Untitled"}`,
+        state: videoState({
+          uploaded: Boolean(r.uploadedAt), done: r.status === "done",
+          started: (spent.get(r.id) ?? 0) > 0 || STARTED_STATES.has(r.voState ?? ""),
+          atRisk: f.noScript || f.needsNarrator || f.narratorLate || lateVo,
+        }),
+      };
+    });
+    // Published on YouTube with nothing on the board for it.
+    const onBoard = new Set(mine.filter((r) => r.uploadedAt).map((r) => r.airDate));
+    for (const u of inputs.uploads.filter((x) => x.channel === c.channel)) {
+      const day = dayOf(u.publishedAt);
+      if (day >= from && day <= to && !onBoard.has(day)) videos.push({ id: null, day, label: u.title, state: "published" });
+    }
+    return { channel: c, cells: coverageCells(from, to, videos, c.slots.filter((s: Slot) => s.date <= to)) };
+  });
+  return { plan, from, to, timeline };
+}

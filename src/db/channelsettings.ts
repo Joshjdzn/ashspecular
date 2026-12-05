@@ -64,6 +64,7 @@ const settingOf = (r: Record<string, unknown>): ChannelSetting => ({
   units: r.units === null || r.units === undefined ? null : Number(r.units),
   previous: (r.previous as string[]) ?? [],
   every: r.every_days === null || r.every_days === undefined ? null : Number(r.every_days),
+  lead: r.lead_days === null || r.lead_days === undefined ? null : Number(r.lead_days),
 });
 
 export async function listChannelSettings(): Promise<ChannelSetting[]> {
@@ -248,6 +249,17 @@ export async function setChannelEvery(id: string, every: number | null): Promise
     `INSERT INTO channel_settings (id, name, every_days) VALUES ($1, $2, $3)
      ON CONFLICT (id) DO UPDATE SET every_days = $3, updated_at = now()`,
     [id, ch.name, every],
+  );
+}
+
+/** A channel's prep days (LEAD_BOUNDS), null for the default. Kept on its settings row like its frequency. */
+export async function setChannelLead(id: string, lead: number | null): Promise<void> {
+  const ch = CHANNELS.find((c) => c.id === id);
+  if (!ch) return;
+  await pool.query(
+    `INSERT INTO channel_settings (id, name, lead_days) VALUES ($1, $2, $3)
+     ON CONFLICT (id) DO UPDATE SET lead_days = $3, updated_at = now()`,
+    [id, ch.name, lead],
   );
 }
 

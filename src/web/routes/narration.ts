@@ -2,6 +2,7 @@
  * Narration: the page, each channel's setting, one video's override, and the
  * one-time set-up (a preview first, nothing changed until it's confirmed).
  */
+import { pausedChannels } from "../../db/channels.js";
 import type { FastifyInstance } from "fastify";
 import { CHANNELS } from "../../catalog.js";
 import { openStoriesVideos, getRecord } from "../../db/records.js";
@@ -63,10 +64,11 @@ const goBack = (back: string, msg: string) => {
 export function registerNarration(app: FastifyInstance): void {
   app.get<{ Querystring: { msg?: string; undo?: string } }>("/narration", async (request, reply) => {
     const now = new Date();
-    const [s, settings, videos, counts, setup, narrators, review, pins, people, comment] = await Promise.all([
+    const [s, settings, videos, counts, setup, narrators, review, pins, people, comment, paused] = await Promise.all([
       shell("narration"), listChannelNarration(), openStoriesVideos(), narrationCounts(), getSetup(), listNarrators(), toReview(), commentsToPin(dateIn(ORG_TZ)),
       pool.query("SELECT id, name FROM fin_people WHERE active ORDER BY name").then((r) => r.rows.map((x) => ({ id: Number(x.id), name: String(x.name) }))),
       getCommentTemplate(),
+      pausedChannels().catch((err) => (console.error("[narration] reading paused channels failed:", err), new Map<string, Date>())),
     ]);
     const live = videos.filter((r) => !r.pausedAt);
     const delegated = new Set([...settings.values()].filter((x) => x.mode === "delegated").map((x) => x.channel));
@@ -80,6 +82,7 @@ export function registerNarration(app: FastifyInstance): void {
         late: theirs.filter((r) => r.voDue && r.voDue.getTime() < now.getTime() && r.voState !== "submitted").length,
         next: theirs.find((r) => r.voDue)?.voDue ?? null,
         kept: live.filter((r) => r.channel === ch.name && r.voOwner === "ash" && delegated.has(ch.name)).length,
+        paused: paused.has(ch.name),
       };
     });
     return reply.type("text/html").send(

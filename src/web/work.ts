@@ -21,6 +21,7 @@
  * Time tracked with a timer is the actual; what's left of a piece is its
  * estimate less what's been tracked on it.
  */
+import { type Slot, assignDeadline, assignDue } from "./production.js";
 import { CATEGORIES, CHANNELS, isLongFormRecurring } from "../catalog.js";
 import { ORG_TZ, dateIn, instantIn, shiftDate, shortsDay, usDate } from "../parse/derive.js";
 import type { StoredRecord } from "../db/records.js";
@@ -296,9 +297,22 @@ export function dayLoads(items: WorkItem[], days: string[], today: string): DayL
  */
 export function urgency(i: WorkItem, now: Date, today = dateIn(ORG_TZ, now)): number {
   const hours = i.due ? (i.due.getTime() - now.getTime()) / 3_600_000 : i.day ? daysBetween(today, i.day) * 24 + 12 : 24 * 30;
-  const base = hours < 0 ? 1000 + Math.min(-hours, 240) : 1000 - Math.min(hours, 999);
+  const base = urgencyAt(hours);
   const pri = i.task ? { urgent: 8, high: 2, normal: -4, low: -10 }[i.task.priority] : 0;
   return base + (isVo(i.type) ? 6 : i.type === "revision" || i.type === "narration" ? 3 : 0) + pri;
+}
+
+/** The clock everything is ranked on: hours to its deadline, overdue highest. */
+const urgencyAt = (hours: number) => (hours < 0 ? 1000 + Math.min(-hours, 240) : 1000 - Math.min(hours, 999));
+
+/**
+ * How pressing an assignment from the production queue is, on the same
+ * clock: hours to its latest safe day, a touch below a VO (the editors wait on
+ * a VO today; an assignment's wait comes later) and above a revision.
+ */
+export function assignUrgency(s: Slot, now: Date): number {
+  const due = assignDeadline(s);
+  return urgencyAt(due ? (due.getTime() - now.getTime()) / 3_600_000 : s.buffer * 24) + 4;
 }
 
 /** Why a piece is where it is, in a few words. */
@@ -341,6 +355,8 @@ export interface FocusPick {
   reason: string;
   /** From the Do Ahead queue: everything required is done. */
   ahead: boolean;
+  /** An upload to assign first, from the production queue: due now and more pressing than the work. */
+  assign?: Slot;
 }
 
 /**
@@ -349,9 +365,21 @@ export interface FocusPick {
  * order; when nothing required fits, the top one anyway (start it). When
  * everything required is done, the same from the Do Ahead queue.
  */
-export function whatNext(items: WorkItem[], now: Date, budget: number | null, today = dateIn(ORG_TZ, now)): FocusPick | null {
+export function whatNext(items: WorkItem[], now: Date, budget: number | null, today = dateIn(ORG_TZ, now), assigns: Slot[] = []): FocusPick | null {
   const open = items.filter((i) => i.id !== null && remaining(i) > 0);
   const required = open.filter((i) => isRequired(i, today)).sort((a, b) => urgency(b, now, today) - urgency(a, now, today));
+  // An upload past its recommended assign-by day leads when it's more pressing than the most pressing work (or there's none due).
+  const assign = assigns.filter(assignDue).sort((a, b) => assignUrgency(b, now) - assignUrgency(a, now))[0];
+  const first = assign && (!required.length || assignUrgency(assign, now) >= urgency(required[0]!, now, today)) ? assign : undefined;
+  const pick = pickWork(open, required, now, budget, today);
+  if (!first) return pick;
+  const lead = `Assign ${first.channel.replace(/^Specular /, "")}'s next upload first (${first.buffer < 0 ? `${-first.buffer}d overdue` : first.buffer === 0 ? "last safe day" : `${first.buffer}d left`})`;
+  if (!budget || !pick) return { items: [], minutes: 0, reason: lead, ahead: false, assign: first };
+  return { ...pick, reason: `${lead}, then: ${pick.reason}`, assign: first };
+}
+
+/** The work part of What should I do next: required work, else Do ahead. */
+function pickWork(open: WorkItem[], required: WorkItem[], now: Date, budget: number | null, today: string): FocusPick | null {
   const pool = required.length ? required : doAhead(open, now, 50, today);
   if (!pool.length) return null;
   const ahead = !required.length;

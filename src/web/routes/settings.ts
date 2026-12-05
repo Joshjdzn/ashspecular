@@ -11,8 +11,8 @@ import { KEY_DEFS, LIMIT_DEFS, keyStates, keysInEffect, mask, setKey, setLimit, 
 import { RAIL_ITEMS } from "../page.js";
 import { TASK_CATEGORY } from "../../tasks/parse.js";
 import { WORK_TYPES } from "../work.js";
-import { addChannel, channelUse, listChannelSettings, loadChannelSettings, removeChannel, renameChannel, setChannelCategory, setChannelEvery, setChannelUnits } from "../../db/channelsettings.js";
-import { EVERY_BOUNDS, UNITS_BOUNDS, canSetEvery, canSetUnits, defaultEvery, everyFor } from "../targets.js";
+import { addChannel, channelUse, listChannelSettings, loadChannelSettings, removeChannel, renameChannel, setChannelCategory, setChannelEvery, setChannelLead, setChannelUnits } from "../../db/channelsettings.js";
+import { EVERY_BOUNDS, LEAD_BOUNDS, UNITS_BOUNDS, canSetEvery, canSetUnits, defaultEvery, everyFor } from "../targets.js";
 import { shortsDay } from "../../parse/derive.js";
 import { aiRunSummary } from "../../db/storylab.js";
 import { colourSources, distinctColour, sampleAvatars, sampledChannels, setChannelColour } from "../../jobs/avatars.js";
@@ -195,6 +195,7 @@ export function registerSettings(app: FastifyInstance): void {
             sampled: sampled.has(c.name), linked: src?.linked ?? false, error: src?.error ?? null,
             previous: set?.previous ?? [], added: Boolean(set?.added), removable: unused.has(c.id), daily: c.recurring?.units ?? null,
             every: canSetEvery(c) ? { value: c.every ?? null, fallback: defaultEvery(c.category) } : null,
+            lead: c.lead ?? null,
             categories: categoryChoices(c),
             units: canSetUnits(c) ? c.recurring?.units ?? 1 : null,
             narration: narrated.has(c.id) ? narration.get(c.name)?.mode ?? "personal" : null,
@@ -250,6 +251,17 @@ export function registerSettings(app: FastifyInstance): void {
       else if (r.changed) moved.push(`${c.name} is now in ${CATEGORIES.find((x) => x.id === k)?.label ?? k}`);
     }
     if (moved.length) { forgetGaps(); forgetPaces(); }
+    // Prep days: "" the default, else within LEAD_BOUNDS.
+    let prepped = 0;
+    for (const c of CHANNELS.filter(canSetEvery)) {
+      const raw = body[`l_${c.id}`];
+      if (typeof raw !== "string") continue;
+      const n = Number(raw);
+      const lead = raw === "" ? null : Number.isInteger(n) && n >= LEAD_BOUNDS.min && n <= LEAD_BOUNDS.max ? n : undefined;
+      if (lead === undefined || lead === (c.lead ?? null)) continue;
+      await setChannelLead(c.id, lead);
+      prepped += 1;
+    }
     // Upload frequencies: "" its category's, "0" no target, else every N days within EVERY_BOUNDS.
     let paced = 0;
     const repaced: string[] = [];
@@ -270,7 +282,7 @@ export function registerSettings(app: FastifyInstance): void {
       await setChannelUnits(c.id, n, shortsDay());
       paced += 1;
     }
-    if (paced) {
+    if (paced || prepped) {
       await loadChannelSettings();
       forgetGaps();
       forgetPaces();

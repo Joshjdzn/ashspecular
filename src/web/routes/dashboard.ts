@@ -5,16 +5,17 @@
 import { CATEGORIES, CHANNELS } from "../../catalog.js";
 import { ORG_TZ, usDate } from "../../parse/derive.js";
 import { RELEASES } from "../changelog.js";
-import { type StoredRecord, channelCounts, dueByDay, listOffShifted, openByCategory, stats } from "../../db/records.js";
+import { type StoredRecord, channelCounts, getRecord, dueByDay, listOffShifted, openByCategory, stats } from "../../db/records.js";
 import { dashboardAlerts } from "../finance/ui.js";
 import { dismissGaps } from "../../db/channels.js";
 import { financeAlerts } from "../finance/routes.js";
 import { hasDatabase } from "../../config.js";
 import { noticeTitle, renderEmptyState, renderWhatsNew } from "../page.js";
-import { refererPath, safeDate } from "../http.js";
+import { formId, refererPath, safeDate } from "../http.js";
 import { safeHref } from "../html.js";
 import { renderDashboard } from "../pages/dashboard.js";
-import { allNotices, cookieList, forgetGaps, nextAssignments, releaseTime, shell, withScores } from "../shell.js";
+import { allNotices, cookieList, forgetGaps, releaseTime, shell, withScores } from "../shell.js";
+import { productionView } from "../productiondata.js";
 import type { FastifyInstance } from "fastify";
 
 /**
@@ -37,10 +38,10 @@ function noticesSeen(request: import("fastify").FastifyRequest): number {
 }
 
 export function registerDashboard(app: FastifyInstance): void {
-  app.get("/", async (request, reply) => {
+  app.get<{ Querystring: { assigned?: string } }>("/", async (request, reply) => {
     if (!hasDatabase) return reply.type("text/html").send(renderEmptyState());
 
-    const [s, counters, byDay, grouped, channels, notices, shifted, finAlerts, nextUp] = await Promise.all([
+    const [s, counters, byDay, grouped, channels, notices, shifted, finAlerts, production] = await Promise.all([
       shell("dashboard"),
       stats(ORG_TZ),
       dueByDay(ORG_TZ, 14),
@@ -49,9 +50,12 @@ export function registerDashboard(app: FastifyInstance): void {
       allNotices(),
       listOffShifted(),
       financeAlerts().catch((err) => (console.error("[finance] alerts failed:", err), [])),
-      nextAssignments().catch(() => []),
+      productionView().catch((err) => (console.error("[production] plan failed:", err), null)),
     ]);
 
+    // Just put on the board from the production queue's Assign form.
+    const assignedId = formId(request.query.assigned);
+    const assigned = assignedId ? await getRecord(assignedId).catch(() => null) : null;
     // Revisions get their own section; the columns are the work to voice.
     const revisions = await withScores([...grouped.values()].flat().filter((r) => r.kind === "review"));
     const due = (r: StoredRecord) => (r.deadline ?? r.voDue ?? r.scriptDue)?.getTime() ?? Infinity;
@@ -65,7 +69,8 @@ export function registerDashboard(app: FastifyInstance): void {
           cols: dashColumns(request), shifted: shifted.map((x) => x.record),
           order: cookieList("dash_order"),
           finance: dashboardAlerts(finAlerts),
-          nextUp,
+          production,
+          assigned,
           hideParts: cookieList("dash_hide").filter((x) => x === "unsorted" || x === "channels" || x === "revisions"),
         }),
       );

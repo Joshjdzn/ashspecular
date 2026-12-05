@@ -84,6 +84,18 @@ export function everyFor(channel: string): number | null {
   return t.kind === "every" ? t.days : null;
 }
 
+/**
+ * A channel's prep days: how long it takes to assign one of its videos and
+ * get the script ready, before its VO work starts. Set per channel in
+ * Settings → Channels; the production queue works each upload back by it.
+ */
+export const LEAD_BOUNDS = { min: 0, max: 30, fallback: 2 };
+
+export function leadFor(channel: string): number {
+  const ch = CHANNELS.find((c) => c.name === channel);
+  return ch?.lead !== undefined && ch.lead >= LEAD_BOUNDS.min && ch.lead <= LEAD_BOUNDS.max ? ch.lead : LEAD_BOUNDS.fallback;
+}
+
 /** A Shorts channel's uploads a day as set in Settings: the size of its daily batch. */
 export const UNITS_BOUNDS = { min: 1, max: 50 };
 

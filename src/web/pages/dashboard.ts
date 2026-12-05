@@ -3,7 +3,9 @@
  * needs assigning next, and the bell's notices.
  */
 import { CATEGORIES, CHANNELS } from "../../catalog.js";
-import { COLOURS, LABELS, REV_ICON, type Shell, actions, bell, channelColour, colourOf, daysOffStrip, displayTitle, fmtScore, gapStrip, layout, nextAssignStrip, pageHeader, pinnedFirst, revColour, row, rows } from "../page.js";
+import { coverageTimeline, productionQueue } from "./production.js";
+import type { ProductionView } from "../productiondata.js";
+import { COLOURS, LABELS, REV_ICON, type Shell, actions, bell, channelColour, colourOf, daysOffStrip, displayTitle, fmtScore, gapStrip, layout, pageHeader, pinnedFirst, revColour, row, rows } from "../page.js";
 import type { DayBucket, Notice, Stats, StoredRecord } from "../../db/records.js";
 import { ORG_TZ, REVIEW_HOURS, dateIn, renderIn, usDate } from "../../parse/derive.js";
 import type { UploadGap } from "../gaps.js";
@@ -286,8 +288,10 @@ export function renderDashboard(
     gaps?: UploadGap[];
     /** Finance's sustainability alerts, already drawn (finance/ui dashboardAlerts). */
     finance?: string;
-    /** Each channel's first upload with nothing assigned, soonest first: the next to assign. */
-    nextUp?: UploadGap[];
+    /** The production plan: the queue (the next video to assign first) and every channel's coverage. */
+    production?: ProductionView | null;
+    /** A video just put on the board from the queue's Assign form. */
+    assigned?: StoredRecord | null;
   },
 ): string {
   const tiles = [
@@ -371,11 +375,13 @@ export function renderDashboard(
     "Dashboard",
     shell,
     `${pageHeader("Dashboard", `<a class="clear nextbtn" href="/my-day?next=1#focus" title="The most pressing piece of your work, from My Day">What should I do next?</a>${bell(data.notices ?? [], data.seen ?? 0)}`)}
-    ${nextAssignStrip(data.nextUp ?? [])}
+    ${data.assigned ? `<div class="rsnote ok"><p><b>On the board:</b> ${esc(displayTitle(data.assigned))} · ${esc(data.assigned.channel ?? "")}${data.assigned.airDate ? `, uploading ${esc(usDate(data.assigned.airDate))}` : ""}${data.assigned.voDue ? `; its VO is due ${esc(usDate(dateIn(ORG_TZ, data.assigned.voDue)))}` : ""}. The queue has moved on to the next one.</p><a class="clear secondary" href="/r/${data.assigned.id}">Open it</a></div>` : ""}
+    ${productionQueue(data.production ?? null)}
     <div class="stats">${tiles}</div>
     ${gapStrip(data.gaps ?? [])}
     ${data.finance ?? ""}
     ${daysOffStrip(shell.daysOff ?? [], data.shifted ?? [])}
+    ${coverageTimeline(data.production ?? null)}
 
     <div class="split withrev">
       <div class="panel">

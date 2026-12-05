@@ -19,6 +19,18 @@ export interface Release {
 
 export const RELEASES: Release[] = [
   {
+    id: "2026-12-05-production-queue",
+    title: "The production queue: what to assign first, and why",
+    changes: [
+      { text: "Next to assign is now the Production queue at the top of the dashboard. It goes by when each video has to be assigned, not when it uploads: the VO buffer, a narrator's turnaround and the channel's prep days, worked back from the upload. The top one is a card with its assign-by and latest safe days, buffer, lead time and an Assign button; Why this one first? says how it got there.", href: "/#queue" },
+      { text: "Videos already assigned with no script, no narrator, or a narrator's VO late join the same queue, so you see what could miss its upload in one place.", href: "/production" },
+      { text: "Coverage: a timeline of every channel, two weeks back to four ahead, showing what's published, done, in production, assigned, at risk and still empty, with today marked.", href: "/#coverage" },
+      { text: "Assign puts the next video on the board from the queue, filled in. Posting it in Discord too fills in the same video rather than adding it twice.", href: "/production" },
+      { text: "Settings → Channels has Prep days for each channel; the margin is on /production. What should I do next? now weighs assignments against your work on the same clock.", href: "/settings#colours" },
+      { text: "The Narration page folds paused channels away under one line.", href: "/narration" },
+    ],
+  },
+  {
     id: "2026-12-03-narrators",
     title: "Narrators: profiles, assignments, review and pay",
     changes: [

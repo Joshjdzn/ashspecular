@@ -1103,6 +1103,64 @@ const { CHANNELS: CHANNELS_E2E } = await import("../src/catalog.js");
   t("every page opens with narrators working", await crawl(), []);
 }
 
+// ── The production queue: which upload needs a video first; Assign puts it on the board ──
+{
+  const { productionView } = await import("../src/web/productiondata.js");
+  const { leadFor } = await import("../src/web/targets.js");
+  const { CHANNELS } = await import("../src/catalog.js");
+  const battles = CHANNELS.find((c) => c.name === "Specular Battles")!;
+  const lined = shiftDate(today, 3);
+  await saveRecord(derive({
+    kind: "assignment", code: "PQ-1", title: "What If Goku Fought Superman?", category: "stories", channel: "Specular Battles", tag: null, air_date: lined, stage: "script",
+    word_count: 3000, assignee: null, script_due: null, vo_due: null, deadline: null, version: null, links: [], brief: null, note: null, confidence: 0.9,
+  } as never, "", new Date()), { messageId: "pq-1", channelId: "c", guildId: null, author: "ash", url: "", raw: "", parsedBy: "pattern" });
+  const battlesOf = async () => (await productionView())!.plan.channels.find((c) => c.channel === "Specular Battles")!;
+  const b1 = await battlesOf();
+  const lead = 6 + leadFor("Specular Battles");
+  t("Production queue: an empty upload is worked back to its latest safe and recommended assign-by days", [b1.first?.date, b1.first?.latest, b1.first?.lead.total, b1.last! >= lined], [shiftDate(b1.last!, 4), shiftDate(b1.last!, 4 - lead), lead, true]);
+  const dash = await app.inject({ method: "GET", url: "/", headers: { cookie } });
+  t("…on the dashboard: the queue with the next to assign as a card, its Assign button, the coverage timeline with today marked", [
+    dash.body.includes('aria-label="Production queue"'), dash.body.includes("Next to assign"), /href="\/assign\?channel=/.test(dash.body), dash.body.includes('id="coverage"'), dash.body.includes("cc s-assigned"), dash.body.includes(" today"),
+  ], [true, true, true, true, true, true]);
+  const prod = await app.inject({ method: "GET", url: "/production", headers: { cookie } });
+  t("…/production: every channel's lead time, the reasons, and the margin", [prod.statusCode, prod.body.includes("Specular Battles"), prod.body.includes("How it's worked out"), prod.body.includes('name="margin"')], [200, true, true, true]);
+  const bad = await post("/production/margin", { margin: "99" });
+  const good = await post("/production/margin", { margin: "3" });
+  const b2 = await battlesOf();
+  t("…the margin: out of range refused, in range saved and used", [decodeURIComponent(bad.location ?? "").includes("out of range"), decodeURIComponent(good.location ?? "").includes("Margin saved"), b2.first?.recommended], [true, true, shiftDate(b2.first!.latest, -3)]);
+  await post("/settings/colours", { [`l_${battles.id}`]: "5" });
+  const b3 = await battlesOf();
+  t("…a channel's prep days (Settings → Channels) lengthen its lead time", [leadFor("Specular Battles"), b3.first?.lead.total, b3.first?.latest], [5, 11, shiftDate(b3.first!.date, -11)]);
+  await post("/settings/colours", { [`l_${battles.id}`]: "" });
+
+  const form = await app.inject({ method: "GET", url: `/assign?channel=${encodeURIComponent("Specular Battles")}&date=${b3.first!.date}`, headers: { cookie } });
+  const noTitle = await app.inject({ method: "POST", url: "/assign", headers: { cookie, "content-type": "application/x-www-form-urlencoded" }, payload: new URLSearchParams({ channel: "Specular Battles", date: "2026-02-31", title: "x" }).toString() });
+  t("Assign: the form opens filled in from the queue; a date that isn't real is refused, nothing filed", [form.statusCode, form.body.includes(`value="${b3.first!.date}"`), form.body.includes("<option value=\"Specular Battles\" selected>"), noTitle.body.includes("Give it a real upload day.")], [200, true, true, true]);
+  const made = await post("/assign", { channel: "Specular Battles", date: b3.first!.date, title: "What If Thanos Fought Darkseid?", code: "pq-2", script: "https://docs.google.com/document/d/abc" });
+  const id = Number(/assigned=(\d+)/.exec(made.location ?? "")?.[1]);
+  const row = (await pool.query(`SELECT category, code, to_char(air_date, 'YYYY-MM-DD') AS air, to_char(vo_due AT TIME ZONE '${ORG_TZ}', 'YYYY-MM-DD') AS vo, source_message_id FROM records WHERE id = $1`, [id])).rows[0];
+  const after = await app.inject({ method: "GET", url: made.location!, headers: { cookie } });
+  const b4 = await battlesOf();
+  t("…puts the video on the board read like a Discord assignment (its category, its VO due 6 days before), and the queue moves on", [
+    row?.category, row?.code, row?.air, row?.vo, String(row?.source_message_id).startsWith("board:"), after.body.includes("On the board:"), b4.first?.date,
+  ], ["stories", "PQ-2", b3.first!.date, shiftDate(b3.first!.date, -6), true, true, shiftDate(b3.first!.date, 4)]);
+  const claimed = await saveRecord(derive({
+    kind: "assignment", code: "PQ-2", title: "What If Thanos Fought Darkseid?", category: "stories", channel: "Specular Battles", tag: null, air_date: b3.first!.date, stage: "script",
+    word_count: 3200, assignee: "Rohan", script_due: null, vo_due: null, deadline: null, version: null, links: [], brief: null, note: null, confidence: 0.9,
+  } as never, "", new Date()), { messageId: "pq-discord", channelId: "c", guildId: null, author: "ash", url: "", raw: "", parsedBy: "pattern" });
+  const copies = (await pool.query("SELECT id, assignee, word_count, source_message_id FROM records WHERE code = 'PQ-2'")).rows;
+  t("…the same assignment posted in Discord fills in that video rather than adding it twice", [Number(claimed), copies.length, copies[0]?.assignee, copies[0]?.word_count, copies[0]?.source_message_id], [id, 1, "Rohan", 3200, "pq-discord"]);
+
+  const focus = await app.inject({ method: "GET", url: "/my-day?next=1", headers: { cookie } });
+  t("My Day's What should I do next opens with the production plan in it", [focus.statusCode, focus.body.includes('id="focus"')], [200, true]);
+  await post("/channels/pause", { channel: "Specular Battles" });
+  const narrPage = await app.inject({ method: "GET", url: "/narration", headers: { cookie } });
+  const paused = await battlesOf().catch(() => null);
+  t("a paused channel: off the production plan, and folded away on the Narration page", [paused, /paused channels? hidden: [^<]*Battles/.test(narrPage.body)], [null, true]);
+  await post("/channels/resume", { channel: "Specular Battles" });
+  t("every page opens with the production queue", await crawl(), []);
+}
+
 await app.close();
 await pool.end().catch(() => undefined);
 console.log(`\n${pass} passed, ${fail} failed\n`);

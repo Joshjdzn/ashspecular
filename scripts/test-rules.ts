@@ -69,7 +69,8 @@ import { channelPauseButton, renderWhatsNew } from "../src/web/page.js";
 import { renderRecord } from "../src/web/pages/record.js";
 import { esc, jsonForScript, safeHref, safeUrl } from "../src/web/html.js";
 import { RELEASES, releaseNotices } from "../src/web/changelog.js";
-import { channelGaps, nextToAssign, uploadGaps } from "../src/web/gaps.js";
+import { channelGaps, uploadGaps } from "../src/web/gaps.js";
+import { MARGIN_BOUNDS, QUEUE_PER_CHANNEL, type Slot, coverageCells, leadOf, marginOf, productionPlan, standing, videoState } from "../src/web/production.js";
 import { DEFAULT_ESTIMATES as ESTIMATE_MIN, setEstimates, typeEstimate, channelEstimate, taskCategoryEstimate, dayLoads, doAhead, forgottenWork, projectBatches, toItem, typeOf, voQueue, whatNext, readMinutes } from "../src/web/work.js";
 import { renderForgotten, renderMyDay, renderRecording, renderVoQueue } from "../src/web/pages/mywork.js";
 import { fmtMin } from "../src/web/page.js";
@@ -1713,6 +1714,16 @@ const next15 = whatNext([toItem(lateVo)!], wNow, 15)!;
 t("…nothing fits: start the most pressing anyway", [next15.items[0]!.id, next15.reason.startsWith("Nothing fits 15 min")], [201, true]);
 const aheadOnly = whatNext([toItem(aheadVo)!, toItem(wLongForm)!], wNow, null)!;
 t("…everything due done: from Do ahead", [aheadOnly.ahead, aheadOnly.items[0]!.id], [true, 203]);
+{
+  const slotsOf = (last: string) => productionPlan({ today: wToday, margin: 2, channels: [{ channel: "Specular Anime", every: 4, days: [last], prep: 2, narration: { delegated: false, narrator: null, turnaround: null } }] }).queue.filter((q): q is Slot => q.kind === "slot");
+  const overdue = slotsOf("2026-09-25"), dueNow = slotsOf("2026-10-02"), fine = slotsOf("2026-10-30");
+  const withOverdue = whatNext(wItems, wNow, null, wToday, overdue)!;
+  t("What should I do next weighs the production queue on the same clock: an assignment 6 days past its latest day outranks a VO a day late", [withOverdue.assign?.date, withOverdue.items.length, withOverdue.reason.startsWith("Assign Anime's next upload first")], ["2026-09-29", 0, true]);
+  t("…one due now but not yet at its latest day waits behind the late VO", [whatNext(wItems, wNow, null, wToday, dueNow)!.assign, whatNext(wItems, wNow, null, wToday, dueNow)!.items[0]!.id, dueNow[0]!.health], [undefined, 201, "now"]);
+  t("…with nothing due, a due-now assignment leads; a healthy one never does", [whatNext([toItem(aheadVo)!], wNow, null, wToday, dueNow)!.assign?.date, whatNext([toItem(aheadVo)!], wNow, null, wToday, fine)!.assign], ["2026-10-06", undefined]);
+  const budgeted = whatNext(wItems, wNow, 30, wToday, overdue)!;
+  t("…with a time chosen, the assignment comes first and the work that fits after it", [budgeted.assign?.date, budgeted.items.map((i) => i.id), budgeted.reason.includes(", then: ")], ["2026-09-29", [206, 202], true]);
+}
 t("Do ahead puts VOs first — the team waits on them", doAhead(wItems, wNow).map((i) => i.id), [203, 207]);
 t("the VO queue: late first, then by VO time", voQueue(wItems, wNow).map((i) => i.id), [201, 202, 203]);
 t("reading time from the word count, at 150 wpm", [readMinutes(4500), readMinutes(null), fmtMin(40), fmtMin(130), fmtMin(60)], [30, null, "40m", "2h 10m", "1h"]);
@@ -2187,16 +2198,51 @@ const tlPage = renderMyDay(shellFix, { now: wNow, today: wToday, required: [], a
   log: { range: "week", days: logByDay([{ start: new Date("2026-09-27T14:00:00Z"), end: new Date("2026-09-27T15:10:00Z"), type: "vo", title: "Morning VO" }], logDays("week", "2026-09-27")), daysOff: [] } });
 t("My Day: the week's timeline, a block where the work happened, tabs for longer ranges", [tlPage.includes('id="logged"'), (tlPage.match(/class="tlb"/g) ?? []).length, tlPage.includes("Morning VO · 10:00 AM–11:10 AM · 1h 10m"), tlPage.includes('href="/my-day?log=year#logged"'), [...tlPage.matchAll(/<script>([\s\S]*?)<\/script>/g)].every((m) => { try { new Function(m[1]!); return true; } catch { return false; } })], [true, 1, true, true, true]);
 
-section("Next to assign");
-const naChans = [
-  { channel: "Specular Anime", every: 4, days: ["2026-09-26", "2026-10-02", "2026-10-06", "2026-10-30"] },
-  { channel: "Specular FNAF", every: 4, days: ["2026-09-28", "2026-10-10"] },
-  { channel: "Specular Comics", every: 4, days: ["2026-08-01"] },
-];
-const na = nextToAssign(naChans, "2026-09-30");
-t("the channel that runs out first, however far ahead, and when its next upload would be", [na.map((g) => [g.channel, g.date, g.after])], [[["Specular FNAF", "2026-10-14", "2026-10-10"], ["Specular Anime", "2026-11-03", "2026-10-30"]]]);
-t("…add a video on it and the next channel takes its place", nextToAssign([{ ...naChans[0]! }, { ...naChans[1]!, days: [...naChans[1]!.days, "2026-11-20"] }], "2026-09-30")[0]!.channel, "Specular Anime");
-t("…a day cleared by hand is skipped for the one after", nextToAssign([naChans[1]!], "2026-09-30", (g) => g.date === "2026-10-14")[0]!.date, "2026-10-18");
+section("Production plan: which upload needs a video first, and why");
+{
+  const pp = (o: Partial<Parameters<typeof productionPlan>[0]> & { channels: Parameters<typeof productionPlan>[0]["channels"] }) => productionPlan({ today: "2026-09-30", margin: 2, ...o });
+  const ch = (channel: string, every: number, days: string[], prep = 2, narration: { delegated: boolean; narrator: string | null; turnaround: number | null } = { delegated: false, narrator: null, turnaround: null }) => ({ channel, every, days, prep, narration });
+  // Same upload day (10/14), different lead: the delegated one with a 3-day narrator has to be assigned 3 days sooner.
+  const same = pp({ channels: [ch("Alpha", 4, ["2026-09-28", "2026-10-10"]), ch("Zeta", 4, ["2026-09-28", "2026-10-10"], 2, { delegated: true, narrator: "Nia", turnaround: 3 })] });
+  t("two channels uploading the same day: the one that needs longer comes first", [same.queue.slice(0, 2).map((q) => q.kind === "slot" && [q.channel, q.date, q.latest, q.recommended, q.buffer, q.health])], [[["Zeta", "2026-10-14", "2026-10-03", "2026-10-01", 3, "soon"], ["Alpha", "2026-10-14", "2026-10-06", "2026-10-04", 6, "ok"]]]);
+  t("…its lead is the VO buffer + the narrator's turnaround + prep, and the reasons say so", [same.next!.lead, same.next!.reasons.some((r) => r.includes("Nia takes 3 days to record it")), same.next!.reasons.some((r) => r.includes("assigned by Sat 10/3 at the latest"))], [{ vo: 6, narrator: 3, prep: 2, total: 11 }, true, true]);
+  const later = pp({ channels: [ch("Soon upload", 4, ["2026-10-06"], 0), ch("Later upload", 4, ["2026-10-08"], 9)] });
+  t("a later upload with more prep outranks a sooner one with less", later.queue.map((q) => [q.channel, q.buffer]), [["Later upload", -3], ["Later upload", 1], ["Soon upload", 4], ["Later upload", 5], ["Soon upload", 8], ["Soon upload", 12]]);
+  const st = pp({ channels: [ch("Overdue", 4, ["2026-09-28"]), ch("Now", 4, ["2026-10-05"]), ch("Fine", 4, ["2026-10-30"])] });
+  t("overdue (past its latest day), now (past its recommended day), fine", [st.channels.map((c) => [c.channel, c.health, c.first!.buffer])], [[["Overdue", "overdue", -6], ["Now", "now", 1], ["Fine", "ok", 26]]]);
+  t("…an overdue one says how long ago, and to assign today or move the upload", st.queue[0]!.reasons.some((r) => r.includes("6 days ago: assign it today, or move the upload later")), true);
+  const tie = pp({ channels: [ch("More lined up", 4, ["2026-10-10"]), ch("Less lined up", 8, ["2026-10-06"])] });
+  t("same assign-by day: the channel with fewer days lined up first", [tie.queue[0]!.channel, (tie.queue[0] as { covered: number }).covered], ["Less lined up", 6]);
+  t("a resting channel (nothing for a month, nothing ahead) has nothing to assign", pp({ channels: [ch("Resting", 4, ["2026-08-01"])] }).channels.map((c) => [c.first, c.health]), [[null, "ok"]]);
+  t("a changed upload frequency moves its slots at once", [pp({ channels: [ch("A", 4, ["2026-10-30"])] }).next!.date, pp({ channels: [ch("A", 7, ["2026-10-30"])] }).next!.date], ["2026-11-03", "2026-11-06"]);
+  t("a day cleared from Nothing assigned is skipped for the next", pp({ channels: [ch("A", 4, ["2026-10-10"])], skip: (_c, d) => d === "2026-10-14" }).next!.date, "2026-10-18");
+  t("a pushed-back video's empty day between two scheduled ones isn't a slot", pp({ channels: [ch("A", 4, ["2026-10-02", "2026-10-12"])] }).next!.date, "2026-10-16");
+  t("a channel uploading daily only puts its next few in the queue", pp({ channels: [ch("Daily", 1, ["2026-10-20"])] }).queue.length, QUEUE_PER_CHANNEL);
+  t("a delegated channel with no narrator: its slot says so", pp({ channels: [ch("D", 4, ["2026-10-20"], 2, { delegated: true, narrator: null, turnaround: null })] }).next!.needsNarrator, true);
+  const rk = pp({
+    channels: [ch("Alpha", 4, ["2026-10-10"]), ch("Zeta", 4, ["2026-10-20"], 2, { delegated: true, narrator: "Nia", turnaround: 2 })],
+    risks: [
+      { id: 1, channel: "Alpha", title: "No script yet", code: null, airDate: "2026-10-08", voDay: "2026-10-02", noScript: true, needsNarrator: false, narratorLate: false },
+      { id: 2, channel: "Zeta", title: "Late VO", code: null, airDate: "2026-10-04", voDay: "2026-09-28", noScript: false, needsNarrator: false, narratorLate: true },
+      { id: 3, channel: "Zeta", title: "Nobody on it", code: null, airDate: "2026-10-12", voDay: "2026-10-06", noScript: false, needsNarrator: true, narratorLate: false },
+      { id: 4, channel: "Alpha", title: "All fine", code: null, airDate: "2026-10-09", voDay: "2026-10-03", noScript: false, needsNarrator: false, narratorLate: false },
+    ],
+  });
+  t("videos at risk join the queue on the same clock: a late narrator VO, a missing script, a VO with nobody on it", rk.queue.slice(0, 3).map((q) => [q.kind, q.kind === "risk" ? q.issues : q.channel, q.buffer, q.health]), [["risk", ["Narrator's VO is late"], -2, "overdue"], ["risk", ["No script"], 2, "now"], ["risk", ["Needs a narrator"], 4, "soon"]]);
+  t("…a video with nothing wrong isn't one; the next to assign is still the top empty upload; channels least healthy first", [rk.queue.some((q) => q.kind === "risk" && q.id === 4), rk.next!.channel, rk.channels.map((c) => [c.channel, c.health])], [false, "Alpha", [["Zeta", "overdue"], ["Alpha", "now"]]]);
+  t("where it stands, in a few words", [standing(st.queue[0]!), standing(st.channels[1]!.first!), standing(st.channels[2]!.first!), standing(rk.queue[1]!)], ["6 days overdue", "assign now · 1 day left", "assign by Sat 10/24", "sort now · 2 days left"]);
+  t("the margin: within its bounds, else its default", [marginOf("5"), marginOf("99"), marginOf("x"), marginOf(0)], [5, MARGIN_BOUNDS.fallback, MARGIN_BOUNDS.fallback, 0]);
+  t("…a margin of 0 makes the recommended day the latest day", pp({ channels: [ch("A", 4, ["2026-10-30"])], margin: 0 }).next!.recommended, "2026-10-26");
+  t("a delegated channel's narrator with no turnaround set adds nothing; a personal channel ignores it", [leadOf({ prep: 2, narration: { delegated: true, narrator: "N", turnaround: null } }).total, leadOf({ prep: 1, narration: { delegated: false, narrator: "N", turnaround: 5 } }).total], [8, 7]);
+  const cov = coverageCells("2026-10-01", "2026-10-04", [
+    { id: 1, day: "2026-10-01", label: "Up", state: "published" }, { id: 2, day: "2026-10-02", label: "Assigned", state: "assigned" }, { id: 3, day: "2026-10-02", label: "Risky", state: "risk" },
+  ], st.channels[0]!.slots.map((s) => ({ ...s, date: "2026-10-03" })).slice(0, 1));
+  t("the coverage timeline: each day's most pressing state, an empty upload past its day marked late, nothing on a quiet day", cov.map((c) => [c.day, c.state, c.items.length]), [["2026-10-01", "published", 1], ["2026-10-02", "risk", 2], ["2026-10-03", "late", 1], ["2026-10-04", null, 0]]);
+  t("a video's state: published, VO done, at risk, in production, assigned", [
+    videoState({ uploaded: true, done: true, started: true, atRisk: true }), videoState({ uploaded: false, done: true, started: false, atRisk: true }),
+    videoState({ uploaded: false, done: false, started: true, atRisk: true }), videoState({ uploaded: false, done: false, started: true, atRisk: false }), videoState({ uploaded: false, done: false, started: false, atRisk: false }),
+  ], ["published", "ready", "risk", "production", "assigned"]);
+}
 
 section("Posting check");
 t("titles: the same video reads as the same, a different one doesn't", [titleOverlap("What If Freddy Joined The Avengers?", "What If FREDDY Joined the Avengers? (FNAF)") >= 0.5, titleOverlap("What If Batman Was In The Boys?", "What If Spider-Man Was In The Boys?") >= 0.5], [true, false]);

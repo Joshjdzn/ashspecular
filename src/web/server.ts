@@ -54,6 +54,7 @@ import { registerNetwork } from "./routes/network.js";
 import { registerReset } from "./routes/reset.js";
 import { registerEvenOut } from "./routes/evenout.js";
 import { registerNarration } from "./routes/narration.js";
+import { registerProduction } from "./routes/production.js";
 import { startNarrationJobs } from "../jobs/narration.js";
 
 const PUBLIC = new Set(["/login", "/healthz"]);
@@ -203,6 +204,7 @@ export async function buildApp(opts: { everyRoute?: boolean; onRoute?: (method: 
     registerReset(app);
     registerEvenOut(app);
     registerNarration(app);
+    registerProduction(app);
   }
 
   app.get<{ Querystring: { out?: string } }>("/login", async (request, reply) =>

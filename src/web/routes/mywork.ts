@@ -2,6 +2,8 @@
  * Ash's own work: My Day and its switches, the timers, the VO Queue and
  * recording mode, and Forgotten work.
  */
+import { productionView } from "../productiondata.js";
+import type { Slot } from "../production.js";
 import { LOG_RANGES, type LogRange, type LoggedEntry, MYDAY_GROUPS, dayLoads, doAhead, isRequired, isVo, logByDay, logDays, nextDays, projectBatches, remaining, repeatToday, shownTypes, typeOf, voQueue, whatNext, workdayOf } from "../work.js";
 import { ORG_TZ, dateIn, instantIn, shiftDate } from "../../parse/derive.js";
 import { type StoredRecord, getRecord, setStatus, setVoWorkDay } from "../../db/records.js";
@@ -53,6 +55,12 @@ const keepYear = { path: "/", sameSite: "lax" as const, httpOnly: true, maxAge: 
 /** A batch group's key as kept in the explode cookie: its kind and day ("bits-20261107"). */
 const GROUP_KEY = /^(bits|reading)-\d{8}$/;
 const explodedGroups = (raw: string | undefined) => (raw ?? "").split(".").filter((k) => GROUP_KEY.test(k));
+
+/** The production queue's empty uploads, for What should I do next to weigh against the work (the same plan as the dashboard's). */
+async function assignSlots(now: Date): Promise<Slot[]> {
+  const v = await productionView(now).catch((err) => (console.error("[production] plan failed:", err), null));
+  return (v?.plan.queue ?? []).filter((q): q is Slot => q.kind === "slot");
+}
 
 export function registerMyWork(app: FastifyInstance): void {
   // ×: a daily batch, or a whole group of them (`id` a list), taken off the day (they go to Removed, where Restore puts them back).
@@ -114,7 +122,7 @@ export function registerMyWork(app: FastifyInstance): void {
         ahead: doAhead(work.items.filter((i) => !reviewing(i) && !(workday.carried && i.record?.batchNo && i.airDate && i.airDate > today)), now, 10, today),
         done: work.doneItems,
         loads: dayLoads(all, days, today), trackedToday: tracked, running: work.timer,
-        focus: asked ? whatNext(work.items, now, budget, today) : null, budget, asked,
+        focus: asked ? whatNext(work.items, now, budget, today, await assignSlots(now)) : null, budget, asked,
         voLeft: { n: vos.length, minutes: vos.reduce((n, i) => n + remaining(i), 0) },
         hidden, exploded, narration, review: shown.has("narration") ? review : [],
         log: { range: logRange, days: await timeLog(logRange, workday.calendar, shown), daysOff: s.daysOff ?? [] },

@@ -106,6 +106,8 @@ export interface Channel {
   formerly?: string[];
   /** Its upload frequency set in Settings (every N days; 0 for no target). Unset: its category's. */
   every?: number;
+  /** Its prep days set in Settings: days to assign a video and get its script ready. Unset: LEAD_BOUNDS' fallback. */
+  lead?: number;
   /**
    * Matched only by its exact name or an alias, never by appearing inside a
    * longer message. The main channel is called just "Specular", which is in
@@ -210,6 +212,8 @@ export interface ChannelSetting {
   previous: string[];
   /** Its upload frequency set in Settings: every N days, 0 for no target, null for its category's. */
   every?: number | null;
+  /** Its prep days set in Settings, null for the default. */
+  lead?: number | null;
 }
 
 /**
@@ -227,6 +231,7 @@ export function applyChannelSettings(settings: ChannelSetting[]): void {
     c.aliases = o.aliases ? [...o.aliases] : undefined;
     c.formerly = undefined;
     c.every = undefined;
+    c.lead = undefined;
     c.category = o.category;
     if (c.recurring && o.units !== undefined) c.recurring.units = o.units;
   }
@@ -239,6 +244,7 @@ export function applyChannelSettings(settings: ChannelSetting[]): void {
       if (s.added) continue;
       known.name = name;
       if (s.every != null && s.every >= 0) known.every = s.every;
+      if (s.lead != null && s.lead >= 0) known.lead = s.lead;
       // Moved to another category in Settings.
       if (s.category && categoryChoices(known).includes(s.category)) known.category = s.category;
       // A daily batch's uploads, changed in Settings.
@@ -255,6 +261,7 @@ export function applyChannelSettings(settings: ChannelSetting[]): void {
       category: s.category,
       ...(s.units && s.units > 0 ? { recurring: { perDay: 1, opensAt: "06:00", dueAt: "18:00", units: Math.min(50, Math.round(s.units)) } } : {}),
       ...(s.every != null && s.every >= 0 ? { every: s.every } : {}),
+      ...(s.lead != null && s.lead >= 0 ? { lead: s.lead } : {}),
     };
     const last = CHANNELS.map((c) => c.category).lastIndexOf(s.category);
     if (last >= 0) CHANNELS.splice(last + 1, 0, ch);

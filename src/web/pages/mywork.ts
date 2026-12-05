@@ -2,6 +2,8 @@
  * Ash's own work: My Day (the load, timers, Focus, Do Ahead, the time log),
  * the VO Queue and recording mode, and Forgotten work.
  */
+import { type Slot, dayName, standing } from "../production.js";
+import { assignHref } from "./production.js";
 import { CHANNELS } from "../../catalog.js";
 import { type DayEnd, type DayLoad, type FocusPick, type Workday, type Forgotten, LOG_RANGES, type LogRange, type LoggedDay, MYDAY_GROUPS, TYPE_BY_ID, VO_WPM, WORK_TYPES, type WorkItem, type WorkType, aheadFor, batchType, channelEstimate, isBatch, isRequired, isVo, itemKey, readMinutes, remaining, typeEstimate, whyNow } from "../work.js";
 import { ORG_TZ, dateIn, instantIn, usDate } from "../../parse/derive.js";
@@ -497,6 +499,14 @@ function dayBanner(d: MyDayData): string {
  * work, a timer on anything, "What should I do next?", and what to do ahead
  * once today's is done.
  */
+/** What should I do next, when it's an assignment: the upload, by when, and the Assign button. */
+function focusAssign(a: Slot): string {
+  return `<div class="pqrow fassign h-${a.health}" style="--ch:${channelColour(a.channel)}"><div class="fassignin"><i class="pqbar"></i>
+    <span class="pqwhat"><b>Assign ${esc(a.channel)}</b>${a.code ? ` <span class="pqcode">${esc(a.code)}</span>` : ""}<small>uploads ${esc(dayName(a.date))} · ${esc(standing(a))} · latest ${esc(dayName(a.latest))}</small></span>
+    <a class="clear" href="${assignHref(a)}">Assign it</a></div>
+    <details class="pqwhyd"><summary>Why now?</summary><ul class="pqwhy">${a.reasons.map((r) => `<li>${esc(r)}</li>`).join("")}</ul></details></div>`;
+}
+
 export function renderMyDay(shell: Shell, d: MyDayData): string {
   const running = runKey(d.running);
   const back = "/my-day";
@@ -523,10 +533,11 @@ export function renderMyDay(shell: Shell, d: MyDayData): string {
         ? `<a class="clear fgo" href="/my-day?next=1#focus">What should I do next?</a>
            <p class="hint" style="padding:0">Picks the most pressing piece of your work: late first, then due soonest, VOs a little ahead since the editors are waiting on them. Choose a time and it finds work that fits.</p>`
         : pick
-          ? `<p class="freason">${pick.ahead ? "Everything due is done, so this is from Do ahead. " : ""}${esc(pick.reason)} · <b>${esc(fmtMin(pick.minutes))}</b></p>
+          ? `<p class="freason">${pick.ahead ? "Everything due is done, so this is from Do ahead. " : ""}${esc(pick.reason)}${pick.items.length ? ` · <b>${esc(fmtMin(pick.minutes))}</b>` : ""}</p>
+             ${pick.assign ? focusAssign(pick.assign) : ""}
              <div class="wlist">${pick.items.map((i) => workRow(i, d.now, running, back, "", d.today)).join("")}</div>
              ${
-               pick.items[0]?.id && running !== itemKey(pick.items[0])
+               pick.items[0]?.id && !pick.assign && running !== itemKey(pick.items[0])
                  ? `<form method="post" action="/timer/start" class="fstart"><input type="hidden" name="id" value="${pick.items[0].id}">${pick.items[0].task ? '<input type="hidden" name="kind" value="task">' : ""}<input type="hidden" name="back" value="${back}"><button class="clear">${PLAY_ICON} Start on it</button></form>`
                  : ""
              }`

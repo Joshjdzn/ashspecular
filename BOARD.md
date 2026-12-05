@@ -85,15 +85,60 @@ Recurring batches are left out; they fall due every evening. **Desktop alerts**
 in the panel asks your browser for permission, then an open dashboard checks
 every minute and pops a system notification for anything new.
 
-**Next to assign** sits at the top of the dashboard all the time. It names
-the channel that runs out of lined-up videos first, however far ahead (even
-if every channel has a month assigned), and the day its next upload would
-be if nothing is added. It counts from the channel's last scheduled video,
-at the channel's pace. Below it are the next four channels to run out. It's
-worked out fresh on every load: add a video on that channel, or move its
-schedule on the calendar, and the date or the channel changes to match.
-Paused and resting channels (quiet for a month) aren't counted, and neither
-is a day cleared from *Nothing assigned*.
+**The production queue** sits at the top of the dashboard all the time,
+and says in one line what needs you (uploads to assign now, videos at risk).
+It goes by when each video has to be **assigned**, not when it uploads:
+
+- Each channel's next upload with nothing on it comes its upload frequency
+  after its last video lined up (the furthest scheduled; an empty day
+  between two scheduled videos isn't counted).
+- A video needs a **lead time** before it goes up: the VO buffer (the VO is
+  due 6 days before the upload), plus the narrator's turnaround on a
+  delegated channel (their profile on Narration), plus the channel's
+  **prep** days (Settings → Channels, *Prep*: days to assign it and get the
+  script ready; 2 unless set).
+- **Latest safe** = the upload minus the lead time. **Recommended** = the
+  margin before that (2 days unless changed on /production). **Buffer** =
+  days left to the latest safe day; below zero it's overdue.
+
+The queue is ranked by buffer, least first, so two channels uploading the
+same day are told apart by how long each takes. Ties go to the channel with
+fewer days lined up. Videos already assigned that could miss their upload
+join the same queue: **No script**, a delegated VO that **needs a
+narrator**, or a **narrator's VO that's late**.
+
+The top one is a big card: the channel and its colour, the video # it would
+get, the upload day and days left, the recommended and latest safe days, the
+buffer, the lead time (how it adds up), the last video lined up and the
+upload frequency, with **Assign**, **Open channel** and **Open the day**, and
+**Why this one first?** for the reasoning. The next four are rows below it
+(tap one for its reasons and buttons), and **Show all** opens the rest.
+**Schedule & details** opens **/production**: the whole queue, the coverage
+timeline, each channel's lead time and coverage, how it's worked out, and the
+margin. Paused and resting channels (quiet for a month) aren't counted, and
+neither is a day cleared from *Nothing assigned*.
+
+**Coverage**, further down the dashboard, is a row per channel from two weeks
+back to four weeks ahead, least healthy first, with a line on today: published,
+VO done, in production (time tracked or a narrator recording), assigned but
+not started, at risk, empty uploads (dashed), and empty uploads already past
+their assign-by day (red). Each channel says how many days it has lined up
+and how it stands (Overdue, Assign now, Coming up, Healthy, or Quiet when
+there's nothing to count). Tap a day to open it. On a phone it scrolls
+sideways to today.
+
+**Assign** opens a form filled in from the queue: channel, upload day and
+video #; add the title, and the script link, who it's assigned to and a note
+if you like. It puts the video on the board straight away, read the same way
+as a Discord assignment (its VO due 6 days before the upload), and the queue
+moves on to the next one. Post it in Discord as usual too: the bot fills in
+the same video (same channel, same video # or title) rather than adding it
+twice.
+
+My Day's **What should I do next?** uses the same plan: an upload past its
+recommended assign-by day is weighed against your work by how soon its latest
+safe day comes, and leads when it's more pressing (an overdue assignment
+before a VO a day late; one due today behind it).
 
 Each one also says the **video #** that upload would get (*would be
 VIDEO-046*), worked out from the codes already used. If two channels have
@@ -910,7 +955,9 @@ always) or **Delegated** (narrators record them). A Delegated channel is
 *unassigned* until a narrator is confirmed for it. The setting is where each
 video's VO goes by default; any one video can go against it from its own page
 (**Narration** panel: Follow its channel · I'll record it · Give it to a
-narrator). Change a channel on the Narration page or in **Settings → Channels**.
+narrator). Change a channel on the Narration page or in **Settings → Channels**. A paused channel is folded
+away under one line at the bottom of the Narration page's channel list; open
+it to see or change those channels.
 
 Whose VO a video is, in order:
 

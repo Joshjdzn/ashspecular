@@ -67,10 +67,45 @@ export interface StoredRecord extends DerivedRecord {
 }
 
 /**
+ * A Discord assignment for a video already put on the board from the
+ * production queue's Assign form (source "board:…"), on the same channel with
+ * the same code or title: the bot fills that one in — its source becomes the
+ * Discord post, and what the post adds (assignee, script due, a stated VO, a
+ * new air date) is kept — rather than adding the video twice. Null when
+ * there's no such video.
+ */
+async function claimBoardAssignment(r: DerivedRecord, source: Source): Promise<number | null> {
+  if (r.kind !== "assignment" || source.messageId.startsWith("board:") || !r.channel || (!r.code && !r.title)) return null;
+  const { rows } = await pool.query<{ id: number }>(
+    `UPDATE records SET
+       source_message_id = $1, source_channel_id = $2, source_guild_id = $3, source_author = $4, source_url = $5,
+       raw_content = $6, parsed_by = $7,
+       code = COALESCE(code, $10), assignee = COALESCE($11, assignee), script_due = COALESCE($12, script_due),
+       word_count = COALESCE($13, word_count), brief = COALESCE($14, brief),
+       vo_due = CASE WHEN $15::date IS NOT NULL OR $16 = 'stated' THEN COALESCE($17, vo_due) ELSE vo_due END,
+       vo_source = CASE WHEN $16 = 'stated' THEN 'stated' ELSE vo_source END,
+       air_date = COALESCE($15::date, air_date), updated_at = now()
+     WHERE id = (
+       SELECT id FROM records
+        WHERE source_message_id LIKE 'board:%' AND status <> 'removed' AND channel = $8
+          AND ((code IS NOT NULL AND $10::text IS NOT NULL AND upper(code) = upper($10)) OR ($9::text IS NOT NULL AND lower(title) = lower($9)))
+        ORDER BY created_at DESC LIMIT 1)
+     RETURNING id`,
+    [
+      source.messageId, source.channelId, source.guildId, source.author, source.url, source.raw, source.parsedBy,
+      r.channel, r.title, r.code, r.assignee, r.scriptDue, r.wordCount, r.brief, r.airDate, r.voSource, r.voDue,
+    ],
+  );
+  return rows[0]?.id ?? null;
+}
+
+/**
  * Upsert on the Discord message id, so re-parsing a message after a fix
  * corrects the row instead of adding a second one.
  */
 export async function saveRecord(record: DerivedRecord, source: Source): Promise<number> {
+  const claimed = await claimBoardAssignment(record, source);
+  if (claimed !== null) return claimed;
   const { rows } = await pool.query<{ id: number }>(
     `INSERT INTO records (
        kind, category, channel, code, title, tag, stage,
