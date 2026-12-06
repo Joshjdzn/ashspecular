@@ -519,6 +519,15 @@ export async function channelAirDays(from: string): Promise<Array<{ channel: str
   return rows;
 }
 
+/** Every video on the board with a title and a channel (not removed, not a revision or a daily batch): what the title check compares against. */
+export async function boardTitles(): Promise<Array<{ id: number; title: string; channel: string; airDate: string | null }>> {
+  const { rows } = await pool.query<{ id: string; title: string; channel: string; air: string | null }>(
+    `SELECT id, title, channel, to_char(air_date, 'YYYY-MM-DD') AS air FROM records
+      WHERE title IS NOT NULL AND channel IS NOT NULL AND status <> 'removed' AND kind <> 'review' AND batch_no IS NULL`,
+  );
+  return rows.map((r) => ({ id: Number(r.id), title: r.title, channel: r.channel, airDate: r.air }));
+}
+
 /** Every Stories video on the board (not removed), for Story Lab to steer clear of. */
 export async function storiesOnBoard(): Promise<Array<{ title: string; channel: string | null; uploaded: boolean }>> {
   const { rows } = await pool.query<{ title: string; channel: string | null; uploaded_at: Date | null }>(

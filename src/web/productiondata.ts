@@ -6,7 +6,9 @@
  * dashboard and for My Day, so both rank assignments the same way.
  */
 import { ORG_TZ, dateIn, shiftDate } from "../parse/derive.js";
-import { type StoredRecord, calendarRange, usedCodes } from "../db/records.js";
+import { type StoredRecord, boardTitles, calendarRange, usedCodes } from "../db/records.js";
+import { listUploads } from "../jobs/youtube.js";
+import { type TitleMatch, type TitleRef, similarTitles } from "./titlecheck.js";
 import { listChannelNarration, listNarrators } from "../db/narration.js";
 import { getAssignMargin } from "../db/production.js";
 import { minutesSpent } from "../db/timers.js";
@@ -115,4 +117,31 @@ export async function productionView(now: Date = new Date()): Promise<Production
     return { channel: c, cells: coverageCells(from, to, videos, c.slots.filter((s: Slot) => s.date <= to)) };
   });
   return { plan, from, to, timeline };
+}
+
+/**
+ * Every title the title check compares against: each upload on a linked
+ * channel, and each video on the board (not removed, not a revision or a
+ * daily batch). Read at most once a minute.
+ */
+let titleCache: { at: number; refs: TitleRef[] } | null = null;
+export async function titleRefs(): Promise<TitleRef[]> {
+  if (!hasDatabase) return [];
+  if (titleCache && Date.now() - titleCache.at < 60_000) return titleCache.refs;
+  const [uploads, board] = await Promise.all([
+    listUploads(new Date(0)).catch((err) => (console.error("[titlecheck] reading uploads failed:", err), [])),
+    boardTitles().catch((err) => (console.error("[titlecheck] reading the board failed:", err), [])),
+  ]);
+  const refs: TitleRef[] = [
+    ...uploads.map((u) => ({ kind: "upload" as const, title: u.title, channel: u.channel, url: u.url, day: dayOf(u.publishedAt) })),
+    ...board.map((r) => ({ kind: "board" as const, title: r.title, channel: r.channel, id: r.id, day: r.airDate })),
+  ];
+  titleCache = { at: Date.now(), refs };
+  return refs;
+}
+
+/** The title check: what `q` is close to, on one channel or all. */
+export async function checkTitle(q: string, channel: string | null): Promise<{ matches: TitleMatch[]; checked: number }> {
+  const refs = await titleRefs();
+  return { matches: similarTitles(q, refs, 8, channel), checked: channel ? refs.filter((r) => r.channel === channel).length : refs.length };
 }

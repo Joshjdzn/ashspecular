@@ -2688,6 +2688,30 @@ a.wbtn { text-decoration: none; }
 .pqfacts dd small { display: block; font-family: var(--ui); font-size: 12px; font-weight: 500; color: var(--ink3); letter-spacing: 0; }
 .pqfacts .neg { color: #FF9C94; }
 .pqest { display: inline-block; margin-left: 8px; vertical-align: 3px; padding: 1px 7px; border-radius: 6px; background: rgba(243,233,108,.14); color: var(--yellow); font-family: var(--ui); font-size: 10.5px; font-weight: 800; letter-spacing: .04em; text-transform: uppercase; }
+.tcheck { background: var(--card); border-radius: 18px; padding: 12px 14px; display: grid; gap: 10px; }
+.tcform { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; }
+.tcform input[type=search] { flex: 1 1 280px; min-width: 0; padding: 10px 14px; border-radius: 999px; border: 1px solid var(--line); background: var(--sunk); color: var(--ink); font: inherit; font-size: 14px; color-scheme: dark; }
+.tcform input[type=search]:focus, .tcform select:focus { outline: 0; border-color: var(--salmon); }
+.tcform select { flex: 0 1 180px; min-width: 0; padding: 9px 12px; border-radius: 999px; border: 1px solid var(--line); background: var(--sunk); color: var(--ink2); font: inherit; font-size: 13px; color-scheme: dark; }
+.tcform .clear { padding: 9px 18px; }
+.tcresults:empty { display: none; }
+.tcresults { display: grid; gap: 8px; }
+.tcverdict { margin: 0; font-size: 13.5px; color: var(--ink2); padding-left: 10px; border-left: 3px solid var(--ok); }
+.tcverdict b { color: var(--ink); }
+.tcverdict.warn { border-left-color: var(--warn); }
+.tcverdict.bad { border-left-color: var(--late); }
+.tcverdict.bad b { color: #FF9C94; }
+.tclist { display: grid; gap: 4px; }
+.tcrow { display: grid; grid-template-columns: 52px minmax(0, 1fr); gap: 10px; align-items: start; padding: 8px 10px; border-radius: 12px; background: var(--sunk); }
+.tcpct { font-family: var(--display); font-weight: 800; font-size: 17px; color: var(--ink2); text-align: right; letter-spacing: -0.02em; }
+.tcrow.warn .tcpct { color: var(--warn); }
+.tcrow.bad .tcpct { color: #FF9C94; }
+.tcwhat { min-width: 0; }
+.tcwhat > a, .tcwhat > span { color: var(--ink); font-weight: 600; font-size: 14px; overflow-wrap: anywhere; }
+.tcwhat > a:hover { text-decoration: underline; }
+.tcwhat small { display: flex; align-items: center; gap: 6px; color: var(--ink3); font-size: 12px; }
+.tcwhat small i { width: 7px; height: 7px; border-radius: 50%; background: var(--ch); flex: none; }
+.tcwhat .tcwhy { display: block; color: var(--ink2); }
 .pqsetup { background: var(--card); border-left: 4px solid var(--yellow); border-radius: 16px; padding: 11px 16px; color: var(--ink2); font-size: 13px; display: grid; gap: 4px; }
 .pqsetup b { color: var(--ink); }
 .pqsetup a { color: var(--salmon); font-weight: 700; }

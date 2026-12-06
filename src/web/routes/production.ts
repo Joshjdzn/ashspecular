@@ -9,8 +9,8 @@ import { assignFromBoard, saveAssignMargin } from "../../db/production.js";
 import { safeUrl } from "../html.js";
 import { formText, safeDate } from "../http.js";
 import { forgetGaps, shell } from "../shell.js";
-import { productionView } from "../productiondata.js";
-import { renderAssign, renderProduction } from "../pages/production.js";
+import { checkTitle, productionView } from "../productiondata.js";
+import { renderAssign, renderProduction, titleResults } from "../pages/production.js";
 
 /** Channels a video can be assigned to: the long-form ones that aren't daily batches. */
 const assignable = () => CHANNELS.filter((c) => !c.recurring).map((c) => c.name);
@@ -19,6 +19,14 @@ export function registerProduction(app: FastifyInstance): void {
   app.get<{ Querystring: { msg?: string } }>("/production", async (request, reply) => {
     const [s, v] = await Promise.all([shell("dashboard"), productionView().catch((err) => (console.error("[production] plan failed:", err), null))]);
     return reply.type("text/html").send(renderProduction(s, v, formText(request.query.msg).slice(0, 300)));
+  });
+
+  // The title check, as you type: the results alone (the dashboard's search bar puts them in place).
+  app.get<{ Querystring: { q?: string; channel?: string } }>("/titlecheck", async (request, reply) => {
+    const q = formText(request.query.q).slice(0, 200);
+    const channel = CHANNELS.find((c) => c.name === formText(request.query.channel))?.name ?? null;
+    const found = q ? await checkTitle(q, channel).catch((err) => (console.error("[titlecheck] failed:", err), null)) : null;
+    return reply.type("text/html").send(found ? titleResults(q, found.matches, found.checked) : q ? `<p class="tcverdict">The check couldn't run just now. Try again in a moment.</p>` : "");
   });
 
   app.post<{ Body: { margin?: string } }>("/production/margin", async (request, reply) => {

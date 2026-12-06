@@ -128,6 +128,31 @@ timeline, each channel's lead time and coverage, how it's worked out, and the
 margin. Paused and resting channels (quiet for a month) aren't counted, and
 neither is a day cleared from *Nothing assigned*.
 
+**Check a title** is the search bar at the top of the queue. Type a title
+you're thinking of and it checks it against every upload on every linked
+channel and every video on the board, as you type, closest first, each with
+a percentage and why. Pick a channel to check against that one only. It reads
+each title's premise, not just its words: who's in it (Story Lab's
+characters, worlds and powers, so *Dr. Doom* is *Doctor Doom*, and other
+names written with capitals) and what happens between them (raised, trained,
+fought, was in, had someone's powers, could survive…), with who does what.
+
+- **100%**: the same title, however it's written.
+- **99%**: the same premise in other words: *What If Doctor Doom Raised
+  Homelander?* and *What If Homelander Was Doctor Doom's Son?*
+- **75%**: the same two the other way round (*Homelander Raised Doctor Doom*).
+- **65%**: the same two characters in a different story (*Doctor Doom vs
+  Homelander*).
+- **50%**: the same setup with one part changed (*Spider-Man Raised
+  Homelander*).
+- **45%**: the same crossover another way in (*Naruto Had Gojo's Powers* and
+  *Naruto Was In Jujutsu Kaisen*).
+- **25%**: one character in common.
+
+Otherwise it goes by shared words, and two different premises that happen to
+share words stay under 50%. It says *Too close* from 90%, *Close* from 60%,
+and shows nothing under 30%.
+
 **Coverage**, further down the dashboard, is a row per channel from two weeks
 back to four weeks ahead, least healthy first, with a line on today: published,
 VO done, in production (time tracked or a narrator recording), assigned but

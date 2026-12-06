@@ -290,6 +290,8 @@ export function renderDashboard(
     finance?: string;
     /** The production plan: the queue (the next video to assign first) and every channel's coverage. */
     production?: ProductionView | null;
+    /** The title check's search bar, with any results, already drawn. */
+    titleCheck?: string;
     /** A video just put on the board from the queue's Assign form. */
     assigned?: StoredRecord | null;
   },
@@ -376,7 +378,7 @@ export function renderDashboard(
     shell,
     `${pageHeader("Dashboard", `<a class="clear nextbtn" href="/my-day?next=1#focus" title="The most pressing piece of your work, from My Day">What should I do next?</a>${bell(data.notices ?? [], data.seen ?? 0)}`)}
     ${data.assigned ? `<div class="rsnote ok"><p><b>On the board:</b> ${esc(displayTitle(data.assigned))} · ${esc(data.assigned.channel ?? "")}${data.assigned.airDate ? `, uploading ${esc(usDate(data.assigned.airDate))}` : ""}${data.assigned.voDue ? `; its VO is due ${esc(usDate(dateIn(ORG_TZ, data.assigned.voDue)))}` : ""}. The queue has moved on to the next one.</p><a class="clear secondary" href="/r/${data.assigned.id}">Open it</a></div>` : ""}
-    ${productionQueue(data.production ?? null)}
+    ${productionQueue(data.production ?? null, 4, data.titleCheck ?? "")}
     <div class="stats">${tiles}</div>
     ${gapStrip(data.gaps ?? [])}
     ${data.finance ?? ""}

@@ -70,6 +70,8 @@ import { renderRecord } from "../src/web/pages/record.js";
 import { esc, jsonForScript, safeHref, safeUrl } from "../src/web/html.js";
 import { RELEASES, releaseNotices } from "../src/web/changelog.js";
 import { channelGaps, uploadGaps } from "../src/web/gaps.js";
+import { type TitleRef, similarTitles, titleSimilarity } from "../src/web/titlecheck.js";
+import { titleResults } from "../src/web/pages/production.js";
 import { TURNAROUND_BOUNDS } from "../src/narration/rules.js";
 import { MARGIN_BOUNDS, QUEUE_PER_CHANNEL, type Slot, coverageCells, leadOf, marginOf, productionPlan, standing, videoState } from "../src/web/production.js";
 import { DEFAULT_ESTIMATES as ESTIMATE_MIN, setEstimates, typeEstimate, channelEstimate, taskCategoryEstimate, dayLoads, doAhead, forgottenWork, projectBatches, toItem, typeOf, voQueue, whatNext, readMinutes } from "../src/web/work.js";
@@ -2252,6 +2254,32 @@ section("Production plan: which upload needs a video first, and why");
     videoState({ uploaded: true, done: true, started: true, atRisk: true }), videoState({ uploaded: false, done: true, started: false, atRisk: true }),
     videoState({ uploaded: false, done: false, started: true, atRisk: true }), videoState({ uploaded: false, done: false, started: true, atRisk: false }), videoState({ uploaded: false, done: false, started: false, atRisk: false }),
   ], ["published", "ready", "risk", "production", "assigned"]);
+}
+
+section("Title check: how close a title is to every video, and why");
+{
+  const q = "What If Dr. Doom Raised Homelander?";
+  const sim = (b: string, a = q) => titleSimilarity(a, b).score;
+  t("the same title, however it's written, is 100", [sim("What If Dr. Doom Raised Homelander?"), sim("what if doctor doom raised homelander")], [100, 100]);
+  t("the same premise in other words is 99: Y was X's son, Y raised by X", [sim("What If Homelander Was Doctor Doom's Son?"), sim("What If Homelander Was Raised By Doctor Doom?")], [99, 99]);
+  t("the same setup with one character changed is about half", [sim("What If Spider-Man Raised Homelander?"), sim("What If Batman Was Raised By Doctor Doom?")], [50, 50]);
+  t("…the same two the other way round is close but not the same; the same two in another story less so", [sim("What If Homelander Raised Doctor Doom?"), sim("Doctor Doom vs Homelander")], [75, 65]);
+  t("…one character in common is a little; shared filler words don't count", [sim("What If Homelander Was In The Boys?"), sim("What If Gojo Raised Yuji?") < 30], [25, true]);
+  t("a fight is the same either way round", sim("Homelander vs Invincible", "What If Invincible Fought Homelander?"), 99);
+  t("names the lore doesn't know are read from their capitals", [sim("What If Shrek Was Mister Bean's Son?", "What If Mister Bean Raised Shrek?"), sim("What If Shrek Raised Mister Bean?", "What If Mister Bean Raised Shrek?")], [99, 75]);
+  t("a power from another world is the same crossover as dropping him there", sim("What If Naruto Was In Jujutsu Kaisen?", "What If Naruto Had Gojo's Powers?"), 45);
+  t("…and every result says why", titleSimilarity(q, "What If Homelander Was Doctor Doom's Son?").reason, "The same premise: Doctor Doom raises Homelander.");
+  const refs: TitleRef[] = [
+    { kind: "upload", title: "What If Homelander Was Doctor Doom's Son?", channel: "Specular Studios", url: "https://youtu.be/x", day: "2026-10-01" },
+    { kind: "board", title: "What If Homelander Was Doctor Doom's Son?", channel: "Specular Studios", id: 9, day: "2026-10-01" },
+    { kind: "board", title: "What If Spider-Man Raised Homelander?", channel: "Specular Anime", id: 7, day: "2026-12-20" },
+    { kind: "upload", title: "Every Naruto Fight Ranked", channel: "Specular Anime", url: "https://youtu.be/y", day: "2026-09-01" },
+  ];
+  const found = similarTitles(q, refs);
+  t("the list: closest first, the board's copy of an upload once, nothing unrelated; one channel when asked", [found.map((m) => [m.score, m.kind, m.channel]), similarTitles(q, refs, 8, "Specular Anime").map((m) => m.score)], [[[99, "upload", "Specular Studios"], [50, "board", "Specular Anime"]], [50]]);
+  const html = titleResults(q, found, refs.length);
+  t("the results say it's too close, link each video, and escape what they show", [html.includes("Too close to something already made"), html.includes('href="https://youtu.be/x"'), html.includes('href="/r/7"'), titleResults("<b>x</b>", [{ ...found[0]!, title: "<script>" }], 1).includes("<script>")], [true, true, true, false]);
+  t("…nothing close says so, with how many it checked", titleResults("What If Kermit Ran Vought?", [], 4210).includes("checked against 4,210 titles"), true);
 }
 
 section("Posting check");

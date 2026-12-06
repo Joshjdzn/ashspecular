@@ -5,7 +5,9 @@
  * Everything comes from one ProductionView (productiondata.ts), so the
  * dashboard, this page and My Day's Focus say the same thing.
  */
-import { esc } from "../html.js";
+import { esc, safeUrl } from "../html.js";
+import { CHANNELS } from "../../catalog.js";
+import { CLOSE, TOO_CLOSE, type TitleMatch } from "../titlecheck.js";
 import { type Shell, channelColour, layout, pageHeader } from "../page.js";
 import { usDate } from "../../parse/derive.js";
 import { daysBetween } from "../cadence.js";
@@ -112,7 +114,7 @@ function queueRow(x: QueueItem): string {
  * The production queue: the next video to assign as a card, then what's
  * next, most urgent first; `limit` rows show, the rest behind Show all.
  */
-export function productionQueue(v: ProductionView | null, limit: number | null = 4): string {
+export function productionQueue(v: ProductionView | null, limit: number | null = 4, check = ""): string {
   if (!v) return "";
   const next = v.plan.next;
   const rest = v.plan.queue.filter((x) => x !== next);
@@ -120,6 +122,7 @@ export function productionQueue(v: ProductionView | null, limit: number | null =
   const more = limit === null ? [] : rest.slice(limit);
   return `<section class="pq" aria-label="Production queue" id="queue">
     <div class="pqhead"><h2>Production queue</h2><p class="pqattn">${attentionLine(v)}</p>${limit !== null ? `<a class="clear secondary" href="/production">Schedule &amp; details</a>` : ""}</div>
+    ${check}
     ${setupNote(v)}
     ${next ? featured(next, v.plan.today, v.plan.margin) : `<div class="panel"><div class="empty">Every channel with an upload frequency has its uploads lined up past what the plan looks at.</div></div>`}
     ${shown.length ? `<div class="pqlist">${shown.map(queueRow).join("")}</div>` : ""}
@@ -246,4 +249,53 @@ export function renderAssign(shell: Shell, f: AssignForm): string {
       <div class="setsave"><button class="clear">Put it on the board</button><a class="clear secondary" href="/#queue">Cancel</a></div>
     </form>`,
   );
+}
+
+// ── the title check ────────────────────────────────────────────────────────
+
+/** What the title check found for a title, as the results under the search bar (also sent alone, for checking as you type). */
+export function titleResults(q: string, matches: TitleMatch[] | null, checked: number): string {
+  if (!q.trim() || !matches) return "";
+  const top = matches[0]?.score ?? 0;
+  const verdict = !matches.length
+    ? `<p class="tcverdict ok"><b>Nothing close</b> on any channel: checked against ${checked.toLocaleString("en-US")} titles.</p>`
+    : top >= TOO_CLOSE
+      ? `<p class="tcverdict bad"><b>Too close to something already made.</b> ${top === 100 ? "The same title is" : "The same premise is"} below.</p>`
+      : top >= CLOSE
+        ? `<p class="tcverdict warn"><b>Close to ${matches.filter((m) => m.score >= CLOSE).length === 1 ? "one video" : `${matches.filter((m) => m.score >= CLOSE).length} videos`}.</b> Worth a different angle, or check it's not the same story.</p>`
+        : `<p class="tcverdict ok"><b>Nothing too close.</b> A few share a character or some words.</p>`;
+  const where = (m: TitleMatch) =>
+    m.kind === "upload" ? `uploaded ${m.day ? esc(usDate(m.day)) : ""}` : `on the board${m.day ? ` · airs ${esc(usDate(m.day))}` : ""}`;
+  const link = (m: TitleMatch) => {
+    const href = m.kind === "upload" ? safeUrl(m.url) : m.id ? `/r/${m.id}` : "";
+    return href ? `<a href="${esc(href)}"${m.kind === "upload" ? ' target="_blank" rel="noreferrer"' : ""}>${esc(m.title)}</a>` : esc(m.title);
+  };
+  return `${verdict}${
+    matches.length
+      ? `<div class="tclist">${matches
+          .map((m) => `<div class="tcrow${m.score >= TOO_CLOSE ? " bad" : m.score >= CLOSE ? " warn" : ""}" style="--ch:${channelColour(m.channel)}">
+          <span class="tcpct">${m.score}%</span>
+          <span class="tcwhat">${link(m)}<small><i></i>${esc(short(m.channel))} · ${where(m)}</small><small class="tcwhy">${esc(m.reason)}</small></span>
+        </div>`)
+          .join("")}</div>`
+      : ""
+  }`;
+}
+
+/** The search bar in the production queue: type a title, see what it's close to on every channel. Works without scripts (the form), and checks as you type with them. */
+export function titleCheck(q: string, channel: string, results: string): string {
+  const opts = [`<option value="">All channels</option>`, ...CHANNELS.filter((c) => !c.recurring).map((c) => `<option value="${esc(c.name)}"${c.name === channel ? " selected" : ""}>${esc(c.name)}</option>`)].join("");
+  return `<div class="tcheck" id="titlecheck">
+    <form method="get" action="/#titlecheck" class="tcform" role="search">
+      <input type="search" name="tq" value="${esc(q)}" maxlength="200" placeholder="Check a title: What If Doctor Doom Raised Homelander?" aria-label="A title to check against every channel" autocomplete="off">
+      <select name="tch" aria-label="Which channel to check against">${opts}</select>
+      <button class="clear secondary">Check</button>
+    </form>
+    <div class="tcresults" aria-live="polite">${results}</div>
+    <script>(function(){var f=document.querySelector("#titlecheck form"),q=f.tq,c=f.tch,out=document.querySelector("#titlecheck .tcresults"),t=0,n=0;
+      function run(){var id=++n,v=q.value.trim();if(!v){out.innerHTML="";return;}
+        fetch("/titlecheck?q="+encodeURIComponent(v)+"&channel="+encodeURIComponent(c.value),{headers:{accept:"text/html"}}).then(function(r){return r.ok?r.text():"";}).then(function(h){if(id===n)out.innerHTML=h;}).catch(function(){});}
+      q.addEventListener("input",function(){clearTimeout(t);t=setTimeout(run,250);});c.addEventListener("change",run);
+      f.addEventListener("submit",function(e){e.preventDefault();run();});})();</script>
+  </div>`;
 }

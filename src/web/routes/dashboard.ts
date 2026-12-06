@@ -11,11 +11,12 @@ import { dismissGaps } from "../../db/channels.js";
 import { financeAlerts } from "../finance/routes.js";
 import { hasDatabase } from "../../config.js";
 import { noticeTitle, renderEmptyState, renderWhatsNew } from "../page.js";
-import { formId, refererPath, safeDate } from "../http.js";
+import { formId, formText, refererPath, safeDate } from "../http.js";
 import { safeHref } from "../html.js";
 import { renderDashboard } from "../pages/dashboard.js";
 import { allNotices, cookieList, forgetGaps, releaseTime, shell, withScores } from "../shell.js";
-import { productionView } from "../productiondata.js";
+import { checkTitle, productionView } from "../productiondata.js";
+import { titleCheck, titleResults } from "../pages/production.js";
 import type { FastifyInstance } from "fastify";
 
 /**
@@ -38,7 +39,7 @@ function noticesSeen(request: import("fastify").FastifyRequest): number {
 }
 
 export function registerDashboard(app: FastifyInstance): void {
-  app.get<{ Querystring: { assigned?: string } }>("/", async (request, reply) => {
+  app.get<{ Querystring: { assigned?: string; tq?: string; tch?: string } }>("/", async (request, reply) => {
     if (!hasDatabase) return reply.type("text/html").send(renderEmptyState());
 
     const [s, counters, byDay, grouped, channels, notices, shifted, finAlerts, production] = await Promise.all([
@@ -53,6 +54,10 @@ export function registerDashboard(app: FastifyInstance): void {
       productionView().catch((err) => (console.error("[production] plan failed:", err), null)),
     ]);
 
+    // The title check's search bar, without scripts: the title and channel come in the address.
+    const tq = formText(request.query.tq).slice(0, 200);
+    const tch = CHANNELS.find((c) => c.name === formText(request.query.tch))?.name ?? "";
+    const checked = tq ? await checkTitle(tq, tch || null).catch((err) => (console.error("[titlecheck] failed:", err), null)) : null;
     // Just put on the board from the production queue's Assign form.
     const assignedId = formId(request.query.assigned);
     const assigned = assignedId ? await getRecord(assignedId).catch(() => null) : null;
@@ -71,6 +76,7 @@ export function registerDashboard(app: FastifyInstance): void {
           finance: dashboardAlerts(finAlerts),
           production,
           assigned,
+          titleCheck: titleCheck(tq, tch, checked ? titleResults(tq, checked.matches, checked.checked) : ""),
           hideParts: cookieList("dash_hide").filter((x) => x === "unsorted" || x === "channels" || x === "revisions"),
         }),
       );

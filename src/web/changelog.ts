@@ -19,6 +19,13 @@ export interface Release {
 
 export const RELEASES: Release[] = [
   {
+    id: "2026-12-06-title-check",
+    title: "Check a title against every channel",
+    changes: [
+      { text: "The production queue has a search bar: type a title and see, as you type, how close it is to every upload and every video on the board, with a percentage and why. It reads the premise, not just the words: What If Doctor Doom Raised Homelander? and What If Homelander Was Doctor Doom's Son? are 99%; Spider-Man Raised Homelander is 50%.", href: "/#titlecheck" },
+    ],
+  },
+  {
     id: "2026-12-05-production-queue",
     title: "The production queue: what to assign first, and why",
     changes: [

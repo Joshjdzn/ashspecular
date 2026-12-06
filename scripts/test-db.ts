@@ -1164,6 +1164,11 @@ const { CHANNELS: CHANNELS_E2E } = await import("../src/catalog.js");
     pausedPlan.timeline.some((r) => r.channel.channel === "Specular Battles"), focusPaused.body.includes("Assign Specular Battles"), /paused channels? hidden: [^<]*Battles/.test(narrPage.body),
   ], [true, 0, false, false, false, true]);
   await post("/channels/resume", { channel: "Specular Battles" });
+  const tc = await app.inject({ method: "GET", url: `/titlecheck?q=${encodeURIComponent("What If Superman Fought Darkseid?")}`, headers: { cookie } });
+  const tcDash = await app.inject({ method: "GET", url: `/?tq=${encodeURIComponent("What If Thanos Fought Darkseid")}#titlecheck`, headers: { cookie } });
+  t("Title check: as you type it answers with what's close (the board's own videos included); the dashboard's search bar works without scripts too", [
+    tc.statusCode, tc.body.includes("What If Thanos Fought Darkseid?"), tcDash.body.includes('id="titlecheck"'), tcDash.body.includes("Too close to something already made"), (await app.inject({ method: "GET", url: "/titlecheck?q=", headers: { cookie } })).body,
+  ], [200, true, true, true, ""]);
   t("every page opens with the production queue", await crawl(), []);
 }
 

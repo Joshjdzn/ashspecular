@@ -56,6 +56,7 @@ src/
     evendeadlines.ts  Even out deadlines' plan: each VO six days before its upload, a few a day (routes/reset.ts, pages/evendeadlines.ts)
     work.ts           Ash's workload model (estimates, My Day, VO queue, forgotten work)
     production.ts     the production plan: each empty upload's latest safe and recommended assign-by days, videos at risk, the ranking, the coverage timeline's cells (pure)
+    titlecheck.ts     the title check: each title read for who's in it and what happens between them (premise, roles), scored 0–100 with a reason (pure; names from stories/lore.ts)
     productiondata.ts gathers what the plan needs (schedule, prep days, narration, margin) — one call for the dashboard, /production and My Day's Focus
     finance/ bitsfeed/ competitors/   larger areas with their own routes.ts + pages.ts
     stories/          Story Lab's lore, dice, blueprints, idea scoring
