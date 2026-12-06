@@ -23,6 +23,7 @@ export const RELEASES: Release[] = [
     title: "Check a title against every channel",
     changes: [
       { text: "The production queue has a search bar: type a title and see, as you type, how close it is to every upload and every video on the board, with a percentage and why. It reads the premise, not just the words: What If Doctor Doom Raised Homelander? and What If Homelander Was Doctor Doom's Son? are 99%; Spider-Man Raised Homelander is 50%.", href: "/#titlecheck" },
+      { text: "Less eager: a version of a character (God Emperor Doom) or one part of a world (Endgame, for the MCU) is close, not the same, and says how they differ; a character dropped into a different world counts for less.", href: "/#titlecheck" },
     ],
   },
   {

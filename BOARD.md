@@ -140,11 +140,18 @@ fought, was in, had someone's powers, could survive…), with who does what.
 - **100%**: the same title, however it's written.
 - **99%**: the same premise in other words: *What If Doctor Doom Raised
   Homelander?* and *What If Homelander Was Doctor Doom's Son?*
+- **81% / 63%**: the same premise with a different version of a character or
+  a part of a world on one side / both: *God Emperor Doom* isn't *Doctor
+  Doom*, and *Endgame* isn't the whole *MCU* (Story Lab counts them as the
+  same; this check doesn't). The reason says which.
 - **75%**: the same two the other way round (*Homelander Raised Doctor Doom*).
 - **65%**: the same two characters in a different story (*Doctor Doom vs
   Homelander*).
 - **50%**: the same setup with one part changed (*Spider-Man Raised
-  Homelander*).
+  Homelander*). Where the world is the story (a character dropped in
+  somewhere), a different world or character is **35%**: *Doom In One Piece*
+  isn't *Doom In The MCU*.
+- **40%**: two names in common in different stories.
 - **45%**: the same crossover another way in (*Naruto Had Gojo's Powers* and
   *Naruto Was In Jujutsu Kaisen*).
 - **25%**: one character in common.

@@ -2265,6 +2265,14 @@ section("Title check: how close a title is to every video, and why");
   t("the same setup with one character changed is about half", [sim("What If Spider-Man Raised Homelander?"), sim("What If Batman Was Raised By Doctor Doom?")], [50, 50]);
   t("…the same two the other way round is close but not the same; the same two in another story less so", [sim("What If Homelander Raised Doctor Doom?"), sim("Doctor Doom vs Homelander")], [75, 65]);
   t("…one character in common is a little; shared filler words don't count", [sim("What If Homelander Was In The Boys?"), sim("What If Gojo Raised Yuji?") < 30], [25, true]);
+  const ge = (b: string) => titleSimilarity("What If God Emperor Doom Was In The MCU?", b);
+  t("a version of a character, or a part of a world, is close but not the same: God Emperor Doom isn't Doctor Doom, Endgame isn't the whole MCU", [
+    ge("What If Doctor Doom Was In Endgame?").score, ge("What If Doctor Doom Was In The MCU?").score, ge("What If God Emperor Doom Was In Endgame?").score, ge("What If God Emperor Doom Was In The MCU").score,
+  ], [63, 81, 81, 100]);
+  t("…and says how they differ", ge("What If Doctor Doom Was In Endgame?").reason, "A close premise, Doctor Doom in Endgame: Doctor Doom, not God Emperor Doom; Endgame, not The MCU.");
+  t("dropping a character into a different world is a different video; two shared names without the same premise are a little", [
+    ge("What If Doctor Doom Was In Gravity Falls?").score < 30, ge("What If Bill Cipher Entered The MCU?").score, ge("Deadpool Tries to Spoil Avengers Doomsday for Doctor Doom!").score,
+  ], [true, 35, 40]);
   t("a fight is the same either way round", sim("Homelander vs Invincible", "What If Invincible Fought Homelander?"), 99);
   t("names the lore doesn't know are read from their capitals", [sim("What If Shrek Was Mister Bean's Son?", "What If Mister Bean Raised Shrek?"), sim("What If Shrek Raised Mister Bean?", "What If Mister Bean Raised Shrek?")], [99, 75]);
   t("a power from another world is the same crossover as dropping him there", sim("What If Naruto Was In Jujutsu Kaisen?", "What If Naruto Had Gojo's Powers?"), 45);

@@ -19,9 +19,13 @@
  *
  *   same words                                   100
  *   same premise, same roles, different words     99
+ *   …with a version or part on one side           81   (God Emperor Doom; Endgame for the MCU)
+ *   …on both sides                                63
  *   same premise with the roles swapped           75   (Homelander raised Doom)
  *   same two characters, a different premise      65
  *   same premise, one character changed          50   (Spider-Man raised Homelander)
+ *   …where the world is the story                 35   (Doom in One Piece, for Doom in the MCU)
+ *   two characters in common, nothing else        40
  *   one character in common, nothing else         25
  *
  * When both premises are read, they decide. Otherwise it's never below what
@@ -108,11 +112,23 @@ const PATTERNS: Array<{ kind: Kind; re: RegExp; swap?: boolean }> = [
 const HOME = new Map(HEROES.filter((h) => h.home).map((h) => [`h:${h.id}`, `w:${h.home}`]));
 const worldOf = (id: string) => HOME.get(id) ?? id;
 
-/** Every name the lore knows, longest first, so "Doctor Doom" wins over "Doom". */
-const LORE: Array<{ id: string; name: string; alias: string }> = [
-  ...HEROES.flatMap((h) => [h.name, ...h.aliases].map((alias) => ({ id: `h:${h.id}`, name: h.name, alias }))),
-  ...WORLDS.flatMap((w) => [w.name, ...w.aliases].map((alias) => ({ id: `w:${w.id}`, name: w.name, alias }))),
-  ...POWERS.flatMap((p) => [p.name, ...p.aliases].map((alias) => ({ id: `p:${p.id}`, name: p.name, alias }))),
+/**
+ * Whether a world's alias names the world itself ("MCU" for The MCU, "JJK"
+ * for Jujutsu Kaisen) rather than a part of it or someone in it ("Endgame",
+ * "Avengers", "Thanos", "Shibuya"). Story Lab counts both as the world; here
+ * only the first is the same thing, the second just related.
+ */
+function namesItself(name: string, alias: string): boolean {
+  const n = normTitle(name).replace(/^the /, ""), a = normTitle(alias).replace(/^the /, "");
+  const initials = n.split(" ").map((w) => w[0]).join("");
+  return a === n || a === initials || (a.length > 3 && (n.includes(a) || a.includes(n)));
+}
+
+/** Every name the lore knows, longest first, so "Doctor Doom" wins over "Doom". `general`: it names the thing itself. */
+const LORE: Array<{ id: string; name: string; alias: string; general: boolean }> = [
+  ...HEROES.flatMap((h) => [h.name, ...h.aliases].map((alias) => ({ id: `h:${h.id}`, name: h.name, alias, general: true }))),
+  ...WORLDS.flatMap((w) => [w.name, ...w.aliases].map((alias) => ({ id: `w:${w.id}`, name: w.name, alias, general: namesItself(w.name, alias) }))),
+  ...POWERS.flatMap((p) => [p.name, ...p.aliases].map((alias) => ({ id: `p:${p.id}`, name: p.name, alias, general: true }))),
 ].sort((a, b) => b.alias.length - a.alias.length);
 const LORE_RE = LORE.map((l) => ({ ...l, re: new RegExp(`\\b${l.alias.replace(/[.*+?^${}()|[\]\\]/g, "\\$&").replace(/[- ]/g, "[- ]?")}\\b`, "gi") }));
 
@@ -130,15 +146,22 @@ export function normTitle(t: string): string {
   return t.toLowerCase().replace(/[’`]/g, "'").replace(/\bdr\.?\s/g, "doctor ").replace(/&/g, " and ").replace(/'s\b/g, "s").replace(/[^a-z0-9]+/g, " ").trim();
 }
 
-interface Mention { id: string; name: string; at: number; end: number }
+/**
+ * A name in a title. `id` is what it is (the lore's character or world);
+ * `key` is exactly which: the same as `id` for the thing itself, narrower
+ * for a version of it ("God Emperor Doom") or a part of it ("Endgame").
+ */
+interface Mention { id: string; key: string; name: string; at: number; end: number }
 
 export interface Reading {
   norm: string;
   /** Content words, stemmed: what the shared-words score counts. */
   words: Set<string>;
-  /** Who's in it, by id ("h:doom", "w:theboys", "n:vought"), in order. */
+  /** Who's in it, by key ("h:doom", "h:doom+god emperor", "w:mcu/endgame", "n:vought"), in order. */
   names: string[];
   label: Map<string, string>;
+  /** Each key's id: what it's a version or part of. */
+  idOf: Map<string, string>;
   relation: { kind: Kind; a: string; b: string } | null;
 }
 
@@ -158,7 +181,8 @@ function capitalised(t: string, taken: Array<[number, number]>): Mention[] {
   const flush = () => {
     if (run.length) {
       const name = run.map((x) => x.w).join(" ");
-      out.push({ id: `n:${normTitle(name)}`, name, at: run[0]!.at, end: run[run.length - 1]!.end });
+      const id = `n:${normTitle(name)}`;
+      out.push({ id, key: id, name, at: run[0]!.at, end: run[run.length - 1]!.end });
     }
     run = [];
   };
@@ -192,19 +216,32 @@ export function readPremise(title: string): Reading {
       const at = m.index, end = at + m[0].length;
       if (taken.some(([a, b]) => at < b && end > a)) continue;
       taken.push([at, end]);
-      mentions.push({ id: l.id, name: l.name, at, end });
+      mentions.push({ id: l.id, key: l.general ? l.id : `${l.id}/${normTitle(l.alias)}`, name: l.general ? l.name : m[0], at, end });
     }
   }
-  mentions.push(...capitalised(t, taken));
+  // Capitalised words right before a character the lore knows make a version of him: "God Emperor Doom", "Old Man Logan".
+  const loose = capitalised(t, taken);
+  for (const m of mentions) {
+    if (!m.id.startsWith("h:")) continue;
+    const q = loose.find((c) => c.end <= m.at && /^\s+$/.test(t.slice(c.end, m.at)));
+    if (!q) continue;
+    loose.splice(loose.indexOf(q), 1);
+    m.key = `${m.key}+${normTitle(q.name)}`;
+    m.name = `${q.name} ${t.slice(m.at, m.end)}`;
+    m.at = q.at;
+  }
+  mentions.push(...loose);
   mentions.sort((a, b) => a.at - b.at);
   // The title with each name as @n (n: its place in `names`), for the relation patterns.
   const names: string[] = [];
   const label = new Map<string, string>();
+  const idOf = new Map<string, string>();
   let skel = "", from = 0;
   for (const m of mentions) {
-    if (!names.includes(m.id)) names.push(m.id);
-    label.set(m.id, m.name);
-    skel += `${t.slice(from, m.at)} @${names.indexOf(m.id)} `;
+    if (!names.includes(m.key)) names.push(m.key);
+    label.set(m.key, m.name);
+    idOf.set(m.key, m.id);
+    skel += `${t.slice(from, m.at)} @${names.indexOf(m.key)} `;
     from = m.end;
   }
   skel += t.slice(from);
@@ -220,7 +257,7 @@ export function readPremise(title: string): Reading {
   }
   const norm = normTitle(title);
   const words = new Set(norm.split(" ").filter((w) => w && !FILLER.has(w)).map(STEM));
-  const r = { norm, words, names, label, relation };
+  const r = { norm, words, names, label, idOf, relation };
   if (cache.size > 20_000) cache.clear();
   cache.set(title, r);
   return r;
@@ -234,38 +271,68 @@ function wordOverlap(x: Set<string>, y: Set<string>): number {
   return n / (x.size + y.size - n);
 }
 
+/** How a role in one title stands to the same role in another: the very same, a version or part of it, or someone else. */
+type Level = "same" | "related" | "diff";
+
+/** A premise where the world is the story (dropping a character in): change one side and it's a different video. */
+const SETTING = new Set<Kind>(["insert", "survive", "powers", "became"]);
+/** What one role being a version or part of the other (not the very same) takes off. */
+const RELATED_COST = 18;
+
 /** How close two titles are, 0–100, and why. */
 export function titleSimilarity(a: string, b: string): { score: number; reason: string } {
   const x = readPremise(a), y = readPremise(b);
   if (!x.norm || !y.norm) return { score: 0, reason: "" };
   if (x.norm === y.norm) return { score: 100, reason: "The same title." };
-  const name = (id: string) => x.label.get(id) ?? y.label.get(id) ?? id;
+  const name = (k: string) => x.label.get(k) ?? y.label.get(k) ?? k;
+  const id = (k: string) => x.idOf.get(k) ?? y.idOf.get(k) ?? k;
+  const level = (p: string, q: string): Level => (p === q ? "same" : id(p) === id(q) ? "related" : "diff");
   const words = Math.round(wordOverlap(x.words, y.words) * 85);
   const wordsReason = words >= CLOSE ? "Shares most of its words." : "Shares some of its words.";
   let score = 0, reason = "";
   const rx = x.relation, ry = y.relation;
   if (rx && ry && rx.kind === ry.kind) {
-    const same = rx.a === ry.a && rx.b === ry.b;
-    const flipped = rx.a === ry.b && rx.b === ry.a;
-    if (same || (flipped && SYMMETRIC.has(rx.kind))) [score, reason] = [99, `The same premise: ${SAY[rx.kind](name(rx.a), name(rx.b))}.`];
-    else if (flipped) [score, reason] = [75, `The same two characters the other way round: ${SAY[ry.kind](name(ry.a), name(ry.b))}.`];
-    else if (rx.a === ry.a || rx.b === ry.b || (SYMMETRIC.has(rx.kind) && (rx.a === ry.b || rx.b === ry.a))) {
-      const kept = rx.a === ry.a ? rx.a : rx.b === ry.b ? rx.b : rx.a === ry.b ? rx.a : rx.b;
-      [score, reason] = [50, `The same setup with ${name(kept)}, one part changed: ${SAY[ry.kind](name(ry.a), name(ry.b))}.`];
+    const direct: Level[] = [level(rx.a, ry.a), level(rx.b, ry.b)];
+    const cross: Level[] = [level(rx.a, ry.b), level(rx.b, ry.a)];
+    const both = (ls: Level[]) => ls.every((l) => l !== "diff");
+    const related = (ls: Level[]) => ls.filter((l) => l === "related").length;
+    // Where a role is only a version or part of the other's: "God Emperor Doom, not Doctor Doom".
+    const notes = (pairs: Array<[string, string]>) => pairs.filter(([p, q]) => p !== q).map(([p, q]) => `${name(q)}, not ${name(p)}`).join("; ");
+    if (both(direct) || (SYMMETRIC.has(rx.kind) && both(cross))) {
+      const ls = both(direct) ? direct : cross;
+      const pairs: Array<[string, string]> = both(direct) ? [[rx.a, ry.a], [rx.b, ry.b]] : [[rx.a, ry.b], [rx.b, ry.a]];
+      const n = related(ls);
+      score = 99 - RELATED_COST * n;
+      reason = n ? `A close premise, ${SAY[ry.kind](name(ry.a), name(ry.b))}: ${notes(pairs)}.` : `The same premise: ${SAY[rx.kind](name(rx.a), name(rx.b))}.`;
+    } else if (both(cross)) {
+      score = 75 - 10 * related(cross);
+      reason = `The same two the other way round: ${SAY[ry.kind](name(ry.a), name(ry.b))}.`;
+    } else {
+      const levels = [direct[0], direct[1], SYMMETRIC.has(rx.kind) ? cross[0] : "diff", SYMMETRIC.has(rx.kind) ? cross[1] : "diff"];
+      const keptAt = levels.findIndex((l) => l !== "diff");
+      if (keptAt >= 0) {
+        // Named as the other title has it: that's the video being looked at.
+        const kept = [ry.a, ry.b, ry.b, ry.a][keptAt]!;
+        score = (SETTING.has(rx.kind) ? 35 : 50) - (levels[keptAt] === "related" ? 10 : 0);
+        reason = `The same kind of setup with ${name(kept)}, one side changed: ${SAY[ry.kind](name(ry.a), name(ry.b))}.`;
+      }
     }
   }
   if (!score) {
-    const shared = x.names.filter((n) => y.names.includes(n));
+    const ids = (r: Reading, ks: string[]) => ks.map((k) => r.idOf.get(k) ?? k);
+    const shared = [...new Set(ids(x, x.names))].filter((n) => ids(y, y.names).includes(n));
     const pairX = rx ? [rx.a, rx.b] : x.names.slice(0, 2);
     const pairY = ry ? [ry.a, ry.b] : y.names.slice(0, 2);
-    const samePair = pairX.length === 2 && pairY.length === 2 && pairX.every((n) => pairY.includes(n));
-    if (samePair) [score, reason] = [65, `The same two: ${name(pairX[0]!)} and ${name(pairX[1]!)}, in a different story.`];
-    else if (shared.length >= 2) [score, reason] = [55, `Shares ${shared.slice(0, 3).map(name).join(", ")}.`];
-    else if (pairX.length === 2 && pairY.length === 2 && pairX[0] === pairY[0] && worldOf(pairX[1]!) === worldOf(pairY[1]!)) {
-      const w = WORLDS.find((x) => `w:${x.id}` === worldOf(pairX[1]!));
+    const idsX = ids(x, pairX), idsY = ids(y, pairY);
+    const samePair = idsX.length === 2 && idsY.length === 2 && idsX.every((n) => idsY.includes(n));
+    const exactPair = samePair && pairX.every((k) => pairY.includes(k));
+    const nameOfId = (i: string) => name(y.names.find((k) => (y.idOf.get(k) ?? k) === i) ?? x.names.find((k) => (x.idOf.get(k) ?? k) === i) ?? i);
+    if (samePair) [score, reason] = [exactPair ? 65 : 55, `The same two: ${name(pairX[0]!)} and ${name(pairX[1]!)}, in a different story.`];
+    else if (idsX.length === 2 && idsY.length === 2 && idsX[0] === idsY[0] && worldOf(idsX[1]!) === worldOf(idsY[1]!)) {
+      const w = WORLDS.find((v) => `w:${v.id}` === worldOf(idsX[1]!));
       [score, reason] = [45, `The same crossover: ${name(pairX[0]!)} and ${w?.name ?? name(pairX[1]!)}, another way in.`];
-    }
-    else if (shared.length === 1) [score, reason] = [25, `Also has ${name(shared[0]!)}.`];
+    } else if (shared.length >= 2) [score, reason] = [40, `Shares ${shared.slice(0, 3).map(nameOfId).join(", ")}.`];
+    else if (shared.length === 1) [score, reason] = [25, `Also has ${nameOfId(shared[0]!)}.`];
   }
   // When both premises were read, they decide: the same words the other way round are a different video.
   // Otherwise (or when nothing structural matched) the shared words count, and can only raise it.
