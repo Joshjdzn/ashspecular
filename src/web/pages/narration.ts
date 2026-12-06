@@ -377,7 +377,7 @@ export function narrationLine(c: NarrationCounts | null | undefined): string {
 // ── Phase 2: narrators and their VOs ───────────────────────────────────────
 
 const money = (cents: number | null) => (cents === null ? "" : fmtMoney(cents));
-const narratorOptions = (narrators: Narrator[], selected: number | null, none: string) =>
+export const narratorOptions = (narrators: Narrator[], selected: number | null, none: string) =>
   `<option value="">${esc(none)}</option>${narrators
     .filter((n) => n.stage !== "inactive" || n.id === selected)
     .map((n) => `<option value="${n.id}"${n.id === selected ? " selected" : ""}>${esc(n.name)} · ${esc(STAGE_LABEL[n.stage])}${n.active ? "" : " (inactive)"}</option>`)

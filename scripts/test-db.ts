@@ -1154,6 +1154,19 @@ const { CHANNELS: CHANNELS_E2E } = await import("../src/catalog.js");
 
   const focus = await app.inject({ method: "GET", url: "/my-day?next=1", headers: { cookie } });
   t("My Day's What should I do next opens with the production plan in it", [focus.statusCode, focus.body.includes('id="focus"')], [200, true]);
+  // To assign: due assignments and VOs that need a narrator are in My Day by themselves.
+  const { assignDue } = await import("../src/web/production.js");
+  const goku = Number((await pool.query("SELECT id FROM records WHERE code = 'PQ-1'")).rows[0].id);
+  const planNow = (await productionView())!.plan;
+  const dueSlot = planNow.queue.find((q) => q.kind === "slot" && assignDue(q));
+  const md = await app.inject({ method: "GET", url: "/my-day", headers: { cookie } });
+  t("My Day's To assign: a narrator VO with nobody on it, past the day it had to be given out, is there with Give and I'll record it; a due upload has Assign it", [
+    md.body.includes('id="assign"'), md.body.includes(`action="/narration/video/${goku}/assign"`), md.body.includes(`action="/narration/video/${goku}/owner"`), dueSlot ? md.body.includes(`Assign ${dueSlot.channel}`) : true,
+  ], [true, true, true, true]);
+  await post(`/narration/video/${goku}/owner`, { owner: "personal", back: "/my-day#assign" });
+  const md2 = await app.inject({ method: "GET", url: "/my-day", headers: { cookie } });
+  t("…once it's sorted (kept, here) it leaves To assign", md2.body.includes(`action="/narration/video/${goku}/assign"`), false);
+  await post(`/narration/video/${goku}/owner`, { owner: "channel", back: "/my-day" });
   const before = (await productionView())!.plan;
   await post("/channels/pause", { channel: "Specular Battles" });
   const narrPage = await app.inject({ method: "GET", url: "/narration", headers: { cookie } });

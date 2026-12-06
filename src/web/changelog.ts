@@ -19,6 +19,13 @@ export interface Release {
 
 export const RELEASES: Release[] = [
   {
+    id: "2026-12-06-to-assign",
+    title: "My Day adds what you need to assign",
+    changes: [
+      { text: "To assign in My Day fills itself: each upload whose assign-by day has come, with Assign it, and each narrator VO with nobody on it that's due to be given out, with a narrator picker and Give (or I'll record it). Each leaves once it's done.", href: "/my-day#assign" },
+    ],
+  },
+  {
     id: "2026-12-06-title-check",
     title: "Check a title against every channel",
     changes: [

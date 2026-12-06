@@ -177,6 +177,19 @@ moves on to the next one. Post it in Discord as usual too: the bot fills in
 the same video (same channel, same video # or title) rather than adding it
 twice.
 
+**To assign** in My Day fills itself from the same plan, so you never have to
+check the dashboard for it:
+
+- every upload whose **recommended assign-by day** has come (or passed), with
+  **Assign it** (the form, filled in), and
+- every narrator VO with **nobody on it** past the day it has to be given out
+  (its VO due day, less the narrator's turnaround), with a narrator picker and
+  **Give**, or **I'll record it** to keep it yourself.
+
+Each one shows how late it is and **Why today?** for how its date was worked
+out, and leaves the list as soon as it's done. Paused channels never add
+anything.
+
 My Day's **What should I do next?** uses the same plan: an upload past its
 recommended assign-by day is weighed against your work by how soon its latest
 safe day comes, and leads when it's more pressing (an overdue assignment

@@ -2743,6 +2743,15 @@ a.wbtn { text-decoration: none; }
 .fassign { background: var(--sunk); margin: 0 0 10px; padding: 0 16px 12px 0; }
 .fassignin { display: grid; grid-template-columns: 6px minmax(0, 1fr) auto; align-items: center; gap: 14px; padding-top: 12px; }
 .fassign .pqwhyd { margin: 8px 0 0 20px; }
+.fassignlist { display: grid; gap: 6px; }
+.fassignlist .fassign { margin: 0; }
+.fassignact { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; justify-content: flex-end; }
+.fassignact .narr-give { display: flex; gap: 6px; align-items: center; }
+.fassignact select { padding: 8px 10px; border-radius: 999px; border: 1px solid var(--line); background: var(--card); color: var(--ink); font: inherit; font-size: 13px; color-scheme: dark; max-width: 180px; }
+@media (max-width: 760px) {
+  .fassignin { grid-template-columns: 6px minmax(0, 1fr); }
+  .fassignin > .clear, .fassignin > .fassignact { grid-column: 2; justify-self: start; justify-content: flex-start; }
+}
 .pqmargin { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; margin-top: 8px; }
 .pqmargin input { width: 70px; }
 .pqtable td small { display: block; color: var(--ink3); font-size: 12px; }

@@ -2,7 +2,7 @@
  * Ash's own work: My Day (the load, timers, Focus, Do Ahead, the time log),
  * the VO Queue and recording mode, and Forgotten work.
  */
-import { type Slot, dayName, standing } from "../production.js";
+import { type QueueItem, type Slot, dayName, standing } from "../production.js";
 import { assignHref } from "./production.js";
 import { CHANNELS } from "../../catalog.js";
 import { type DayEnd, type DayLoad, type FocusPick, type Workday, type Forgotten, LOG_RANGES, type LogRange, type LoggedDay, MYDAY_GROUPS, TYPE_BY_ID, VO_WPM, WORK_TYPES, type WorkItem, type WorkType, aheadFor, batchType, channelEstimate, isBatch, isRequired, isVo, itemKey, readMinutes, remaining, typeEstimate, whyNow } from "../work.js";
@@ -12,9 +12,9 @@ import { PRIORITY, TASK_CATEGORY } from "../../tasks/parse.js";
 import type { UploadGap } from "../gaps.js";
 import { esc, safeHref } from "../html.js";
 import { scriptFor } from "../scriptindex.js";
-import type { Assignment, NarrationCounts } from "../../db/narration.js";
+import type { Assignment, NarrationCounts, Narrator } from "../../db/narration.js";
 import type { StoredRecord } from "../../db/records.js";
-import { narrationLine, reviewSection } from "./narration.js";
+import { narrationLine, narratorOptions, reviewSection } from "./narration.js";
 
 export interface TimerState {
   recordId: number | null;
@@ -459,6 +459,10 @@ export interface MyDayData {
   log?: { range: LogRange; days: LoggedDay[]; daysOff: string[] };
   /** Narration, counted: only what needs Ash shows (narrationLine). */
   narration?: NarrationCounts | null;
+  /** From the production plan: uploads past their recommended assign-by day, and narrator VOs with nobody on them that are due to be given out. */
+  toAssign?: QueueItem[];
+  /** The narrators, for giving a VO out from To assign. */
+  narrators?: Narrator[];
   /** Narrators' VOs submitted and waiting for Ash: their own To review section. */
   review?: Array<{ record: StoredRecord; a: Assignment }>;
 }
@@ -499,6 +503,41 @@ function dayBanner(d: MyDayData): string {
  * work, a timer on anything, "What should I do next?", and what to do ahead
  * once today's is done.
  */
+/**
+ * To assign: added to the day by itself. Each upload whose recommended
+ * assign-by day has come (Assign opens the form, filled in), and each
+ * narrator VO with nobody on it that's due to be given out (give it to a
+ * narrator, or keep it). Each goes once it's done; Why? says how its date
+ * was worked out.
+ */
+function assignSection(items: QueueItem[], narrators: Narrator[]): string {
+  if (!items.length) return "";
+  const back = "/my-day#assign";
+  const working = narrators.filter((n) => n.stage !== "inactive" && n.active);
+  const why = (reasons: string[]) => `<details class="pqwhyd"><summary>Why today?</summary><ul class="pqwhy">${reasons.map((r) => `<li>${esc(r)}</li>`).join("")}</ul></details>`;
+  const row = (q: QueueItem) => {
+    if (q.kind === "slot") {
+      return `<div class="pqrow fassign h-${q.health}" style="--ch:${channelColour(q.channel)}"><div class="fassignin"><i class="pqbar"></i>
+        <span class="pqwhat"><b>Assign ${esc(q.channel)}</b>${q.code ? ` <span class="pqcode">${esc(q.code)}</span>` : ""}<small>uploads ${esc(dayName(q.date))} · ${esc(standing(q))} · latest ${esc(dayName(q.latest))}${q.estimates.length ? " · estimate" : ""}</small></span>
+        <a class="clear" href="${assignHref(q)}">Assign it</a></div>${why(q.reasons)}</div>`;
+    }
+    return `<div class="pqrow fassign h-${q.health}" style="--ch:${channelColour(q.channel)}"><div class="fassignin"><i class="pqbar"></i>
+      <span class="pqwhat"><b>Give to a narrator:</b> <a href="/r/${q.id}#narration">${esc(q.title)}</a><small>${esc(q.channel)} · uploads ${esc(dayName(q.airDate))} · ${esc(standing(q))}</small></span>
+      <span class="fassignact">${
+        working.length
+          ? `<form method="post" action="/narration/video/${q.id}/assign" class="narr-give"><input type="hidden" name="back" value="${back}"><select name="narrator" aria-label="Give it to" required>${narratorOptions(working, null, "Give to…")}</select><button class="clear">Give</button></form>`
+          : `<a class="clear" href="/narration#narrators">Add a narrator</a>`
+      }<form method="post" action="/narration/video/${q.id}/owner"><input type="hidden" name="owner" value="personal"><input type="hidden" name="back" value="${back}"><button class="linkbtn" title="Make it yours: it goes in your VOs">I'll record it</button></form></span></div>${why(q.reasons)}</div>`;
+  };
+  const slots = items.filter((q) => q.kind === "slot").length, vos = items.length - slots;
+  return `<section class="panel" id="assign"><h2>To assign <span class="sub">— added by itself from the production plan: ${[
+    slots ? `${slots} upload${slots === 1 ? "" : "s"} to put a video on` : "",
+    vos ? `${vos} VO${vos === 1 ? "" : "s"} to give a narrator` : "",
+  ].filter(Boolean).join(" · ")}. Each goes once it's done.</span></h2>
+    <div class="fassignlist">${items.map(row).join("")}</div>
+  </section>`;
+}
+
 /** What should I do next, when it's an assignment: the upload, by when, and the Assign button. */
 function focusAssign(a: Slot): string {
   return `<div class="pqrow fassign h-${a.health}" style="--ch:${channelColour(a.channel)}"><div class="fassignin"><i class="pqbar"></i>
@@ -580,6 +619,7 @@ export function renderMyDay(shell: Shell, d: MyDayData): string {
     ${timerBar(d.running, back)}
     ${mydaySwitches(d.hidden ?? [])}
     ${narrationLine(d.narration)}
+    ${assignSection(d.toAssign ?? [], d.narrators ?? [])}
     ${reviewSection(d.review ?? [], d.now, "/my-day#review")}
     <div class="stats">${tiles}</div>
     ${focus}

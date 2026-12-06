@@ -3,7 +3,7 @@
  * recording mode, and Forgotten work.
  */
 import { productionView } from "../productiondata.js";
-import type { Slot } from "../production.js";
+import { type QueueItem, type Slot, assignDue } from "../production.js";
 import { LOG_RANGES, type LogRange, type LoggedEntry, MYDAY_GROUPS, dayLoads, doAhead, isRequired, isVo, logByDay, logDays, nextDays, projectBatches, remaining, repeatToday, shownTypes, typeOf, voQueue, whatNext, workdayOf } from "../work.js";
 import { ORG_TZ, dateIn, instantIn, shiftDate } from "../../parse/derive.js";
 import { type StoredRecord, getRecord, setStatus, setVoWorkDay } from "../../db/records.js";
@@ -15,7 +15,7 @@ import { titleOnDay } from "../page.js";
 import { repeatTask, setTaskStatus } from "../../db/tasks.js";
 import { openMyDayBatches } from "../../jobs/batches.js";
 import { loadWork, shell } from "../shell.js";
-import { narrationCounts, toReview } from "../../db/narration.js";
+import { listNarrators, narrationCounts, toReview } from "../../db/narration.js";
 import type { FastifyInstance } from "fastify";
 
 // ── My Day, timers, the VO Queue, recording mode, forgotten work ──────
@@ -56,10 +56,18 @@ const keepYear = { path: "/", sameSite: "lax" as const, httpOnly: true, maxAge: 
 const GROUP_KEY = /^(bits|reading)-\d{8}$/;
 const explodedGroups = (raw: string | undefined) => (raw ?? "").split(".").filter((k) => GROUP_KEY.test(k));
 
-/** The production queue's empty uploads, for What should I do next to weigh against the work (the same plan as the dashboard's). */
-async function assignSlots(now: Date): Promise<Slot[]> {
+/**
+ * What's to assign today, from the production plan (the dashboard's): each
+ * upload past its recommended assign-by day, and each narrator VO with nobody
+ * on it past the day it has to be given out. They're in My Day by themselves
+ * until they're done; What should I do next weighs the uploads against the work.
+ */
+async function toAssignNow(now: Date): Promise<{ slots: Slot[]; due: QueueItem[] }> {
   const v = await productionView(now).catch((err) => (console.error("[production] plan failed:", err), null));
-  return (v?.plan.queue ?? []).filter((q): q is Slot => q.kind === "slot");
+  const queue = v?.plan.queue ?? [];
+  const slots = queue.filter((q): q is Slot => q.kind === "slot");
+  const due = queue.filter((q) => (q.kind === "slot" ? assignDue(q) : q.issues.includes("Needs a narrator") && (q.health === "overdue" || q.health === "now")));
+  return { slots, due };
 }
 
 export function registerMyWork(app: FastifyInstance): void {
@@ -94,10 +102,12 @@ export function registerMyWork(app: FastifyInstance): void {
     const ended = hasDatabase ? await getDayEnd() : null;
     const workday = workdayOf(now, ended);
     const today = workday.day;
-    const [s, loaded, tracked, narration, review] = await Promise.all([
+    const [s, loaded, tracked, narration, review, assigning, narrators] = await Promise.all([
       shell("myday"), loadWork(now, { today, since: workday.startedAt }), hasDatabase ? minutesSince(workday.startedAt) : Promise.resolve(0),
       hasDatabase ? narrationCounts().catch(() => null) : Promise.resolve(null),
       hasDatabase ? toReview().catch((err) => (console.error("[my day] couldn't read the VOs to review:", err), [])) : Promise.resolve([]),
+      toAssignNow(now),
+      hasDatabase ? listNarrators().catch((err) => (console.error("[my day] couldn't read the narrators:", err), [])) : Promise.resolve([]),
     ]);
     const days = nextDays(7, now, today);
     const offs = new Set(s.daysOff ?? []);
@@ -122,7 +132,8 @@ export function registerMyWork(app: FastifyInstance): void {
         ahead: doAhead(work.items.filter((i) => !reviewing(i) && !(workday.carried && i.record?.batchNo && i.airDate && i.airDate > today)), now, 10, today),
         done: work.doneItems,
         loads: dayLoads(all, days, today), trackedToday: tracked, running: work.timer,
-        focus: asked ? whatNext(work.items, now, budget, today, await assignSlots(now)) : null, budget, asked,
+        focus: asked ? whatNext(work.items, now, budget, today, assigning.slots) : null, budget, asked,
+        toAssign: assigning.due, narrators,
         voLeft: { n: vos.length, minutes: vos.reduce((n, i) => n + remaining(i), 0) },
         hidden, exploded, narration, review: shown.has("narration") ? review : [],
         log: { range: logRange, days: await timeLog(logRange, workday.calendar, shown), daysOff: s.daysOff ?? [] },
