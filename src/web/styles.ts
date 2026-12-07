@@ -2716,6 +2716,35 @@ a.wbtn { text-decoration: none; }
 .tcwhat small { display: flex; align-items: center; gap: 6px; color: var(--ink3); font-size: 12px; }
 .tcwhat small i { width: 7px; height: 7px; border-radius: 50%; background: var(--ch); flex: none; }
 .tcwhat .tcwhy { display: block; color: var(--ink2); }
+.pqfilters { display: flex; gap: 6px; flex-wrap: wrap; }
+.pqchip { border: 1px solid var(--line); background: var(--card); color: var(--ink2); border-radius: 999px; padding: 7px 14px; font: inherit; font-size: 13px; font-weight: 600; cursor: pointer; }
+.pqchip span { color: var(--ink3); font-weight: 700; margin-left: 2px; }
+.pqchip:hover:not([disabled]) { color: var(--ink); border-color: var(--ink3); }
+.pqchip.on { background: var(--salmon); border-color: var(--salmon); color: #101012; }
+.pqchip.on span { color: #3A2A28; }
+.pqchip[disabled] { opacity: .45; cursor: default; }
+.pq:not([data-f="all"]) .pqrow { display: none; }
+.pq[data-f="script"] .pqrow[data-f~="script"], .pq[data-f="video"] .pqrow[data-f~="video"], .pq[data-f="narrator"] .pqrow[data-f~="narrator"],
+.pq[data-f="noscript"] .pqrow[data-f~="noscript"], .pq[data-f="late"] .pqrow[data-f~="late"] { display: block; }
+.pq:not([data-f="all"]):not([data-f="script"]) .pqfeatwrap { display: none; }
+.pq:not([data-f="all"]) .pqmore > summary { display: none; }
+.pqnone { display: none; }
+.pq.pqempty .pqnone { display: block; }
+.pqvideo { padding: 0 16px 10px 0; }
+.pqvin { display: grid; grid-template-columns: 6px minmax(0, 1fr) auto auto; align-items: center; gap: 14px; padding-top: 12px; }
+.pqvideo .pqwhyd { margin: 6px 0 0 20px; }
+.pqtitle:is(a):hover { text-decoration: underline; }
+.pqissue.ok { background: rgba(86,201,144,.16); color: #8FE3B6; }
+.pqedit { display: flex; gap: 6px; align-items: center; flex-wrap: wrap; }
+.pqedit input { width: 150px; padding: 8px 12px; border-radius: 999px; border: 1px solid var(--line); background: var(--sunk); color: var(--ink); font: inherit; font-size: 13px; color-scheme: dark; }
+.pqedit input:focus { outline: 0; border-color: var(--salmon); }
+.pqedit .clear { padding: 9px 16px; }
+@media (max-width: 760px) {
+  .pqvin { grid-template-columns: 6px minmax(0, 1fr); }
+  .pqvin > .pqwhen { grid-column: 2; text-align: left; }
+  .pqvin > .pqedit { grid-column: 2; }
+  .pqedit input { flex: 1 1 140px; width: auto; }
+}
 .pqsetup { background: var(--card); border-left: 4px solid var(--yellow); border-radius: 16px; padding: 11px 16px; color: var(--ink2); font-size: 13px; display: grid; gap: 4px; }
 .pqsetup b { color: var(--ink); }
 .pqsetup a { color: var(--salmon); font-weight: 700; }

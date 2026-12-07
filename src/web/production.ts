@@ -133,7 +133,32 @@ export interface Risk {
   reasons: string[];
 }
 
-export type QueueItem = Slot | Risk;
+/** A video whose VO is in and that needs an editor: Assign video. */
+export interface EditInput {
+  id: number;
+  channel: string;
+  title: string;
+  code: string | null;
+  airDate: string;
+  /** The day its VO was due (ET), else null. */
+  voDay: string | null;
+}
+
+export interface EditJob {
+  kind: "edit";
+  id: number;
+  channel: string;
+  title: string;
+  code: string | null;
+  airDate: string;
+  /** The editor's time is the VO buffer: from the VO's due day to the upload. The latest it can wait is a day into that. */
+  by: string;
+  buffer: number;
+  health: Health;
+  reasons: string[];
+}
+
+export type QueueItem = Slot | Risk | EditJob;
 
 export interface ChannelHealth {
   channel: string;
@@ -206,11 +231,12 @@ export function healthOf(today: string, latest: string, recommended: string, mar
 const HEALTH_ORDER: Record<Health, number> = { overdue: 0, now: 1, soon: 2, ok: 3 };
 export const worse = (a: Health, b: Health): Health => (HEALTH_ORDER[a] <= HEALTH_ORDER[b] ? a : b);
 
-/** Most urgent first: least buffer; then a video already scheduled before an empty upload; then fewer days lined up; then the sooner upload. */
+const KIND_ORDER: Record<QueueItem["kind"], number> = { risk: 0, edit: 1, slot: 2 };
+/** Most urgent first: least buffer; then a video already scheduled (at risk, then waiting for an editor) before an empty upload; then fewer days lined up; then the sooner upload. */
 export function byUrgency(a: QueueItem, b: QueueItem): number {
   return (
     a.buffer - b.buffer ||
-    (a.kind === b.kind ? 0 : a.kind === "risk" ? -1 : 1) ||
+    KIND_ORDER[a.kind] - KIND_ORDER[b.kind] ||
     (a.kind === "slot" && b.kind === "slot" ? a.covered - b.covered : 0) ||
     (a.kind === "slot" ? a.date : a.airDate).localeCompare(b.kind === "slot" ? b.date : b.airDate) ||
     a.channel.localeCompare(b.channel)
@@ -273,6 +299,24 @@ export function riskOf(r: RiskInput, today: string, margin: number, turnaround: 
 }
 
 /**
+ * A video whose VO is in: it goes to an editor straight away (the sooner,
+ * the more of the buffer they get), and at the latest a day after its VO was
+ * due, or the edit eats into the upload.
+ */
+export function editJob(e: EditInput, today: string): EditJob {
+  const voDay = e.voDay ?? shiftDate(e.airDate, -VO_BUFFER_DAYS);
+  const by = shiftDate(voDay, 1);
+  const buffer = daysBetween(today, by);
+  const health: Health = buffer < 0 ? "overdue" : "now";
+  const editDays = daysBetween(today, e.airDate);
+  const reasons = [
+    `Its VO is in. ${e.title} goes up ${dayName(e.airDate)} on ${e.channel}, so an editor has ${days(Math.max(0, editDays))} if it goes to one today.`,
+    buffer < 0 ? `It should have gone to an editor by ${dayName(by)}, ${days(-buffer)} ago: every day it waits comes off their time.` : `Give it out by ${dayName(by)} at the latest; the sooner, the more time they get.`,
+  ];
+  return { kind: "edit", id: e.id, channel: e.channel, title: e.title, code: e.code, airDate: e.airDate, by, buffer, health, reasons };
+}
+
+/**
  * The whole plan: every channel's empty uploads and videos at risk, most
  * urgent first, and how each channel stands.
  */
@@ -283,6 +327,8 @@ export function productionPlan(o: {
   risks?: RiskInput[];
   /** A day cleared from Nothing assigned: not expected after all. */
   skip?: (channel: string, date: string) => boolean;
+  /** Videos whose VO is in, waiting for an editor. */
+  edits?: EditInput[];
 }): ProductionPlan {
   const margin = marginOf(o.margin);
   const health: ChannelHealth[] = o.channels.map((c) => {
@@ -295,11 +341,12 @@ export function productionPlan(o: {
   });
   const turnaround = new Map(o.channels.map((c) => [c.channel, leadOf(c).narrator]));
   const risks = (o.risks ?? []).map((r) => riskOf(r, o.today, margin, turnaround.get(r.channel) ?? 0)).filter((r): r is Risk => r !== null);
-  for (const r of risks) {
+  const edits = (o.edits ?? []).map((e) => editJob(e, o.today));
+  for (const r of [...risks, ...edits]) {
     const h = health.find((c) => c.channel === r.channel);
     if (h) h.health = worse(h.health, r.health);
   }
-  const queue: QueueItem[] = [...health.flatMap((c) => c.slots.slice(0, QUEUE_PER_CHANNEL)), ...risks].sort(byUrgency);
+  const queue: QueueItem[] = [...health.flatMap((c) => c.slots.slice(0, QUEUE_PER_CHANNEL)), ...risks, ...edits].sort(byUrgency);
   const next = queue.find((q): q is Slot => q.kind === "slot") ?? null;
   health.sort((a, b) => HEALTH_ORDER[a.health] - HEALTH_ORDER[b.health] || (a.first?.buffer ?? Infinity) - (b.first?.buffer ?? Infinity) || a.covered - b.covered || a.channel.localeCompare(b.channel));
   const setup = {
@@ -319,6 +366,7 @@ export const assignDue = (s: Slot) => s.health === "overdue" || s.health === "no
 
 /** One line on where it stands: "2 days overdue", "assign today", "assign by Mon 12/8". */
 export function standing(x: QueueItem): string {
+  if (x.kind === "edit") return x.buffer < 0 ? `${days(-x.buffer)} overdue` : x.buffer === 0 ? "give it out today" : `give it out now · ${days(x.buffer)} left`;
   const verb = x.kind === "slot" ? "assign" : "sort";
   if (x.buffer < 0) return `${days(-x.buffer)} overdue`;
   if (x.health === "now") return x.buffer === 0 ? `${verb} today` : `${verb} now · ${days(x.buffer)} left`;
@@ -326,6 +374,25 @@ export function standing(x: QueueItem): string {
 }
 
 export const HEALTH_LABEL: Record<Health, string> = { overdue: "Overdue", now: "Assign now", soon: "Coming up", ok: "Healthy" };
+
+/** The queue's filters, and which an item falls under (a video at risk can be under more than one). */
+export const QUEUE_FILTERS = [
+  { id: "script", label: "Assign script" },
+  { id: "video", label: "Assign video" },
+  { id: "narrator", label: "Needs a narrator" },
+  { id: "noscript", label: "No script" },
+  { id: "late", label: "Narrator VO late" },
+] as const;
+export type QueueFilter = (typeof QUEUE_FILTERS)[number]["id"];
+export function filtersOf(q: QueueItem): QueueFilter[] {
+  if (q.kind === "slot") return ["script"];
+  if (q.kind === "edit") return ["video"];
+  return [
+    ...(q.issues.includes("Needs a narrator") ? (["narrator"] as const) : []),
+    ...(q.issues.includes("No script") ? (["noscript"] as const) : []),
+    ...(q.issues.includes("Narrator's VO is late") ? (["late"] as const) : []),
+  ];
+}
 
 // ── the coverage timeline ──────────────────────────────────────────────────
 

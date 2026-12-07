@@ -19,6 +19,14 @@ export interface Release {
 
 export const RELEASES: Release[] = [
   {
+    id: "2026-12-07-queue-filters",
+    title: "Queue filters, Assign script and Assign video",
+    changes: [
+      { text: "The production queue has filters: Assign script, Assign video, Needs a narrator, No script and Narrator VO late, each with a count. Next to assign is now called Assign script.", href: "/#queue" },
+      { text: "Assign video: once a VO is in (approved, or yours marked done), the video asks for an editor in the queue and in My Day's To assign. Type who's editing it and press Assign video; it leaves both.", href: "/my-day#assign" },
+    ],
+  },
+  {
     id: "2026-12-07-remove-narrator",
     title: "Remove a narrator",
     changes: [

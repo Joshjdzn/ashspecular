@@ -3,7 +3,7 @@
  * the VO Queue and recording mode, and Forgotten work.
  */
 import { type QueueItem, type Slot, dayName, standing } from "../production.js";
-import { assignHref } from "./production.js";
+import { assignHref, assignVideoForm } from "./production.js";
 import { CHANNELS } from "../../catalog.js";
 import { type DayEnd, type DayLoad, type FocusPick, type Workday, type Forgotten, LOG_RANGES, type LogRange, type LoggedDay, MYDAY_GROUPS, TYPE_BY_ID, VO_WPM, WORK_TYPES, type WorkItem, type WorkType, aheadFor, batchType, channelEstimate, isBatch, isRequired, isVo, itemKey, readMinutes, remaining, typeEstimate, whyNow } from "../work.js";
 import { ORG_TZ, dateIn, instantIn, usDate } from "../../parse/derive.js";
@@ -463,6 +463,8 @@ export interface MyDayData {
   toAssign?: QueueItem[];
   /** The narrators, for giving a VO out from To assign. */
   narrators?: Narrator[];
+  /** Editors used before, offered in Assign video. */
+  editors?: string[];
   /** Narrators' VOs submitted and waiting for Ash: their own To review section. */
   review?: Array<{ record: StoredRecord; a: Assignment }>;
 }
@@ -510,15 +512,20 @@ function dayBanner(d: MyDayData): string {
  * narrator, or keep it). Each goes once it's done; Why? says how its date
  * was worked out.
  */
-function assignSection(items: QueueItem[], narrators: Narrator[]): string {
+function assignSection(items: QueueItem[], narrators: Narrator[], editors: string[]): string {
   if (!items.length) return "";
   const back = "/my-day#assign";
   const working = narrators.filter((n) => n.stage !== "inactive" && n.active);
   const why = (reasons: string[]) => `<details class="pqwhyd"><summary>Why today?</summary><ul class="pqwhy">${reasons.map((r) => `<li>${esc(r)}</li>`).join("")}</ul></details>`;
   const row = (q: QueueItem) => {
+    if (q.kind === "edit") {
+      return `<div class="pqrow fassign h-${q.health}" style="--ch:${channelColour(q.channel)}"><div class="fassignin"><i class="pqbar"></i>
+        <span class="pqwhat"><b>Assign video:</b> <a href="/r/${q.id}">${esc(q.title)}</a><small>${esc(q.channel)} · VO in · uploads ${esc(dayName(q.airDate))} · ${esc(standing(q))}</small></span>
+        <span class="fassignact">${assignVideoForm(q.id, editors, back)}</span></div>${why(q.reasons)}</div>`;
+    }
     if (q.kind === "slot") {
       return `<div class="pqrow fassign h-${q.health}" style="--ch:${channelColour(q.channel)}"><div class="fassignin"><i class="pqbar"></i>
-        <span class="pqwhat"><b>Assign ${esc(q.channel)}</b>${q.code ? ` <span class="pqcode">${esc(q.code)}</span>` : ""}<small>uploads ${esc(dayName(q.date))} · ${esc(standing(q))} · latest ${esc(dayName(q.latest))}${q.estimates.length ? " · estimate" : ""}</small></span>
+        <span class="pqwhat"><b>Assign script: ${esc(q.channel)}</b>${q.code ? ` <span class="pqcode">${esc(q.code)}</span>` : ""}<small>uploads ${esc(dayName(q.date))} · ${esc(standing(q))} · latest ${esc(dayName(q.latest))}${q.estimates.length ? " · estimate" : ""}</small></span>
         <a class="clear" href="${assignHref(q)}">Assign it</a></div>${why(q.reasons)}</div>`;
     }
     return `<div class="pqrow fassign h-${q.health}" style="--ch:${channelColour(q.channel)}"><div class="fassignin"><i class="pqbar"></i>
@@ -529,9 +536,10 @@ function assignSection(items: QueueItem[], narrators: Narrator[]): string {
           : `<a class="clear" href="/narration#narrators">Add a narrator</a>`
       }<form method="post" action="/narration/video/${q.id}/owner"><input type="hidden" name="owner" value="personal"><input type="hidden" name="back" value="${back}"><button class="linkbtn" title="Make it yours: it goes in your VOs">I'll record it</button></form></span></div>${why(q.reasons)}</div>`;
   };
-  const slots = items.filter((q) => q.kind === "slot").length, vos = items.length - slots;
+  const slots = items.filter((q) => q.kind === "slot").length, edits = items.filter((q) => q.kind === "edit").length, vos = items.length - slots - edits;
   return `<section class="panel" id="assign"><h2>To assign <span class="sub">— added by itself from the production plan: ${[
-    slots ? `${slots} upload${slots === 1 ? "" : "s"} to put a video on` : "",
+    slots ? `${slots} script${slots === 1 ? "" : "s"} to assign` : "",
+    edits ? `${edits} video${edits === 1 ? "" : "s"} to give an editor` : "",
     vos ? `${vos} VO${vos === 1 ? "" : "s"} to give a narrator` : "",
   ].filter(Boolean).join(" · ")}. Each goes once it's done.</span></h2>
     <div class="fassignlist">${items.map(row).join("")}</div>
@@ -619,7 +627,7 @@ export function renderMyDay(shell: Shell, d: MyDayData): string {
     ${timerBar(d.running, back)}
     ${mydaySwitches(d.hidden ?? [])}
     ${narrationLine(d.narration)}
-    ${assignSection(d.toAssign ?? [], d.narrators ?? [])}
+    ${assignSection(d.toAssign ?? [], d.narrators ?? [], d.editors ?? [])}
     ${reviewSection(d.review ?? [], d.now, "/my-day#review")}
     <div class="stats">${tiles}</div>
     ${focus}

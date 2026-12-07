@@ -55,3 +55,39 @@ export async function assignFromBoard(a: BoardAssignment, by = "board"): Promise
   const record = derive(extraction, raw);
   return saveRecord(record, { messageId: `board:${randomUUID()}`, channelId: "board", guildId: null, author: by, url: "", raw, parsedBy: "board" });
 }
+
+/**
+ * Videos whose VO is in and that need an editor: done (the VO recorded, or a
+ * narrator's approved), not uploaded, not paused, with nobody editing them
+ * yet. Only VOs finished since editors were tracked (migration 060): older
+ * ones were handed out in Discord.
+ */
+export async function videosToEdit(since: string): Promise<Array<{ id: number; channel: string; title: string; code: string | null; airDate: string; voDue: Date | null }>> {
+  const { rows } = await pool.query(
+    `SELECT r.id, r.channel, COALESCE(r.title, r.code, 'Untitled') AS title, r.code, to_char(r.air_date, 'YYYY-MM-DD') AS air, r.vo_due
+       FROM records r
+      WHERE r.status = 'done' AND r.uploaded_at IS NULL AND r.paused_at IS NULL AND r.batch_no IS NULL AND r.kind <> 'review'
+        AND r.channel IS NOT NULL AND r.air_date >= $1::date
+        AND r.done_at >= COALESCE((SELECT value::timestamptz FROM app_settings WHERE key = 'edit_tracking_since'), now())
+        AND NOT EXISTS (SELECT 1 FROM edit_assignments e WHERE e.record_id = r.id)
+      ORDER BY r.air_date, r.id`,
+    [since],
+  );
+  return rows.map((r) => ({ id: Number(r.id), channel: String(r.channel), title: String(r.title), code: r.code ?? null, airDate: String(r.air), voDue: r.vo_due ?? null }));
+}
+
+/** Give a video to an editor (Assign video). Again replaces who has it. */
+export async function assignEditor(recordId: number, editor: string, note = ""): Promise<boolean> {
+  const { rowCount } = await pool.query(
+    `INSERT INTO edit_assignments (record_id, editor, note) SELECT id, $2, $3 FROM records WHERE id = $1
+     ON CONFLICT (record_id) DO UPDATE SET editor = EXCLUDED.editor, note = EXCLUDED.note, assigned_at = now()`,
+    [recordId, editor.slice(0, 80), note.slice(0, 500)],
+  );
+  return Boolean(rowCount);
+}
+
+/** Who's edited lately, most recent first: the Assign video box suggests them. */
+export async function knownEditors(limit = 20): Promise<string[]> {
+  const { rows } = await pool.query("SELECT editor FROM edit_assignments GROUP BY editor ORDER BY max(assigned_at) DESC LIMIT $1", [limit]);
+  return rows.map((r) => String(r.editor));
+}

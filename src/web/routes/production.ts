@@ -5,9 +5,9 @@
  */
 import type { FastifyInstance } from "fastify";
 import { CHANNELS } from "../../catalog.js";
-import { assignFromBoard, saveAssignMargin } from "../../db/production.js";
+import { assignEditor, assignFromBoard, saveAssignMargin } from "../../db/production.js";
 import { safeUrl } from "../html.js";
-import { formText, safeDate } from "../http.js";
+import { formId, formText, localPath, safeDate } from "../http.js";
 import { forgetGaps, shell } from "../shell.js";
 import { checkTitle, productionView } from "../productiondata.js";
 import { renderAssign, renderProduction, titleResults } from "../pages/production.js";
@@ -27,6 +27,15 @@ export function registerProduction(app: FastifyInstance): void {
     const channel = CHANNELS.find((c) => c.name === formText(request.query.channel))?.name ?? null;
     const found = q ? await checkTitle(q, channel).catch((err) => (console.error("[titlecheck] failed:", err), null)) : null;
     return reply.type("text/html").send(found ? titleResults(q, found.matches, found.checked) : q ? `<p class="tcverdict">The check couldn't run just now. Try again in a moment.</p>` : "");
+  });
+
+  // Assign video: the video whose VO is in goes to an editor; it leaves the queue and To assign.
+  app.post<{ Params: { id: string }; Body: { editor?: string; back?: string } }>("/assign-video/:id", async (request, reply) => {
+    const id = formId(request.params.id);
+    const editor = formText(request.body?.editor).slice(0, 80);
+    const back = localPath(request.body?.back, "/#queue");
+    if (id && editor) await assignEditor(id, editor);
+    return reply.redirect(back);
   });
 
   app.post<{ Body: { margin?: string } }>("/production/margin", async (request, reply) => {

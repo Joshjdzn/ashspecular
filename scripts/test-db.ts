@@ -1132,8 +1132,8 @@ const { CHANNELS: CHANNELS_E2E } = await import("../src/catalog.js");
   const lead = 6 + b1.lead.narrator + leadFor("Specular Battles");
   t("Production queue: an empty upload is worked back to its latest safe and recommended assign-by days; a missing narrator turnaround is assumed, not 0", [b1.first?.date, b1.first?.latest, b1.first?.lead.total, b1.last! >= lined, b1.lead.narratorAssumed, b1.lead.narrator >= 3], [shiftDate(b1.last!, 4), shiftDate(b1.last!, 4 - lead), lead, true, true, true]);
   const dash = await app.inject({ method: "GET", url: "/", headers: { cookie } });
-  t("…on the dashboard: the queue with the next to assign as a card, its Assign button, the coverage timeline with today marked", [
-    dash.body.includes('aria-label="Production queue"'), dash.body.includes("Next to assign"), /href="\/assign\?channel=/.test(dash.body), dash.body.includes('id="coverage"'), dash.body.includes("cc s-assigned"), dash.body.includes(" today"),
+  t("…on the dashboard: the queue with the next script to assign as a card, its Assign button, the coverage timeline with today marked", [
+    dash.body.includes('aria-label="Production queue"'), dash.body.includes("Assign script"), /href="\/assign\?channel=/.test(dash.body), dash.body.includes('id="coverage"'), dash.body.includes("cc s-assigned"), dash.body.includes(" today"),
   ], [true, true, true, true, true, true]);
   const prod = await app.inject({ method: "GET", url: "/production", headers: { cookie } });
   t("…/production: every channel's lead time, the reasons, and the margin; prep not set is marked as the default estimate", [prod.statusCode, prod.body.includes("Specular Battles"), prod.body.includes("How it's worked out"), prod.body.includes('name="margin"'), prod.body.includes("Some lead times are estimates."), prod.body.includes("prep 2 (default)")], [200, true, true, true, true, true]);
@@ -1173,7 +1173,7 @@ const { CHANNELS: CHANNELS_E2E } = await import("../src/catalog.js");
   const dueSlot = planNow.queue.find((q) => q.kind === "slot" && assignDue(q));
   const md = await app.inject({ method: "GET", url: "/my-day", headers: { cookie } });
   t("My Day's To assign: a narrator VO with nobody on it, past the day it had to be given out, is there with Give (or Add a narrator, with none) and I'll record it; a due upload has Assign it", [
-    md.body.includes('id="assign"'), md.body.includes(`action="/narration/video/${goku}/assign"`) || md.body.includes('href="/narration#narrators">Add a narrator'), md.body.includes(`action="/narration/video/${goku}/owner"`), dueSlot ? md.body.includes(`Assign ${dueSlot.channel}`) : true,
+    md.body.includes('id="assign"'), md.body.includes(`action="/narration/video/${goku}/assign"`) || md.body.includes('href="/narration#narrators">Add a narrator'), md.body.includes(`action="/narration/video/${goku}/owner"`), dueSlot ? md.body.includes(`Assign script: ${dueSlot.channel}`) : true,
   ], [true, true, true, true]);
   await post(`/narration/video/${goku}/owner`, { owner: "personal", back: "/my-day#assign" });
   const md2 = await app.inject({ method: "GET", url: "/my-day", headers: { cookie } });
@@ -1194,6 +1194,22 @@ const { CHANNELS: CHANNELS_E2E } = await import("../src/catalog.js");
   t("Title check: as you type it answers with what's close (the board's own videos included); the dashboard's search bar works without scripts too", [
     tc.statusCode, tc.body.includes("What If Thanos Fought Darkseid?"), tcDash.body.includes('id="titlecheck"'), tcDash.body.includes("Too close to something already made"), (await app.inject({ method: "GET", url: "/titlecheck?q=", headers: { cookie } })).body,
   ], [200, true, true, true, ""]);
+  // Assign video: once a VO's in, the video asks for an editor, in the queue and My Day, until it has one.
+  const { setStatus } = await import("../src/db/records.js");
+  const thanos = Number((await pool.query("SELECT id FROM records WHERE code = 'PQ-2'")).rows[0].id);
+  await setStatus(thanos, "done");
+  const dashVo = await app.inject({ method: "GET", url: "/", headers: { cookie } });
+  const mdVo = await app.inject({ method: "GET", url: "/my-day", headers: { cookie } });
+  t("Assign video: a video whose VO is in is in the queue (filed under Assign video) and in My Day's To assign, with an editor box", [
+    (await productionView())!.plan.queue.some((q) => q.kind === "edit" && q.id === thanos), dashVo.body.includes(`action="/assign-video/${thanos}"`), dashVo.body.includes('data-pick="video"'), dashVo.body.includes("Assign script"), mdVo.body.includes(`action="/assign-video/${thanos}"`),
+  ], [true, true, true, true, true]);
+  const gave = await post(`/assign-video/${thanos}`, { editor: "Rohan", back: "/my-day#assign" });
+  const mdVo2 = await app.inject({ method: "GET", url: "/my-day", headers: { cookie } });
+  t("…given to an editor, it leaves both, and the editor is offered next time", [gave.location, mdVo2.body.includes(`action="/assign-video/${thanos}"`), (await productionView())!.editors], ["/my-day#assign", false, ["Rohan"]]);
+  await pool.query("UPDATE records SET done_at = '2000-01-01' WHERE id = $1", [thanos]);
+  await pool.query("DELETE FROM edit_assignments WHERE record_id = $1", [thanos]);
+  t("…a VO finished before editors were tracked never asks (it went out in Discord)", (await productionView())!.plan.queue.some((q) => q.kind === "edit" && q.id === thanos), false);
+  await setStatus(thanos, "open");
   t("every page opens with the production queue", await crawl(), []);
 }
 

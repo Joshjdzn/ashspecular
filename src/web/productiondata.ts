@@ -10,7 +10,7 @@ import { type StoredRecord, boardTitles, calendarRange, usedCodes } from "../db/
 import { listUploads } from "../jobs/youtube.js";
 import { type TitleMatch, type TitleRef, similarTitles } from "./titlecheck.js";
 import { listChannelNarration, listNarrators } from "../db/narration.js";
-import { getAssignMargin } from "../db/production.js";
+import { getAssignMargin, knownEditors, videosToEdit } from "../db/production.js";
 import { minutesSpent } from "../db/timers.js";
 import { hasDatabase } from "../config.js";
 import { dayOf } from "./cadence.js";
@@ -39,6 +39,8 @@ export interface ProductionView {
   from: string;
   to: string;
   timeline: TimelineRow[];
+  /** Editors used before, offered in Assign video. */
+  editors: string[];
 }
 
 const STARTED_STATES = new Set(["recording", "submitted", "revisions", "approved"]);
@@ -48,13 +50,15 @@ export async function productionView(now: Date = new Date()): Promise<Production
   const today = dateIn(ORG_TZ, now);
   const from = shiftDate(today, -TIMELINE_BACK_DAYS);
   const to = shiftDate(today, TIMELINE_AHEAD_DAYS);
-  const [inputs, narration, narrators, margin, entries, codes] = await Promise.all([
+  const [inputs, narration, narrators, margin, entries, codes, toEdit, editors] = await Promise.all([
     gapInputs(),
     listChannelNarration().catch(() => new Map()),
     listNarrators().catch(() => []),
     getAssignMargin().catch((err) => { console.error("[production] reading the margin failed:", err); return undefined; }),
     calendarRange(from, shiftDate(today, RISK_AHEAD_DAYS), "posting", ORG_TZ, { batches: false }).catch((err) => { console.error("[production] reading the schedule failed:", err); return []; }),
     usedCodes().catch(() => []),
+    videosToEdit(shiftDate(today, -TIMELINE_BACK_DAYS)).catch((err) => (console.error("[production] reading videos to edit failed:", err), [])),
+    knownEditors().catch(() => []),
   ]);
   const byId = new Map(narrators.map((n) => [n.id, n]));
   // A turnaround that isn't set is assumed to be the longest any working narrator has (else the fallback): never shorter than what's known.
@@ -88,6 +92,8 @@ export async function productionView(now: Date = new Date()): Promise<Production
     margin: margin ?? Number.NaN,
     risks,
     skip: (channel, date) => inputs.dismissed.has(`${channel}|${date}`),
+    // Videos whose VO is in, on channels the plan follows (a paused channel's wait).
+    edits: toEdit.filter((e) => planned.has(e.channel)).map((e) => ({ ...e, voDay: e.voDue ? dayOf(e.voDue) : null })),
   });
   // The video # each empty upload would get, counted in the order they come up.
   const slots = plan.channels.flatMap((c) => c.slots);
@@ -116,7 +122,7 @@ export async function productionView(now: Date = new Date()): Promise<Production
     }
     return { channel: c, cells: coverageCells(from, to, videos, c.slots.filter((s: Slot) => s.date <= to)) };
   });
-  return { plan, from, to, timeline };
+  return { plan, from, to, timeline, editors };
 }
 
 /**

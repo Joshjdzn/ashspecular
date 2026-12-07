@@ -373,7 +373,7 @@ export function whatNext(items: WorkItem[], now: Date, budget: number | null, to
   const first = assign && (!required.length || assignUrgency(assign, now) >= urgency(required[0]!, now, today)) ? assign : undefined;
   const pick = pickWork(open, required, now, budget, today);
   if (!first) return pick;
-  const lead = `Assign ${first.channel.replace(/^Specular /, "")}'s next upload first (${first.buffer < 0 ? `${-first.buffer}d overdue` : first.buffer === 0 ? "last safe day" : `${first.buffer}d left`})`;
+  const lead = `Assign ${first.channel.replace(/^Specular /, "")}'s next script first (${first.buffer < 0 ? `${-first.buffer}d overdue` : first.buffer === 0 ? "last safe day" : `${first.buffer}d left`})`;
   if (!budget || !pick) return { items: [], minutes: 0, reason: lead, ahead: false, assign: first };
   return { ...pick, reason: `${lead}, then: ${pick.reason}`, assign: first };
 }

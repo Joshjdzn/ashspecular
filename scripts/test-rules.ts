@@ -73,7 +73,7 @@ import { channelGaps, uploadGaps } from "../src/web/gaps.js";
 import { type TitleRef, similarTitles, titleSimilarity } from "../src/web/titlecheck.js";
 import { titleResults } from "../src/web/pages/production.js";
 import { TURNAROUND_BOUNDS } from "../src/narration/rules.js";
-import { MARGIN_BOUNDS, QUEUE_PER_CHANNEL, type Slot, coverageCells, leadOf, marginOf, productionPlan, standing, videoState } from "../src/web/production.js";
+import { MARGIN_BOUNDS, QUEUE_FILTERS, QUEUE_PER_CHANNEL, type Slot, editJob, filtersOf, coverageCells, leadOf, marginOf, productionPlan, standing, videoState } from "../src/web/production.js";
 import { DEFAULT_ESTIMATES as ESTIMATE_MIN, setEstimates, typeEstimate, channelEstimate, taskCategoryEstimate, dayLoads, doAhead, forgottenWork, projectBatches, toItem, typeOf, voQueue, whatNext, readMinutes } from "../src/web/work.js";
 import { renderForgotten, renderMyDay, renderRecording, renderVoQueue } from "../src/web/pages/mywork.js";
 import { fmtMin } from "../src/web/page.js";
@@ -1721,7 +1721,7 @@ t("…everything due done: from Do ahead", [aheadOnly.ahead, aheadOnly.items[0]!
   const slotsOf = (last: string) => productionPlan({ today: wToday, margin: 2, channels: [{ channel: "Specular Anime", every: 4, days: [last], prep: 2, prepSet: true, narration: { delegated: false, narrator: null, turnaround: null } }] }).queue.filter((q): q is Slot => q.kind === "slot");
   const overdue = slotsOf("2026-09-25"), dueNow = slotsOf("2026-10-02"), fine = slotsOf("2026-10-30");
   const withOverdue = whatNext(wItems, wNow, null, wToday, overdue)!;
-  t("What should I do next weighs the production queue on the same clock: an assignment 6 days past its latest day outranks a VO a day late", [withOverdue.assign?.date, withOverdue.items.length, withOverdue.reason.startsWith("Assign Anime's next upload first")], ["2026-09-29", 0, true]);
+  t("What should I do next weighs the production queue on the same clock: an assignment 6 days past its latest day outranks a VO a day late", [withOverdue.assign?.date, withOverdue.items.length, withOverdue.reason.startsWith("Assign Anime's next script first")], ["2026-09-29", 0, true]);
   t("…one due now but not yet at its latest day waits behind the late VO", [whatNext(wItems, wNow, null, wToday, dueNow)!.assign, whatNext(wItems, wNow, null, wToday, dueNow)!.items[0]!.id, dueNow[0]!.health], [undefined, 201, "now"]);
   t("…with nothing due, a due-now assignment leads; a healthy one never does", [whatNext([toItem(aheadVo)!], wNow, null, wToday, dueNow)!.assign?.date, whatNext([toItem(aheadVo)!], wNow, null, wToday, fine)!.assign], ["2026-10-06", undefined]);
   const budgeted = whatNext(wItems, wNow, 30, wToday, overdue)!;
@@ -2234,6 +2234,13 @@ section("Production plan: which upload needs a video first, and why");
   t("videos at risk join the queue on the same clock: a late narrator VO, a missing script, a VO with nobody on it", rk.queue.slice(0, 3).map((q) => [q.kind, q.kind === "risk" ? q.issues : q.channel, q.buffer, q.health]), [["risk", ["Narrator's VO is late"], -2, "overdue"], ["risk", ["No script"], 2, "now"], ["risk", ["Needs a narrator"], 4, "soon"]]);
   t("…a video with nothing wrong isn't one; the next to assign is still the top empty upload; channels least healthy first", [rk.queue.some((q) => q.kind === "risk" && q.id === 4), rk.next!.channel, rk.channels.map((c) => [c.channel, c.health])], [false, "Alpha", [["Zeta", "overdue"], ["Alpha", "now"]]]);
   t("where it stands, in a few words", [standing(st.queue[0]!), standing(st.channels[1]!.first!), standing(st.channels[2]!.first!), standing(rk.queue[1]!)], ["6 days overdue", "assign now · 1 day left", "assign by Sat 10/24", "sort now · 2 days left"]);
+  const ej = editJob({ id: 5, channel: "Specular Anime", title: "Done VO", code: null, airDate: "2026-10-08", voDay: "2026-10-02" }, "2026-09-30");
+  const ejLate = editJob({ id: 6, channel: "Specular Anime", title: "Late edit", code: null, airDate: "2026-10-04", voDay: "2026-09-28" }, "2026-09-30");
+  t("Assign video: a video whose VO is in goes to an editor now, at the latest a day after its VO was due", [[ej.by, ej.buffer, ej.health, standing(ej)], [ejLate.by, ejLate.health, standing(ejLate)]], [["2026-10-03", 3, "now", "give it out now · 3 days left"], ["2026-09-29", "overdue", "1 day overdue"]]);
+  const withEdits = pp({ channels: [ch("Specular Anime", 4, ["2026-10-30"])], edits: [{ id: 5, channel: "Specular Anime", title: "Done VO", code: null, airDate: "2026-10-08", voDay: "2026-10-02" }] });
+  t("…it joins the queue on the same clock, and each item says which filters it's under", [withEdits.queue[0]!.kind, withEdits.queue.map((q) => filtersOf(q).join("+")), filtersOf(rk.queue[0]!), QUEUE_FILTERS.map((f) => f.label)], [
+    "edit", ["video", "script", "script", "script"], ["late"], ["Assign script", "Assign video", "Needs a narrator", "No script", "Narrator VO late"],
+  ]);
   t("the margin: within its bounds, else its default", [marginOf("5"), marginOf("99"), marginOf("x"), marginOf(0)], [5, MARGIN_BOUNDS.fallback, MARGIN_BOUNDS.fallback, 0]);
   t("…a margin of 0 makes the recommended day the latest day", pp({ channels: [ch("A", 4, ["2026-10-30"])], margin: 0 }).next!.recommended, "2026-10-26");
   t("a delegated channel whose narrator has no turnaround set: assumed (the longest any narrator has, else the fallback), never 0; a personal channel ignores it", [

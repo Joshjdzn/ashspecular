@@ -382,7 +382,7 @@ function colourSettings(rows: ColourRow[], saved: string, error: string, newColo
     <h2>Channels <span class="sub">— rename or recolour any channel: click a name to change it. A new name is used everywhere on the board straight away,
       past videos included, and a Discord message that still uses the old one finds it. It doesn't have to match the
       YouTube channel's own name. Bits and Reading wear their YouTube avatars' colours unless you pick one. A long-form channel's
-      <b>Uploads</b> sets how often it posts: Nothing assigned, Next to assign, Uploads' pace and Future reset all go by it, and
+      <b>Uploads</b> sets how often it posts: Nothing assigned, the production queue, Uploads' pace and Future reset all go by it, and
       changing it moves the channel's upcoming uploads to the new spacing, their VO and script deadlines with them (with Undo). A Stories channel's
       <b>Narration</b> says who records its VOs: Delegated ones leave My Day for the <a href="/narration">Narration</a> page (any you've started stay yours). A Shorts channel's
       <b>Uploads a day</b> is the size of its daily batch, from today's on.</span></h2>

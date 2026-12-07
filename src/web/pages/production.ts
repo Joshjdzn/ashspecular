@@ -14,7 +14,7 @@ import { daysBetween } from "../cadence.js";
 import { LEAD_BOUNDS } from "../targets.js";
 import { TURNAROUND_BOUNDS } from "../../narration/rules.js";
 import {
-  CELL_LABEL, CELL_STATES, HEALTH_LABEL, MARGIN_BOUNDS, type Health, type Lead, type QueueItem, type Risk, type Slot, dayName, standing,
+  CELL_LABEL, CELL_STATES, type EditJob, HEALTH_LABEL, MARGIN_BOUNDS, QUEUE_FILTERS, type QueueFilter, filtersOf, type Health, type Lead, type QueueItem, type Risk, type Slot, dayName, standing,
 } from "../production.js";
 import type { ProductionView, TimelineRow } from "../productiondata.js";
 
@@ -54,9 +54,11 @@ export function attentionLine(v: ProductionView): string {
   const q = v.plan.queue;
   const due = q.filter((x): x is Slot => x.kind === "slot" && (x.health === "overdue" || x.health === "now"));
   const risky = q.filter((x): x is Risk => x.kind === "risk" && (x.health === "overdue" || x.health === "now"));
+  const edits = q.filter((x): x is EditJob => x.kind === "edit");
   const names = (xs: QueueItem[]) => [...new Set(xs.map((x) => short(x.channel)))].join(", ");
   const parts = [
-    due.length ? `<b>${due.length} upload${due.length === 1 ? "" : "s"} to assign now</b> (${esc(names(due))})` : "",
+    due.length ? `<b>${due.length} script${due.length === 1 ? "" : "s"} to assign now</b> (${esc(names(due))})` : "",
+    edits.length ? `<b>${edits.length} video${edits.length === 1 ? "" : "s"} to give an editor</b> (${esc(names(edits))})` : "",
     risky.length ? `<b>${risky.length} video${risky.length === 1 ? "" : "s"} at risk</b> (${esc(names(risky))})` : "",
   ].filter(Boolean);
   return parts.length ? parts.join(" · ") : v.plan.next ? `Nothing needs you yet. Next: ${esc(short(v.plan.next.channel))} by ${esc(dayName(v.plan.next.recommended))}.` : "Nothing to assign: every channel's uploads are lined up.";
@@ -68,7 +70,7 @@ function featured(s: Slot, today: string, margin: number): string {
   const fact = (dt: string, dd: string, sub = "") => `<div><dt>${esc(dt)}</dt><dd>${dd}${sub ? `<small>${esc(sub)}</small>` : ""}</dd></div>`;
   const buffer = s.buffer < 0 ? `<span class="neg">${esc(days(-s.buffer))} over</span>` : esc(days(s.buffer));
   return `<article class="pqfeat h-${s.health}" style="--ch:${channelColour(s.channel)}">
-    <div class="pqtop"><span class="pqlbl">Next to assign</span>${pill(s.health)}</div>
+    <div class="pqtop"><span class="pqlbl">Assign script</span>${pill(s.health)}</div>
     <a class="pqch" href="${chanHref(s.channel)}" title="Open ${esc(s.channel)}"><i></i>${esc(s.channel)}</a>
     <p class="pqline">${s.code ? `<b>${esc(s.code)}</b> · ` : ""}uploads <b>${esc(dayName(s.date))}</b> · ${esc(inText(s.inDays))}${s.needsNarrator ? ` · <span class="pqwarn">no narrator confirmed</span>` : ""}</p>
     <dl class="pqfacts">
@@ -80,7 +82,7 @@ function featured(s: Slot, today: string, margin: number): string {
       ${fact("Cadence", `every ${esc(days(s.every))}`)}
     </dl>
     <div class="pqacts">
-      <a class="clear" href="${assignHref(s)}">Assign ${s.code ? esc(s.code) : "it"}</a>
+      <a class="clear" href="${assignHref(s)}">Assign script${s.code ? ` · ${esc(s.code)}` : ""}</a>
       <a class="clear secondary" href="${chanHref(s.channel)}">Open ${esc(short(s.channel))}</a>
       <a class="clear secondary" href="/day/${s.date}">Open ${esc(usDate(s.date).replace(/\/\d{4}$/, ""))}</a>
     </div>
@@ -88,20 +90,41 @@ function featured(s: Slot, today: string, margin: number): string {
   </article>`;
 }
 
+/**
+ * Assign video: who's editing it, typed (with the editors used before
+ * offered), and the button. A form, so it works without scripts.
+ */
+export function assignVideoForm(id: number, editors: string[], back: string): string {
+  const list = `ed-${id}`;
+  return `<form method="post" action="/assign-video/${id}" class="pqedit"><input type="hidden" name="back" value="${esc(back)}">
+    <input type="text" name="editor" required maxlength="80" placeholder="Editor" list="${list}" aria-label="Who's editing it" autocomplete="off">
+    <datalist id="${list}">${editors.map((e) => `<option value="${esc(e)}">`).join("")}</datalist>
+    <button class="clear">Assign video</button></form>`;
+}
+
 /** One queue item as a row: what, when, how it stands; open it for why, and what to do. */
-function queueRow(x: QueueItem): string {
+function queueRow(x: QueueItem, editors: string[]): string {
+  const f = `data-f="${filtersOf(x).join(" ")}"`;
+  if (x.kind === "edit") {
+    return `<div class="pqrow pqvideo h-${x.health}" ${f} style="--ch:${channelColour(x.channel)}"><div class="pqvin">
+        <i class="pqbar"></i>
+        <span class="pqwhat"><b>${esc(short(x.channel))}</b> <a class="pqtitle" href="/r/${x.id}">${esc(x.title)}</a><small><span class="pqissue ok">VO in</span> uploads ${esc(dayName(x.airDate))}</small></span>
+        <span class="pqwhen"><b>${esc(standing(x))}</b><small>by ${esc(dayName(x.by))}</small></span>
+        ${assignVideoForm(x.id, editors, "/#queue")}
+      </div><details class="pqwhyd"><summary>Why now?</summary>${whyList(x.reasons)}</details></div>`;
+  }
   if (x.kind === "slot") {
-    return `<details class="pqrow h-${x.health}" style="--ch:${channelColour(x.channel)}"><summary>
+    return `<details class="pqrow h-${x.health}" ${f} style="--ch:${channelColour(x.channel)}"><summary>
         <i class="pqbar"></i>
         <span class="pqwhat"><b>${esc(short(x.channel))}</b>${x.code ? ` <span class="pqcode">${esc(x.code)}</span>` : ""}<small>uploads ${esc(dayName(x.date))} · ${esc(inText(x.inDays))}</small></span>
         <span class="pqwhen"><b>${esc(standing(x))}</b><small>latest ${esc(dayName(x.latest))}${x.estimates.length ? " · estimate" : ""}</small></span>
         ${pill(x.health)}
       </summary>
       <div class="pqbody">${whyList(x.reasons)}
-        <div class="pqacts"><a class="clear" href="${assignHref(x)}">Assign ${x.code ? esc(x.code) : "it"}</a><a class="clear secondary" href="${chanHref(x.channel)}">Open ${esc(short(x.channel))}</a><a class="clear secondary" href="/day/${x.date}">Open ${esc(usDate(x.date).replace(/\/\d{4}$/, ""))}</a></div>
+        <div class="pqacts"><a class="clear" href="${assignHref(x)}">Assign script${x.code ? ` · ${esc(x.code)}` : ""}</a><a class="clear secondary" href="${chanHref(x.channel)}">Open ${esc(short(x.channel))}</a><a class="clear secondary" href="/day/${x.date}">Open ${esc(usDate(x.date).replace(/\/\d{4}$/, ""))}</a></div>
       </div></details>`;
   }
-  return `<details class="pqrow risk h-${x.health}" style="--ch:${channelColour(x.channel)}"><summary>
+  return `<details class="pqrow risk h-${x.health}" ${f} style="--ch:${channelColour(x.channel)}"><summary>
       <i class="pqbar"></i>
       <span class="pqwhat"><b>${esc(short(x.channel))}</b> <span class="pqtitle">${esc(x.title)}</span><small>${x.issues.map((i) => `<span class="pqissue">${esc(i)}</span>`).join("")} uploads ${esc(dayName(x.airDate))}</small></span>
       <span class="pqwhen"><b>${esc(standing(x))}</b><small>by ${esc(dayName(x.by))}</small></span>
@@ -120,13 +143,28 @@ export function productionQueue(v: ProductionView | null, limit: number | null =
   const rest = v.plan.queue.filter((x) => x !== next);
   const shown = limit === null ? rest : rest.slice(0, limit);
   const more = limit === null ? [] : rest.slice(limit);
-  return `<section class="pq" aria-label="Production queue" id="queue">
+  const row = (x: QueueItem) => queueRow(x, v.editors);
+  // One chip a kind, with how many: picking one shows only those (all of them, Show all opened).
+  const count = (id: QueueFilter) => v.plan.queue.filter((x) => filtersOf(x).includes(id)).length;
+  const chips = `<div class="pqfilters" role="group" aria-label="Show only">
+    <button type="button" class="pqchip on" data-pick="all">All <span>${v.plan.queue.length}</span></button>
+    ${QUEUE_FILTERS.map((q) => `<button type="button" class="pqchip" data-pick="${q.id}"${count(q.id) ? "" : " disabled"}>${esc(q.label)} <span>${count(q.id)}</span></button>`).join("")}
+  </div>`;
+  return `<section class="pq" aria-label="Production queue" id="queue" data-f="all">
     <div class="pqhead"><h2>Production queue</h2><p class="pqattn">${attentionLine(v)}</p>${limit !== null ? `<a class="clear secondary" href="/production">Schedule &amp; details</a>` : ""}</div>
     ${check}
     ${setupNote(v)}
-    ${next ? featured(next, v.plan.today, v.plan.margin) : `<div class="panel"><div class="empty">Every channel with an upload frequency has its uploads lined up past what the plan looks at.</div></div>`}
-    ${shown.length ? `<div class="pqlist">${shown.map(queueRow).join("")}</div>` : ""}
-    ${more.length ? `<details class="pqmore"><summary>Show all ${rest.length}</summary><div class="pqlist">${more.map(queueRow).join("")}</div></details>` : ""}
+    ${chips}
+    ${next ? `<div class="pqfeatwrap">${featured(next, v.plan.today, v.plan.margin)}</div>` : `<div class="panel"><div class="empty">Every channel with an upload frequency has its uploads lined up past what the plan looks at.</div></div>`}
+    ${shown.length ? `<div class="pqlist">${shown.map(row).join("")}</div>` : ""}
+    ${more.length ? `<details class="pqmore"><summary>Show all ${rest.length}</summary><div class="pqlist">${more.map(row).join("")}</div></details>` : ""}
+    <p class="pqnone empty">Nothing of that kind right now.</p>
+    <script>(function(){var s=document.currentScript.parentNode,more=s.querySelector(".pqmore"),key="pq_filter";
+      function pick(f){s.dataset.f=f;s.querySelectorAll(".pqchip").forEach(function(b){b.classList.toggle("on",b.dataset.pick===f);});
+        if(more)more.open=f!=="all";var any=f==="all"||f==="script"&&s.querySelector(".pqfeatwrap")||s.querySelector('.pqrow[data-f~="'+f+'"]');s.classList.toggle("pqempty",!any);
+        try{localStorage.setItem(key,f);}catch(e){}}
+      s.querySelectorAll(".pqchip").forEach(function(b){b.addEventListener("click",function(){pick(b.dataset.pick);});});
+      try{var f=localStorage.getItem(key);if(f&&s.querySelector('.pqchip[data-pick="'+f+'"]:not([disabled])'))pick(f);}catch(e){}})();</script>
   </section>`;
 }
 
@@ -137,7 +175,7 @@ function timelineRow(r: TimelineRow, today: string): string {
   const ahead = c.covered ? `${days(c.covered)} lined up` : "nothing lined up";
   const quiet = !c.first;
   return `<div class="covrow h-${quiet ? "quiet" : c.health}" style="--ch:${channelColour(c.channel)}">
-    <a class="covname" href="${chanHref(c.channel)}" title="${esc(`${c.channel}: ${ahead}, one every ${days(c.every)}${c.first ? ` · next to assign by ${dayName(c.first.recommended)}` : ""}`)}"><i></i><span><b>${esc(short(c.channel))}</b><small>${esc(ahead)}</small></span>${quiet ? `<span class="pqpill h-quiet" title="Nothing to assign: resting (nothing for a month), or no uploads to count from">Quiet</span>` : pill(c.health)}</a>
+    <a class="covname" href="${chanHref(c.channel)}" title="${esc(`${c.channel}: ${ahead}, one every ${days(c.every)}${c.first ? ` · assign its next script by ${dayName(c.first.recommended)}` : ""}`)}"><i></i><span><b>${esc(short(c.channel))}</b><small>${esc(ahead)}</small></span>${quiet ? `<span class="pqpill h-quiet" title="Nothing to assign: resting (nothing for a month), or no uploads to count from">Quiet</span>` : pill(c.health)}</a>
     <div class="covcells">${r.cells
       .map((cell) => {
         const cls = `cc${cell.state ? ` s-${cell.state}` : ""}${cell.day === today ? " today" : ""}${cell.day.endsWith("-01") ? " m1" : ""}`;

@@ -59,15 +59,16 @@ const explodedGroups = (raw: string | undefined) => (raw ?? "").split(".").filte
 /**
  * What's to assign today, from the production plan (the dashboard's): each
  * upload past its recommended assign-by day, and each narrator VO with nobody
- * on it past the day it has to be given out. They're in My Day by themselves
+ * on it past the day it has to be given out, and each video whose VO is in
+ * and that needs an editor. They're in My Day by themselves
  * until they're done; What should I do next weighs the uploads against the work.
  */
-async function toAssignNow(now: Date): Promise<{ slots: Slot[]; due: QueueItem[] }> {
+async function toAssignNow(now: Date): Promise<{ slots: Slot[]; due: QueueItem[]; editors: string[] }> {
   const v = await productionView(now).catch((err) => (console.error("[production] plan failed:", err), null));
   const queue = v?.plan.queue ?? [];
   const slots = queue.filter((q): q is Slot => q.kind === "slot");
-  const due = queue.filter((q) => (q.kind === "slot" ? assignDue(q) : q.issues.includes("Needs a narrator") && (q.health === "overdue" || q.health === "now")));
-  return { slots, due };
+  const due = queue.filter((q) => (q.kind === "slot" ? assignDue(q) : q.kind === "edit" ? true : q.issues.includes("Needs a narrator") && (q.health === "overdue" || q.health === "now")));
+  return { slots, due, editors: v?.editors ?? [] };
 }
 
 export function registerMyWork(app: FastifyInstance): void {
@@ -133,7 +134,7 @@ export function registerMyWork(app: FastifyInstance): void {
         done: work.doneItems,
         loads: dayLoads(all, days, today), trackedToday: tracked, running: work.timer,
         focus: asked ? whatNext(work.items, now, budget, today, assigning.slots) : null, budget, asked,
-        toAssign: assigning.due, narrators,
+        toAssign: assigning.due, narrators, editors: assigning.editors,
         voLeft: { n: vos.length, minutes: vos.reduce((n, i) => n + remaining(i), 0) },
         hidden, exploded, narration, review: shown.has("narration") ? review : [],
         log: { range: logRange, days: await timeLog(logRange, workday.calendar, shown), daysOff: s.daysOff ?? [] },
