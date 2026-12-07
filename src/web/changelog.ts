@@ -19,6 +19,13 @@ export interface Release {
 
 export const RELEASES: Release[] = [
   {
+    id: "2026-12-07-remove-narrator",
+    title: "Remove a narrator",
+    changes: [
+      { text: "× beside a narrator's name in the Narrators list removes them, after a confirm. Their open VOs need a narrator again and their channels have none; they stay in Finance, and approved VOs and payments are untouched.", href: "/narration#narrators" },
+    ],
+  },
+  {
     id: "2026-12-06-to-assign",
     title: "My Day adds what you need to assign",
     changes: [

@@ -476,6 +476,44 @@ async function narratorStates(db: Db = pool): Promise<Map<number, { stage: Narra
 }
 
 /** A channel's primary and backup narrators. Changing the primary takes back its activation: a new narrator is confirmed afresh. */
+/**
+ * Take someone off the narrators, from the × in the Narrators list. Their
+ * VOs not yet approved go back to needing a narrator (each with a line in its
+ * history); a channel they were the narrator of has nobody and stops giving
+ * out VOs by itself until a new one is activated; one they backed up loses its
+ * backup. They stay on Finance's People list, and everything approved and
+ * paid stays as it was. Null when they weren't a narrator.
+ */
+export async function removeNarrator(personId: number): Promise<{ name: string; reopened: number; channels: string[] } | null> {
+  return inTransaction(async (db) => {
+    const { rows: who } = await db.query("SELECT p.name FROM narrator_profiles n JOIN fin_people p ON p.id = n.person_id WHERE n.person_id = $1 FOR UPDATE OF n", [personId]);
+    if (!who[0]) return null;
+    const { rows: open } = await db.query(
+      `SELECT a.record_id, a.state FROM vo_assignments a JOIN records r ON r.id = a.record_id
+        WHERE a.narrator_id = $1 AND a.state <> 'approved' AND r.status = 'open' FOR UPDATE OF a`,
+      [personId],
+    );
+    for (const o of open) {
+      await db.query(
+        `UPDATE vo_assignments SET narrator_id = NULL, state = 'unassigned', assigned_at = NULL, compensation_cents = NULL, trial = false, submission_url = NULL, updated_at = now() WHERE record_id = $1`,
+        [o.record_id],
+      );
+      await logEvent(db, Number(o.record_id), { kind: "unassign", from: o.state, to: "unassigned", narratorId: personId, note: `${who[0].name} was removed as a narrator: it needs one again` });
+    }
+    const { rows: chans } = await db.query(
+      `UPDATE channel_narration SET
+         activated_at = CASE WHEN primary_id = $1 THEN NULL ELSE activated_at END,
+         primary_id = CASE WHEN primary_id = $1 THEN NULL ELSE primary_id END,
+         backup_id = CASE WHEN backup_id = $1 THEN NULL ELSE backup_id END,
+         updated_at = now()
+       WHERE primary_id = $1 OR backup_id = $1 RETURNING channel`,
+      [personId],
+    );
+    await db.query("DELETE FROM narrator_profiles WHERE person_id = $1", [personId]);
+    return { name: String(who[0].name), reopened: open.length, channels: chans.map((c) => String(c.channel)) };
+  });
+}
+
 export async function setChannelNarrators(channel: string, primaryId: number | null, backupId: number | null): Promise<void> {
   const narrators = await narratorStates();
   const ok = (id: number | null) => (id && narrators.has(id) ? id : null);

@@ -434,12 +434,29 @@ export function inProgressSection(vos: StoredRecord[], assignments: Map<number, 
 }
 
 /** The narrators: who they are, where they are in onboarding, their channels, and adding one. */
+/**
+ * × beside a narrator's name: take them off the narrators, after a confirm
+ * that says what happens to their VOs and channels. A form (POST), so it
+ * works without scripts too; the confirm only stops a slip.
+ */
+function removeNarratorForm(n: Narrator): string {
+  const chans = [...n.primaryOf, ...n.backupOf];
+  const what = [
+    n.open ? `Their ${n.open} open VO${n.open === 1 ? "" : "s"} will need a narrator again.` : "",
+    n.primaryOf.length ? `${n.primaryOf.join(", ")} will have no narrator, and stop giving out VOs by itself.` : "",
+    n.backupOf.length && !n.primaryOf.length ? `${n.backupOf.join(", ")} will lose ${n.backupOf.length === 1 ? "its" : "their"} backup.` : "",
+    "They stay on Finance's People list, and approved VOs and payments stay as they are.",
+  ].filter(Boolean).join(" ");
+  const msg = `Remove ${n.name} as a narrator?\n\n${what}`;
+  return `<form method="post" action="/narration/narrators/${n.id}/remove" class="narr-rm"><button aria-label="${esc(`Remove ${n.name} as a narrator`)}" title="${esc(`Remove ${n.name}${chans.length ? ` (${chans.length} channel${chans.length === 1 ? "" : "s"})` : ""}`)}" onclick="return confirm(${esc(JSON.stringify(msg))})">×</button></form>`;
+}
+
 export function narratorsSection(narrators: Narrator[], people: Array<{ id: number; name: string }>): string {
   const taken = new Set(narrators.map((n) => n.id));
   const others = people.filter((p) => !taken.has(p.id));
   const rows = narrators
     .map((n) => `<tr${n.active && n.stage !== "inactive" ? "" : ' class="dim"'}>
-      <td class="l"><a href="/narration/narrators/${n.id}">${esc(n.name)}</a></td>
+      <td class="l"><span class="narr-name"><a href="/narration/narrators/${n.id}">${esc(n.name)}</a>${removeNarratorForm(n)}</span></td>
       <td class="l"><span class="narr-stage ${n.stage}">${esc(STAGE_LABEL[n.stage])}</span>${n.active ? "" : " <small>inactive in Finance</small>"}</td>
       <td class="l">${[...n.primaryOf.map((c) => `${esc(c.replace(/^Specular /, ""))}`), ...n.backupOf.map((c) => `${esc(c.replace(/^Specular /, ""))} <small>backup</small>`)].join(", ") || "<small>—</small>"}</td>
       <td>${n.open}</td><td>${n.approved}</td>

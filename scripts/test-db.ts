@@ -1100,6 +1100,18 @@ const { CHANNELS: CHANNELS_E2E } = await import("../src/catalog.js");
   const v7 = await file("E-7", "What If Ghostface Met Scream Queens?", horror, 22);
   await autoAssign();
   t("…deactivated, new VOs wait for a narrator again; ones already given stay theirs", [(await state(v7))?.narrator_id ?? null, Number((await state(v3))?.narrator_id)], [null, nia]);
+  // × in the Narrators list: off the narrators, with a confirm; their open VOs need one again; nothing paid is touched.
+  const listPage = await app.inject({ method: "GET", url: "/narration", headers: { cookie } });
+  await pool.query("UPDATE channel_narration SET primary_id = $2 WHERE channel = $1", [horror, nia]);
+  const approvedBefore = (await pool.query("SELECT count(*)::int AS n FROM vo_assignments WHERE narrator_id = $1 AND state = 'approved'", [nia])).rows[0].n;
+  const removed = await post(`/narration/narrators/${nia}/remove`, {});
+  const chan = (await pool.query("SELECT primary_id, activated_at FROM channel_narration WHERE channel = $1", [horror])).rows[0];
+  t("Removing a narrator: the × asks first; their open VO needs a narrator again, their channel has none, their profile's gone; they stay in Finance and what was approved stays theirs", [
+    listPage.body.includes(`action="/narration/narrators/${nia}/remove"`) && listPage.body.includes("return confirm("), decodeURIComponent(removed.location ?? "").includes("Removed Nia"),
+    (await state(v3))?.state, (await state(v3))?.narrator_id ?? null, chan?.primary_id ?? null, chan?.activated_at ?? null,
+    (await pool.query("SELECT 1 FROM narrator_profiles WHERE person_id = $1", [nia])).rowCount, (await pool.query("SELECT 1 FROM fin_people WHERE id = $1", [nia])).rowCount,
+    (await pool.query("SELECT count(*)::int AS n FROM vo_assignments WHERE narrator_id = $1 AND state = 'approved'", [nia])).rows[0].n === approvedBefore,
+  ], [true, true, "unassigned", null, null, null, 0, 1, true]);
   t("every page opens with narrators working", await crawl(), []);
 }
 
@@ -1160,12 +1172,12 @@ const { CHANNELS: CHANNELS_E2E } = await import("../src/catalog.js");
   const planNow = (await productionView())!.plan;
   const dueSlot = planNow.queue.find((q) => q.kind === "slot" && assignDue(q));
   const md = await app.inject({ method: "GET", url: "/my-day", headers: { cookie } });
-  t("My Day's To assign: a narrator VO with nobody on it, past the day it had to be given out, is there with Give and I'll record it; a due upload has Assign it", [
-    md.body.includes('id="assign"'), md.body.includes(`action="/narration/video/${goku}/assign"`), md.body.includes(`action="/narration/video/${goku}/owner"`), dueSlot ? md.body.includes(`Assign ${dueSlot.channel}`) : true,
+  t("My Day's To assign: a narrator VO with nobody on it, past the day it had to be given out, is there with Give (or Add a narrator, with none) and I'll record it; a due upload has Assign it", [
+    md.body.includes('id="assign"'), md.body.includes(`action="/narration/video/${goku}/assign"`) || md.body.includes('href="/narration#narrators">Add a narrator'), md.body.includes(`action="/narration/video/${goku}/owner"`), dueSlot ? md.body.includes(`Assign ${dueSlot.channel}`) : true,
   ], [true, true, true, true]);
   await post(`/narration/video/${goku}/owner`, { owner: "personal", back: "/my-day#assign" });
   const md2 = await app.inject({ method: "GET", url: "/my-day", headers: { cookie } });
-  t("…once it's sorted (kept, here) it leaves To assign", md2.body.includes(`action="/narration/video/${goku}/assign"`), false);
+  t("…once it's sorted (kept, here) it leaves To assign", md2.body.includes(`action="/narration/video/${goku}/owner"`), false);
   await post(`/narration/video/${goku}/owner`, { owner: "channel", back: "/my-day" });
   const before = (await productionView())!.plan;
   await post("/channels/pause", { channel: "Specular Battles" });

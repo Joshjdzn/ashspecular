@@ -1081,6 +1081,14 @@ their name), turnaround and availability, and every VO they've had. Their
 **pay** is their pay model in Finance (*Pay in Finance*): per video, or per
 minute of the script read aloud (its word count at 150 words a minute).
 
+**Removing a narrator:** the **×** beside their name in the Narrators list,
+after a confirm that says what will happen. Their VOs not yet approved go back
+to needing a narrator (each with a line in its history, and they show up in My
+Day's To assign). A channel they were the narrator of has nobody and stops
+giving out VOs by itself until you activate a new one; one they backed up loses
+its backup. They stay on Finance's People list, and anything approved or paid
+stays as it was. Add them again any time.
+
 ### A channel's narrator, and activating it
 
 On the Narration page, each Delegated channel has a **narrator** and a

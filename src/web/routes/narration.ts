@@ -6,7 +6,7 @@ import { pausedChannels } from "../../db/channels.js";
 import type { FastifyInstance } from "fastify";
 import { CHANNELS } from "../../catalog.js";
 import { openStoriesVideos, getRecord } from "../../db/records.js";
-import {
+import { removeNarrator,
   activateChannel, addNarrator, applySetup, getCommentTemplate, saveCommentTemplate, approveScript, approveVo, assignVo, assignmentsFor, commentsToPin, dismissSetup, getSetup,
   listChannelNarration, listNarrators, narrationCounts, previewSetup, requestRevisions, saveNarratorProfile, setChannelMode,
   setChannelNarrators, setCommentPinned, setOverride, submitVo, toReview, unapproveVo,
@@ -130,6 +130,16 @@ export function registerNarration(app: FastifyInstance): void {
     const id = await addNarrator({ personId: formId(request.body?.person), name: formText(request.body?.name) });
     return reply.redirect(id ? `/narration/narrators/${id}` : goBack("/narration#narrators", "Pick someone from Finance's People, or type a new name."));
   });
+  // × in the Narrators list (after its confirm): off the narrators; their open VOs need one again.
+  app.post<{ Params: { id: string } }>("/narration/narrators/:id/remove", async (request, reply) => {
+    const id = formId(request.params.id);
+    const r = id ? await removeNarrator(id) : null;
+    const msg = !r
+      ? "That person isn't a narrator any more."
+      : `Removed ${r.name} as a narrator.${r.reopened ? ` ${r.reopened} VO${r.reopened === 1 ? " needs" : "s need"} a narrator again.` : ""}${r.channels.length ? ` ${r.channels.join(", ")} ${r.channels.length === 1 ? "has" : "have"} no narrator now where they were one.` : ""} They're still on Finance's People list.`;
+    return reply.redirect(goBack("/narration#narrators", msg));
+  });
+
   app.get<{ Params: { id: string }; Querystring: { msg?: string } }>("/narration/narrators/:id", async (request, reply) => {
     const id = formId(request.params.id);
     const n = (await listNarrators()).find((x) => x.id === id);
