@@ -19,6 +19,13 @@ export interface Release {
 
 export const RELEASES: Release[] = [
   {
+    id: "2026-12-08-remove-script",
+    title: "Remove a script from the Scripts tab",
+    changes: [
+      { text: "× on any script in the Scripts tab removes it here, after a confirm. Josh's board isn't changed; it stops counting as a video's script, and Removed at the bottom brings it back.", href: "/scripts" },
+    ],
+  },
+  {
     id: "2026-12-07-queue-filters",
     title: "Queue filters, Assign script and Assign video",
     changes: [

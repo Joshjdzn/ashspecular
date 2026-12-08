@@ -2,13 +2,13 @@
  * Scripts: the Scripts tab (the scriptwriter's board), and scripts kept on
  * the board — pasted or read from a Google Doc, on a video or in Story Lab.
  */
-import { addScript, getScript, listScripts, removeScript, updateScriptBody } from "../../db/scripts.js";
+import { addScript, getScript, hiddenScripts, listScripts, removeScript, setScriptHidden, updateScriptBody } from "../../db/scripts.js";
 import { config, hasDatabase } from "../../config.js";
 import { displayTitle } from "../page.js";
 import { fetchScriptReport } from "../scriptcheck.js";
 import { getRecord, setNoScript } from "../../db/records.js";
 import { readDoc } from "../gdoc.js";
-import { refererPath } from "../http.js";
+import { formText, refererPath } from "../http.js";
 import { renderScriptBoard, renderScripts } from "../pages/scripts.js";
 import { safeUrl } from "../html.js";
 import { setBoardScripts } from "../stories/corpus.js";
@@ -54,18 +54,21 @@ async function scriptText(text: string | undefined, url: string | undefined): Pr
   return read.ok ? { body: read.text, url: link } : { error: read.error };
 }
 
+/** Scripts removed from the Scripts tab, for the page to hide and list. */
+const removed = () => (hasDatabase ? hiddenScripts().catch((err) => (console.error("[scripts] reading removed scripts failed:", err), [])) : Promise.resolve([]));
+
 export function registerScripts(app: FastifyInstance): void {
   app.get("/scripts", async (_req, reply) => {
     const s = await shell("scripts");
     if (!config.scriptsUrl && !config.scriptsUrlRaw) return reply.redirect("/");
     if (!config.scriptsUrl) {
-      return reply.type("text/html").send(renderScriptBoard(s, "#", await fetchScriptReport()));
+      return reply.type("text/html").send(renderScriptBoard(s, "#", await fetchScriptReport(), await removed()));
     }
     // With his view-only password, read his data and show it natively. Without
     // one, fall back to showing his page itself, where his site allows it.
     if (config.scriptsToken) {
       const report = await fetchScriptReport();
-      return reply.type("text/html").send(renderScriptBoard(s, config.scriptsUrl, report));
+      return reply.type("text/html").send(renderScriptBoard(s, config.scriptsUrl, report, await removed()));
     }
     const { ok, why } = await canFrame(config.scriptsUrl);
     return reply.type("text/html").send(renderScripts(s, config.scriptsUrl, ok, why));
@@ -109,6 +112,13 @@ export function registerScripts(app: FastifyInstance): void {
     await updateScriptBody(script.id, read.text);
     await reloadScripts();
     return reply.redirect(`${back}#${script.recordId ? "script" : "scripts"}`);
+  });
+
+  // × on a row of Josh's board (after its confirm): hidden here, never changed there. on=0 brings it back.
+  app.post<{ Body: { id?: string; title?: string; on?: string } }>("/scripts/josh/hide", async (request, reply) => {
+    const id = formText(request.body?.id).slice(0, 200);
+    if (id && hasDatabase) await setScriptHidden(id, formText(request.body?.title), formText(request.body?.on) !== "0");
+    return reply.redirect("/scripts");
   });
 
   app.post<{ Params: { sid: string } }>("/scripts/:sid/remove", async (request, reply) => {

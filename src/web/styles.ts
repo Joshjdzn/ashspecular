@@ -2572,6 +2572,17 @@ a.wbtn { text-decoration: none; }
 .narr-acts { display: flex; gap: 14px; align-items: center; }
 .narr-acts form { margin: 0; }
 .narr-table td { vertical-align: middle; }
+.scrm { display: inline-flex; margin: 0 0 0 4px; }
+.scrm button { display: inline-flex; align-items: center; justify-content: center; border: 0; background: transparent; color: var(--ink3); font-size: 18px; line-height: 1; width: 28px; height: 28px; border-radius: 50%; cursor: pointer; padding: 0; }
+.scrm button:hover, .scrm button:focus-visible { background: rgba(242,104,94,.16); color: #FF9C94; outline: 0; }
+.scremoved { margin-top: 16px; }
+.scremoved > summary { cursor: pointer; font-family: var(--display); font-weight: 700; color: var(--ink2); }
+.scremoved .n { color: var(--ink3); margin-left: 4px; }
+.scremoved .sub { font-family: var(--ui); font-weight: 500; font-size: 12.5px; color: var(--ink3); }
+.scremlist { display: grid; gap: 4px; margin-top: 10px; }
+.scremlist > div { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; padding: 8px 12px; border-radius: 12px; background: var(--sunk); }
+.scremlist span { color: var(--ink2); flex: 1 1 200px; min-width: 0; }
+.scremlist small { color: var(--ink3); }
 .narr-name { display: inline-flex; align-items: center; gap: 6px; }
 .narr-rm { display: inline-flex; margin: 0; }
 .narr-rm button { display: inline-flex; align-items: center; justify-content: center; border: 0; background: transparent; color: var(--ink3); font-size: 17px; line-height: 1; width: 24px; height: 24px; border-radius: 50%; cursor: pointer; padding: 0; }

@@ -22,6 +22,7 @@ import { config, hasDatabase } from "../config.js";
 import { dismissedGaps, pausedChannels } from "../db/channels.js";
 import { everyFor, ownPaceChannels, setOwnPaces } from "./targets.js";
 import { fetchScriptReport } from "./scriptcheck.js";
+import { hiddenScripts } from "../db/scripts.js";
 import { financeAlerts } from "./finance/routes.js";
 import { getTask, openTasks, tasksDoneToday } from "../db/tasks.js";
 import { type Upload, latestUploads, listChannelLinks, listUploads } from "../jobs/youtube.js";
@@ -60,11 +61,16 @@ export function cookieList(name: string): string[] {
  * cached a minute), so every card can say.
  */
 async function refreshScriptIndex(): Promise<void> {
-  const report = config.scriptsUrl ? await fetchScriptReport().catch(() => null) : null;
+  const [report, removed] = await Promise.all([
+    config.scriptsUrl ? fetchScriptReport().catch(() => null) : null,
+    hasDatabase && config.scriptsUrl ? hiddenScripts().catch((err) => (console.error("[scripts] reading removed scripts failed:", err), [])) : [],
+  ]);
+  // A script removed from the Scripts tab no longer counts as a video's.
+  const gone = new Set(removed.map((h) => h.id));
   setScriptIndex({
     attached: boardScripts().map((b) => ({ recordId: b.recordId, title: b.title })),
     lab: corpus().filter((c) => !c.board),
-    delivered: report?.rows ?? [],
+    delivered: (report?.rows ?? []).filter((r) => !gone.has(r.id)),
   });
 }
 

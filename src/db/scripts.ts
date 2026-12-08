@@ -65,3 +65,15 @@ export async function updateScriptBody(id: number, body: string): Promise<void> 
 export async function removeScript(id: number): Promise<void> {
   await pool.query("DELETE FROM scripts WHERE id = $1", [id]);
 }
+
+/** Scripts removed from the Scripts tab, by their id on Josh's board, newest first. */
+export async function hiddenScripts(): Promise<Array<{ id: string; title: string; at: Date }>> {
+  const { rows } = await pool.query("SELECT script_id, title, hidden_at FROM script_hidden ORDER BY hidden_at DESC");
+  return rows.map((r) => ({ id: String(r.script_id), title: String(r.title), at: r.hidden_at }));
+}
+
+/** Remove one from the Scripts tab (on), or bring it back (off). */
+export async function setScriptHidden(id: string, title: string, on: boolean): Promise<void> {
+  if (on) await pool.query("INSERT INTO script_hidden (script_id, title) VALUES ($1, $2) ON CONFLICT (script_id) DO NOTHING", [id.slice(0, 200), title.slice(0, 300)]);
+  else await pool.query("DELETE FROM script_hidden WHERE script_id = $1", [id]);
+}

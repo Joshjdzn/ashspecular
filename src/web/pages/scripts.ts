@@ -50,8 +50,11 @@ const SCRIPT_GROUPS: Array<{ status: ScriptStatus; label: string; colour: string
  * it stands, in this board's rows, with its air date, deadline, the script
  * doc he delivered and the Discord thread.
  */
-export function renderScriptBoard(shell: Shell, url: string, report: ScriptReport): string {
+export function renderScriptBoard(shell: Shell, url: string, full: ScriptReport, hidden: Array<{ id: string; title: string; at: Date }> = []): string {
   const open = `<a class="clear" href="${esc(url)}" target="_blank" rel="noopener">Open Josh's board ↗</a>`;
+  // Removed with ×: hidden here, and listed at the bottom to bring back.
+  const gone = new Set(hidden.map((h) => h.id));
+  const report = { ...full, rows: full.rows.filter((r) => !gone.has(r.id)) };
   const counts = SCRIPT_GROUPS.map((g) => ({ ...g, n: report.rows.filter((r) => r.status === g.status).length }));
 
   const scriptRow = (r: ScriptRow, colour: string) => {
@@ -81,10 +84,13 @@ export function renderScriptBoard(shell: Shell, url: string, report: ScriptRepor
         ms < 0 ? `<em>${span} late</em>` : ms < 86_400_000 ? `<em>in ${span}</em>` : ""
       }</span>`;
     }
+    const confirmText = `Remove "${r.title}" from the Scripts tab?\n\nJosh's board isn't changed. Here it's hidden and stops counting as a video's script. You can bring it back from Removed at the bottom.`;
     return `<div class="row${done ? " cleared" : ""}" style="--c:${colour}">
       <div class="title"><span class="swatch" style="border-radius:50%"></span><span class="t">${esc(r.title)}</span></div>
       <div class="meta">${meta.join("")}</div>
       ${pill}
+      <form method="post" action="/scripts/josh/hide" class="scrm"><input type="hidden" name="id" value="${esc(r.id)}"><input type="hidden" name="title" value="${esc(r.title)}"><input type="hidden" name="on" value="1">
+        <button aria-label="${esc(`Remove ${r.title}`)}" title="Remove from the Scripts tab" onclick="return confirm(${esc(JSON.stringify(confirmText))})">×</button></form>
     </div>`;
   };
 
@@ -117,7 +123,16 @@ export function renderScriptBoard(shell: Shell, url: string, report: ScriptRepor
         : `<div class="cattoggles">${chips || ""}<span class="draghint">From Josh's board${
             report.generatedAt ? ` · updated ${esc(timeAgo(report.generatedAt))}` : ""
           }</span></div>
-          ${groups || `<div class="empty">No scripts on Josh's board right now.</div>`}`
+          ${groups || `<div class="empty">No scripts on Josh's board right now.</div>`}
+          ${
+            hidden.length
+              ? `<details class="panel scremoved"><summary>Removed <span class="n">${hidden.length}</span> <span class="sub">— hidden here; still on Josh's board</span></summary>
+                  <div class="scremlist">${hidden
+                    .map((h) => `<div><span>${esc(h.title || h.id)}</span><small>removed ${esc(timeAgo(h.at))}</small>
+                      <form method="post" action="/scripts/josh/hide"><input type="hidden" name="id" value="${esc(h.id)}"><input type="hidden" name="on" value="0"><button class="linkbtn">Bring back</button></form></div>`)
+                    .join("")}</div></details>`
+              : ""
+          }`
     }`,
   );
 }

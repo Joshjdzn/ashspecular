@@ -679,6 +679,10 @@ t("a delivered script carries its doc link", scriptRows[2]!.delivered.length > 0
 t("junk in the report is skipped, not thrown", readReport({ assignments: [null, 3, { status: "OVERDUE" }] }), []);
 const board = renderScriptBoard(shellFix, "https://scripts.example", { rows: scriptRows, generatedAt: new Date(), error: null });
 t("grouped by where each script stands", [...board.matchAll(/class="name">([^<]+)</g)].map((m) => m[1]), ["Overdue", "Delivered late", "Delivered"]);
+const withHidden = renderScriptBoard(shellFix, "https://scripts.example", { rows: scriptRows, generatedAt: new Date(), error: null }, [{ id: scriptRows[0]!.id, title: scriptRows[0]!.title, at: new Date() }]);
+t("each script has × to remove it, behind a confirm; a removed one is hidden and listed under Removed to bring back", [
+  (board.match(/action="\/scripts\/josh\/hide"/g) ?? []).length, board.includes("return confirm("), [...withHidden.matchAll(/class="name">([^<]+)</g)].map((m) => m[1]), withHidden.includes("Bring back"),
+], [scriptRows.length, true, ["Delivered late", "Delivered"], true]);
 t("the Scripts tab's own scripts compile", [...board.matchAll(/<script>([\s\S]*?)<\/script>/g)].every((m) => { try { new Function(m[1]!); return true; } catch { return false; } }), true);
 const cfg = config as { scriptsUrl: string; scriptsToken: string };
 cfg.scriptsUrl = "https://scripts.example"; cfg.scriptsToken = "";

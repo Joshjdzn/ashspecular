@@ -2135,6 +2135,11 @@ board: every script grouped by where it stands (overdue, due today, due soon,
 no deadline, pending, delivered late, delivered), with its code, air date,
 deadline, the script doc that was delivered and the Discord thread. Cached a minute.
 
+**×** on a script removes it from the tab, after a confirm. The Scripts tab
+only reads Josh's board, so nothing changes there: here it's hidden, and it no
+longer counts as a video's delivered script. **Removed** at the bottom lists
+what's been taken off, with **Bring back**.
+
 Two variables on tJosh's board's Railway service:
 
 | Variable | Value |

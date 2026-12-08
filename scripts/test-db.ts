@@ -1210,6 +1210,11 @@ const { CHANNELS: CHANNELS_E2E } = await import("../src/catalog.js");
   await pool.query("DELETE FROM edit_assignments WHERE record_id = $1", [thanos]);
   t("…a VO finished before editors were tracked never asks (it went out in Discord)", (await productionView())!.plan.queue.some((q) => q.kind === "edit" && q.id === thanos), false);
   await setStatus(thanos, "open");
+  // Scripts tab: × hides one of Josh's scripts here (his board isn't touched); Bring back undoes it.
+  const hid = await post("/scripts/josh/hide", { id: "row-42", title: "What If Goku Joined The Avengers?", on: "1" });
+  const afterHide = (await pool.query("SELECT title FROM script_hidden WHERE script_id = 'row-42'")).rows.map((r) => r.title);
+  await post("/scripts/josh/hide", { id: "row-42", on: "0" });
+  t("Scripts: × removes a script from the tab (kept to bring back), Bring back restores it", [hid.location, afterHide, (await pool.query("SELECT 1 FROM script_hidden WHERE script_id = 'row-42'")).rowCount], ["/scripts", ["What If Goku Joined The Avengers?"], 0]);
   t("every page opens with the production queue", await crawl(), []);
 }
 
