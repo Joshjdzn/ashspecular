@@ -19,6 +19,13 @@ export interface Release {
 
 export const RELEASES: Release[] = [
   {
+    id: "2026-12-09-comp-link-script",
+    title: "Link a missing script from the compilation",
+    changes: [
+      { text: "A compilation source with no script now has its own Link a script on the compilation's page. Paste the Doc link or the script and you stay on the compilation; once the last one is linked, the editor package is written by itself.", href: "/story-lab#specular" },
+    ],
+  },
+  {
     id: "2026-12-09-thumb-title",
     title: "A Movie's title follows its thumbnail",
     changes: [

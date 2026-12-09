@@ -95,7 +95,7 @@ const writing = new Set<number>();
 const failed = new Map<number, string>();
 
 /** The sources of a compilation with no script to read yet. */
-async function missingTexts(c: Compilation): Promise<Compilation["sources"]> {
+export async function missingTexts(c: Compilation): Promise<Compilation["sources"]> {
   const texts = await sourceTexts(c.sources.map((s) => s.id));
   return c.sources.filter((s) => !texts.has(s.id));
 }
@@ -266,7 +266,7 @@ function thumbPanel(c: Compilation, used: UsedThumb[]): string {
   return `<section class="panel"><h2>Thumbnail <span class="sub">— reuse a source's, most-viewed first; each thumbnail is used once, ever</span></h2>${head}<ul class="spthumbs">${list}</ul></section>`;
 }
 
-export function renderCompilation(shell: Shell, c: Compilation, d: { typical: number; missing: Compilation["sources"]; writing: boolean; error: string | null; canWrite: boolean; used?: UsedThumb[] }): string {
+export function renderCompilation(shell: Shell, c: Compilation, d: { typical: number; missing: Compilation["sources"]; writing: boolean; error: string | null; canWrite: boolean; used?: UsedThumb[]; linked?: string; linkErr?: string }): string {
   const note = readNote(c.packageNote);
   const status = c.status === "posted" ? `<span class="spok">Posted${c.inferred ? " · read back from its title" : ""}</span>` : c.status === "planned" ? `<span class="spwait">Planned</span>` : `<span class="spwait">Discarded</span>`;
   let pkg = "";
@@ -275,9 +275,17 @@ export function renderCompilation(shell: Shell, c: Compilation, d: { typical: nu
     const body = d.writing
       ? `<p class="spwait big">Reading the ${c.sources.length} scripts and writing the intro and transitions… this page refreshes itself.</p><meta http-equiv="refresh" content="8">`
       : d.missing.length
-        ? `<p class="hint" style="padding:0">These sources have no script to read yet — the intro and transitions are written from the stories themselves, never from titles alone:</p>
-           <ul class="spmiss">${d.missing.map((s) => `<li>${esc(s.title)}</li>`).join("")}</ul>
-           <p class="hint" style="padding:0">Link each one's script under <a href="/story-lab?open=unassigned#unassigned">Unassigned videos</a>, then write the package.</p>`
+        ? `<p class="hint" style="padding:0">${d.missing.length === 1 ? "This source has" : `These ${d.missing.length} sources have`} no script to read yet — the intro and transitions are written from the stories themselves, never from titles alone. Link each one here; once the last is in, the package is written by itself.</p>
+           <ul class="spmiss">${d.missing.map((s, i) => `<li><span>${esc(s.title)}</span>
+             <details class="ualink" data-keep="link-${esc(s.id)}"${i === 0 ? " open" : ""}><summary>Link a script</summary>
+               <form class="sform uaform" method="post" action="/story-lab/scripts">
+                 <input type="hidden" name="from" value="compilation"><input type="hidden" name="comp" value="${c.id}">
+                 <input type="hidden" name="title" value="${esc(s.title)}">
+                 <input type="text" name="url" placeholder="Its Google Doc link — shared as “Anyone with the link can view”" autocomplete="off">
+                 <div class="or">or</div>
+                 <textarea name="text" rows="4" placeholder="Paste the script, with its INTRO / PART 1 / … / OUTRO headers"></textarea>
+                 <button class="clear">Link to this video</button>
+               </form></details></li>`).join("")}</ul>`
         : !d.canWrite
           ? `<p class="hint" style="padding:0">Writing the intro and transitions needs <code>ANTHROPIC_API_KEY</code> set on the server (Railway → Variables).</p>`
           : "";
@@ -290,7 +298,13 @@ export function renderCompilation(shell: Shell, c: Compilation, d: { typical: nu
               : ""
           }</div>`
       : "";
-    pkg = `<section class="panel"><h2>Editor package <span class="sub">— the play order, one intro, a transition into each story after the first</span></h2>
+    pkg = `<section class="panel" id="package"><h2>Editor package <span class="sub">— the play order, one intro, a transition into each story after the first</span></h2>
+      ${d.linked
+        ? d.missing.some((s) => s.title === d.linked)
+          ? `<div class="scripterr" role="alert">Saved the script for <b>${esc(d.linked)}</b>, but it can't be read yet: it's under 150 words, or missing its INTRO / PART 1 / … headers. Check the Doc is complete and shared, and link it again.</div>`
+          : `<div class="rsnote ok"><p>Linked the script for <b>${esc(d.linked)}</b>.${d.missing.length ? ` ${d.missing.length} to go.` : d.writing ? " That was the last one: the package is being written." : ""}</p></div>`
+        : ""}
+      ${d.linkErr ? `<div class="scripterr" role="alert">${esc(d.linkErr)}</div>` : ""}
       ${d.error ? `<div class="scripterr" role="alert">${esc(d.error)}${d.error.includes("Settings → Keys") ? ` <a href="/settings#keys">Open Settings → Keys</a>` : ""}</div>` : ""}
       ${body}
       ${c.intro && !d.writing ? `${note$}${copyBox("sppkg", packageBlock(c))}` : ""}
@@ -442,7 +456,7 @@ export function registerSpecular(app: FastifyInstance, shell: (active: string) =
     );
   });
 
-  app.get<{ Params: { id: string } }>("/story-lab/specular/:id", async (request, reply) => {
+  app.get<{ Params: { id: string }; Querystring: { linked?: string; linkerr?: string } }>("/story-lab/specular/:id", async (request, reply) => {
     const id = Number(request.params.id);
     const [c] = Number.isInteger(id) && id > 0 ? await listCompilations({ id }) : [];
     if (!c) return reply.redirect("/story-lab/specular");
@@ -451,7 +465,10 @@ export function registerSpecular(app: FastifyInstance, shell: (active: string) =
     const known = new Map([...catalog.sources, ...catalog.excluded].map((x) => [x.id, x]));
     c.sources = c.sources.map((x) => (x.runtime === null && known.get(x.id)?.runtime ? { ...x, runtime: known.get(x.id)!.runtime, runtimeFrom: known.get(x.id)!.runtimeFrom } : x));
     return reply.type("text/html").send(
-      renderCompilation(s, c, { typical: typicalRuntime(catalog.sources), missing, writing: writing.has(id), error: failed.get(id) ?? null, canWrite: canWritePackages(), used }),
+      renderCompilation(s, c, {
+        typical: typicalRuntime(catalog.sources), missing, writing: writing.has(id), error: failed.get(id) ?? null, canWrite: canWritePackages(), used,
+        linked: str(request.query.linked).slice(0, 300), linkErr: str(request.query.linkerr).slice(0, 400),
+      }),
     );
   });
 

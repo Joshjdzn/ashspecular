@@ -1957,6 +1957,10 @@ h2 .spok, h2 .spwait { font-family: var(--ui); margin-left: 8px; vertical-align:
 .spform input[type=text], .spform textarea { flex: 1 1 200px; min-width: 0; background: var(--sunk); border: 1px solid var(--line); color: var(--ink); border-radius: 10px; padding: 8px 11px; font: 13.5px var(--ui); }
 .spedit { margin-top: 12px; } .spedit summary { cursor: pointer; font-size: 12.5px; color: var(--ink3); font-weight: 700; }
 .spmiss { margin: 6px 0; padding-left: 20px; font-size: 13px; color: var(--ink2); }
+/* Compilation: link a missing script in place */
+.spmiss li { margin: 8px 0; }
+.spmiss .ualink { margin: 5px 0 0; text-align: left; justify-self: start; }
+.spmiss .ualink[open] { justify-self: stretch; padding-right: 4px; }
 /* Specular compilations: the thumbnail to reuse, each source's, and the used list */
 .spthumb { display: flex; gap: 14px; align-items: flex-start; flex-wrap: wrap; margin: 0 0 12px; }
 .spthumb img { width: 320px; max-width: 100%; aspect-ratio: 16 / 9; object-fit: cover; border-radius: 12px; display: block; background: var(--sunk); }

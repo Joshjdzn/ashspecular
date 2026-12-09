@@ -528,6 +528,16 @@ t("every page opens with a little of everything in it", await crawl(), []);
   await post(`/story-lab/specular/${two}/thumb`, { video: "" });
   await post(`/story-lab/specular/${three}/thumb`, { video: "thumbBBBBB2" });
   t("…one set free can be used by another", [await thumbOf(two), await thumbOf(three)], [null, "thumbBBBBB2"]);
+  // A source with no script is linked from the compilation's own page, and you land back there.
+  const linkTitle = "Thumb test thumbBBBBB2";
+  const before = (await app.inject({ method: "GET", url: `/story-lab/specular/${one}`, headers: { cookie } })).body;
+  const linked = await post("/story-lab/scripts", { from: "compilation", comp: String(one), title: linkTitle, text: `INTRO\n${"The second thumb test story goes on. ".repeat(30)}\nPART 1\n${"It keeps going for a while. ".repeat(20)}\nOUTRO\nBye.` });
+  const bad = await post("/story-lab/scripts", { from: "compilation", comp: String(one), title: "Thumb test thumbCCCCC3", text: "" });
+  const after = (await app.inject({ method: "GET", url: linked.location ?? "", headers: { cookie } })).body;
+  t("Compilations: a missing script is linked from the compilation itself, and you land back on it with the rest still to link", [
+    before.includes(`value="${linkTitle}"`), linked.status, linked.location?.startsWith(`/story-lab/specular/${one}?linked=`), linked.location?.endsWith("#package"),
+    bad.location?.startsWith(`/story-lab/specular/${one}?linkerr=`), after.includes("Linked the script for"), after.includes(`value="${linkTitle}"`), after.includes('value="Thumb test thumbAAAAA1"'),
+  ], [true, 302, true, true, true, true, false, true]);
   // Use, on a day picked on the card: a past day or one already holding a Movie is refused; a free one is used.
   const { specularState } = await import("../src/web/specular.js");
   // Five Stories videos one Movie can be made of: five heroes who joined The Avengers, twenty minutes each.

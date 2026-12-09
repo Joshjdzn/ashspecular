@@ -2214,6 +2214,11 @@ t("a Sleep's package is the editor notes", packageBlock({ ...comp, kind: "sleep"
   const page = renderCompilation({ ...shellFix, active: "storylab" } as never, dark, { typical: 600, missing: [], writing: false, error: null, canWrite: true });
   const inks = [...page.matchAll(/class="spch" style="--chink:(#[0-9A-F]{6})"/g)].map((m) => m[1]!);
   t("a compilation's channel labels read on the dark panel, even dark-coloured channels", [inks.length, inks.every((h) => DARK_SURFACES.every((bg) => ratio(h, bg) >= 4.5))], [2, true]);
+  const miss = renderCompilation({ ...shellFix, active: "storylab" } as never, comp, { typical: 600, missing: [comp.sources[0]!], writing: false, error: null, canWrite: true, linked: "A <b>", linkErr: "B: no text" });
+  t("a source with no script gets its own Link a script form on the compilation, posting back to it", [
+    (miss.match(/name="from" value="compilation"/g) ?? []).length, miss.includes(`name="comp" value="${comp.id}"`), miss.includes(`name="title" value="${comp.sources[0]!.title}"`),
+    miss.includes("Linked the script for <b>A &lt;b&gt;</b>"), miss.includes("B: no text"), miss.includes('id="package"'),
+  ], [1, true, true, true, true, true]);
 }
 
 section("Time logged");

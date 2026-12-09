@@ -8,7 +8,10 @@ import { displayTitle } from "../page.js";
 import { fetchScriptReport } from "../scriptcheck.js";
 import { getRecord, setNoScript } from "../../db/records.js";
 import { readDoc } from "../gdoc.js";
-import { formText, refererPath } from "../http.js";
+import { formId, formText, refererPath } from "../http.js";
+import { listCompilations } from "../../db/compilations.js";
+import { canWritePackages } from "../../compilations/package.js";
+import { missingTexts, startPackage } from "../specular.js";
 import { renderScriptBoard, renderScripts } from "../pages/scripts.js";
 import { safeUrl } from "../html.js";
 import { setBoardScripts } from "../stories/corpus.js";
@@ -86,18 +89,29 @@ export function registerScripts(app: FastifyInstance): void {
     return reply.redirect(`/r/${record.id}#script`);
   });
 
-  app.post<{ Body: { title?: string; text?: string; url?: string; from?: string } }>("/story-lab/scripts", async (request, reply) => {
+  app.post<{ Body: { title?: string; text?: string; url?: string; from?: string; comp?: string } }>("/story-lab/scripts", async (request, reply) => {
     const title = (request.body?.title ?? "").trim().slice(0, 200);
     // Linked from Unassigned videos: back to that list, open, saying what happened.
     const fromList = request.body?.from === "unassigned";
+    // Linked from a compilation's page (a source with no script): back to it.
+    const comp = request.body?.from === "compilation" ? formId(request.body?.comp) : null;
     const fail = (why: string) =>
-      reply.redirect(fromList ? `/story-lab?open=unassigned&linkerr=${encodeURIComponent(`${title}: ${why}`)}#unassigned` : `/story-lab?scripterr=${encodeURIComponent(why)}#scripts`);
-    if (!hasDatabase) return reply.redirect(fromList ? "/story-lab?open=unassigned#unassigned" : "/story-lab#scripts");
+      reply.redirect(
+        comp ? `/story-lab/specular/${comp}?linkerr=${encodeURIComponent(`${title}: ${why}`)}#package`
+        : fromList ? `/story-lab?open=unassigned&linkerr=${encodeURIComponent(`${title}: ${why}`)}#unassigned` : `/story-lab?scripterr=${encodeURIComponent(why)}#scripts`,
+      );
+    if (!hasDatabase) return reply.redirect(comp ? `/story-lab/specular/${comp}` : fromList ? "/story-lab?open=unassigned#unassigned" : "/story-lab#scripts");
     if (!title) return fail("Give the script its video title — that's how Story Lab reads its format, hero and world.");
     const got = await scriptText(request.body?.text, request.body?.url);
     if ("error" in got) return fail(got.error);
     await addScript({ recordId: null, title, ...got });
     await reloadScripts();
+    if (comp) {
+      // The last missing script just came in: write the package now, as Use does.
+      const [c] = await listCompilations({ id: comp });
+      if (c && c.kind === "movie" && !c.intro && canWritePackages() && !(await missingTexts(c)).length) startPackage(comp);
+      return reply.redirect(`/story-lab/specular/${comp}?linked=${encodeURIComponent(title)}#package`);
+    }
     return reply.redirect(fromList ? `/story-lab?open=unassigned&linked=${encodeURIComponent(title)}#unassigned` : "/story-lab#scripts");
   });
 

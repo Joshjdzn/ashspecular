@@ -1664,7 +1664,11 @@ Use then opens the compilation's page, which has:
   and a transition into each story after the first. Each transition ties how
   the last story actually ends to the next premise, in the scripts' own plain
   voice. It's written from the scripts, never from titles. A source with no
-  script is listed with a link to attach one. It needs `ANTHROPIC_API_KEY` on
+  script gets its own **Link a script** right there on the compilation: paste
+  its Google Doc link or the script itself and you land back on the page,
+  told how many are left. When the last one is in, the package is written by
+  itself. A script under 150 words, or without its INTRO / PART headers, is
+  saved but can't be read yet, and the page says so. It needs `ANTHROPIC_API_KEY` on
   the server. **↻ Write it again** gives a fresh take. If Anthropic turns the
   key down, the panel says so in plain words with a link to Settings → Keys,
   where you paste a working key and *Test* checks it.
