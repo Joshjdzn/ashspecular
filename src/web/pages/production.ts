@@ -86,7 +86,7 @@ function featured(s: Slot, today: string, margin: number): string {
       <a class="clear secondary" href="${chanHref(s.channel)}">Open ${esc(short(s.channel))}</a>
       <a class="clear secondary" href="/day/${s.date}">Open ${esc(usDate(s.date).replace(/\/\d{4}$/, ""))}</a>
     </div>
-    <details class="pqwhyd"><summary>Why this one first?</summary>${whyList(s.reasons)}</details>
+    <details class="pqwhyd" data-keep="q-why"><summary>Why this one first?</summary>${whyList(s.reasons)}</details>
   </article>`;
 }
 
@@ -111,10 +111,10 @@ function queueRow(x: QueueItem, editors: string[]): string {
         <span class="pqwhat"><b>${esc(short(x.channel))}</b> <a class="pqtitle" href="/r/${x.id}">${esc(x.title)}</a><small><span class="pqissue ok">VO in</span> uploads ${esc(dayName(x.airDate))}</small></span>
         <span class="pqwhen"><b>${esc(standing(x))}</b><small>by ${esc(dayName(x.by))}</small></span>
         ${assignVideoForm(x.id, editors, "/#queue")}
-      </div><details class="pqwhyd"><summary>Why now?</summary>${whyList(x.reasons)}</details></div>`;
+      </div><details class="pqwhyd" data-keep="q-ew-${x.id}"><summary>Why now?</summary>${whyList(x.reasons)}</details></div>`;
   }
   if (x.kind === "slot") {
-    return `<details class="pqrow h-${x.health}" ${f} style="--ch:${channelColour(x.channel)}"><summary>
+    return `<details class="pqrow h-${x.health}" ${f} data-keep="q-s-${esc(x.channel)}-${x.date}" style="--ch:${channelColour(x.channel)}"><summary>
         <i class="pqbar"></i>
         <span class="pqwhat"><b>${esc(short(x.channel))}</b>${x.code ? ` <span class="pqcode">${esc(x.code)}</span>` : ""}<small>uploads ${esc(dayName(x.date))} · ${esc(inText(x.inDays))}</small></span>
         <span class="pqwhen"><b>${esc(standing(x))}</b><small>latest ${esc(dayName(x.latest))}${x.estimates.length ? " · estimate" : ""}</small></span>
@@ -124,7 +124,7 @@ function queueRow(x: QueueItem, editors: string[]): string {
         <div class="pqacts"><a class="clear" href="${assignHref(x)}">Assign script${x.code ? ` · ${esc(x.code)}` : ""}</a><a class="clear secondary" href="${chanHref(x.channel)}">Open ${esc(short(x.channel))}</a><a class="clear secondary" href="/day/${x.date}">Open ${esc(usDate(x.date).replace(/\/\d{4}$/, ""))}</a></div>
       </div></details>`;
   }
-  return `<details class="pqrow risk h-${x.health}" ${f} style="--ch:${channelColour(x.channel)}"><summary>
+  return `<details class="pqrow risk h-${x.health}" ${f} data-keep="q-r-${x.id}" style="--ch:${channelColour(x.channel)}"><summary>
       <i class="pqbar"></i>
       <span class="pqwhat"><b>${esc(short(x.channel))}</b> <span class="pqtitle">${esc(x.title)}</span><small>${x.issues.map((i) => `<span class="pqissue">${esc(i)}</span>`).join("")} uploads ${esc(dayName(x.airDate))}</small></span>
       <span class="pqwhen"><b>${esc(standing(x))}</b><small>by ${esc(dayName(x.by))}</small></span>
@@ -157,7 +157,7 @@ export function productionQueue(v: ProductionView | null, limit: number | null =
     ${chips}
     ${next ? `<div class="pqfeatwrap">${featured(next, v.plan.today, v.plan.margin)}</div>` : `<div class="panel"><div class="empty">Every channel with an upload frequency has its uploads lined up past what the plan looks at.</div></div>`}
     ${shown.length ? `<div class="pqlist">${shown.map(row).join("")}</div>` : ""}
-    ${more.length ? `<details class="pqmore"><summary>Show all ${rest.length}</summary><div class="pqlist">${more.map(row).join("")}</div></details>` : ""}
+    ${more.length ? `<details class="pqmore" data-keep="q-more"><summary>Show all ${rest.length}</summary><div class="pqlist">${more.map(row).join("")}</div></details>` : ""}
     <p class="pqnone empty">Nothing of that kind right now.</p>
     <script>(function(){var s=document.currentScript.parentNode,more=s.querySelector(".pqmore"),key="pq_filter";
       function pick(f){s.dataset.f=f;s.querySelectorAll(".pqchip").forEach(function(b){b.classList.toggle("on",b.dataset.pick===f);});

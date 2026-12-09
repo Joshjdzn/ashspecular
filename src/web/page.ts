@@ -102,13 +102,17 @@ export function layout(title: string, shell: Shell | null, body: string): string
     if (e.key === "[" && t !== "INPUT" && t !== "TEXTAREA" && !e.metaKey && !e.ctrlKey) toggleRail();
   });
   // Stay where you were. A form that reloads the page (✓, ▶, a switch, Save)
-  // would otherwise land at the top: remember the scroll as it's sent, and
-  // put it back when the same page comes back — unless the page was sent to
-  // a named spot (#…), which wins. Forms that swap in place never navigate.
+  // would otherwise land at the top with every group folded again: remember
+  // the scroll and which groups (details[data-keep]) were open as it's sent,
+  // and put both back when the same page comes back — the scroll unless the
+  // page was sent to a named spot (#…), which wins. Forms that swap in place
+  // never navigate.
   (function () {
     var KEY = "keep-scroll";
     function keep() {
-      try { sessionStorage.setItem(KEY, JSON.stringify({ path: location.pathname, y: window.scrollY, at: Date.now() })); } catch (err) {}
+      var open = [];
+      document.querySelectorAll("details[data-keep]").forEach(function (d) { open.push([d.getAttribute("data-keep"), d.open]); });
+      try { sessionStorage.setItem(KEY, JSON.stringify({ path: location.pathname, y: window.scrollY, at: Date.now(), open: open })); } catch (err) {}
     }
     document.addEventListener("submit", function (e) { if (!e.defaultPrevented) keep(); });
     // A switch that submits itself (form.submit()) sends no submit event.
@@ -116,7 +120,12 @@ export function layout(title: string, shell: Shell | null, body: string): string
     HTMLFormElement.prototype.submit = function () { keep(); return send.call(this); };
     var kept = null;
     try { kept = JSON.parse(sessionStorage.getItem(KEY) || "null"); sessionStorage.removeItem(KEY); } catch (err) {}
-    if (!kept || kept.path !== location.pathname || location.hash || Date.now() - kept.at > 20000 || kept.y < 40) return;
+    if (!kept || kept.path !== location.pathname || Date.now() - kept.at > 20000) return;
+    // Groups first, so the page is its full height before the scroll goes back.
+    (kept.open || []).forEach(function (o) {
+      document.querySelectorAll("details[data-keep]").forEach(function (d) { if (d.getAttribute("data-keep") === o[0]) d.open = o[1]; });
+    });
+    if (location.hash || kept.y < 40) return;
     if ("scrollRestoration" in history) history.scrollRestoration = "manual";
     var put = function () { window.scrollTo(0, Math.min(kept.y, document.documentElement.scrollHeight - window.innerHeight)); };
     put();

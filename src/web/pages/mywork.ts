@@ -235,7 +235,7 @@ function timeLogPanel(log: NonNullable<MyDayData["log"]>, today: string, now: Da
 
   const table = log.range === "week"
     ? ""
-    : `<details class="tltable"><summary>As a table</summary><table><thead><tr><th>Day</th><th>Logged</th><th>By kind</th></tr></thead><tbody>${[...past]
+    : `<details class="tltable" data-keep="tl-table"><summary>As a table</summary><table><thead><tr><th>Day</th><th>Logged</th><th>By kind</th></tr></thead><tbody>${[...past]
         .reverse()
         .filter((x) => x.minutes >= 1)
         .map((x) => `<tr><td>${esc(`${shortDay(x.day)} ${usDate(x.day)}`)}</td><td>${esc(fmtMin(Math.round(x.minutes)))}</td><td>${esc(typeSplit(x.byType))}</td></tr>`)
@@ -323,7 +323,7 @@ function groupBatches(items: WorkItem[], now: Date, running: string | null, back
     const left = batches.reduce((n, i) => n + remaining(i), 0);
     const each = new Set(batches.map((i) => i.est)).size === 1 ? `${batches[0]!.est}m each` : `~${Math.round(est / batches.length)}m each`;
     const pct = est ? Math.min(100, Math.round((spent / est) * 100)) : 0;
-    return `<details class="wgroup"${batches.some((i) => itemKey(i) === running) ? " open" : ""}>
+    return `<details class="wgroup" data-keep="wg-${esc(key)}"${batches.some((i) => itemKey(i) === running) ? " open" : ""}>
     <summary class="wrow" style="--wc:${t.colour}"><span class="wtype">${esc(t.short)}</span>
       <div class="wmain"><span class="wt">${esc(name)}</span><div class="wmeta">${whose ? `<span class="wwhy">${esc(whose)}</span>` : ""}<span>${esc(fmtMin(left))} left · ${esc(each)}</span></div></div>
       <div class="wtime"><span class="wbar"><i style="width:${pct}%"></i></span><span class="wnum">${spent >= 1 ? `${esc(fmtMin(spent))} / ` : ""}${esc(fmtMin(est))}</span></div>
@@ -395,7 +395,7 @@ function aheadByDay(items: WorkItem[], now: Date, running: string | null, back: 
     // The quick ones (tasks, the long-form) as a checklist; the Reading and Bits batches grouped by kind, as everywhere.
     const quick = list.filter((i) => i.task || i.type === "longform");
     const batches = list.filter((i) => !(i.task || i.type === "longform"));
-    return `<details class="mdahd"${open ? " open" : ""}>
+    return `<details class="mdahd" data-keep="ahd-${day}"${open ? " open" : ""}>
       <summary><span class="mdahdchev" aria-hidden="true"></span>
         <span class="mdahdhead"><span class="mdahdday"><b>${esc(name)}</b>${daysOff.has(day) ? `<span class="mdahdoff">Day off</span>` : `<span class="mdahdoff ahead">Opened ahead</span>`}</span>
           <span class="mdahdwhat">${esc(what)}</span></span>
@@ -457,7 +457,7 @@ function doneToday(done: WorkItem[], today: string): string {
   const sections = days.map((day) => {
     const mine = done.filter((i) => doneFor(i) === day);
     const groups = WORK_TYPES.map((t) => ({ t, list: mine.filter((i) => i.type === t.id) })).filter((g) => g.list.length);
-    const body = groups.map(({ t, list }) => `<details class="dgroup" style="--wc:${t.colour}" open>
+    const body = groups.map(({ t, list }) => `<details class="dgroup" data-keep="dg-${day}-${esc(t.id)}" style="--wc:${t.colour}" open>
         <summary><span class="dkind">${esc(t.label)}</span><span class="dcount">${list.length}</span><span class="dtime">${esc(times(list))}</span></summary>
         <div class="wlist done">${list.map(doneRow).join("")}</div>
       </details>`).join("");
@@ -580,17 +580,18 @@ function assignSection(items: QueueItem[], narrators: Narrator[], editors: strin
   if (!items.length) return "";
   const back = "/my-day#assign";
   const working = narrators.filter((n) => n.stage !== "inactive" && n.active);
-  const why = (reasons: string[]) => `<details class="pqwhyd"><summary>Why today?</summary><ul class="pqwhy">${reasons.map((r) => `<li>${esc(r)}</li>`).join("")}</ul></details>`;
+  const keyOf = (q: QueueItem) => (q.kind === "slot" ? `s-${q.channel}-${q.date}` : `${q.kind}-${q.id}`);
+  const why = (reasons: string[], key: string) => `<details class="pqwhyd" data-keep="as-${esc(key)}"><summary>Why today?</summary><ul class="pqwhy">${reasons.map((r) => `<li>${esc(r)}</li>`).join("")}</ul></details>`;
   const row = (q: QueueItem) => {
     if (q.kind === "edit") {
       return `<div class="pqrow fassign h-${q.health}" style="--ch:${channelColour(q.channel)}"><div class="fassignin"><i class="pqbar"></i>
         <span class="pqwhat"><b>Assign video:</b> <a href="/r/${q.id}">${esc(q.title)}</a><small>${esc(q.channel)} · VO in · uploads ${esc(dayName(q.airDate))} · ${esc(standing(q))}</small></span>
-        <span class="fassignact">${assignVideoForm(q.id, editors, back)}</span></div>${why(q.reasons)}</div>`;
+        <span class="fassignact">${assignVideoForm(q.id, editors, back)}</span></div>${why(q.reasons, keyOf(q))}</div>`;
     }
     if (q.kind === "slot") {
       return `<div class="pqrow fassign h-${q.health}" style="--ch:${channelColour(q.channel)}"><div class="fassignin"><i class="pqbar"></i>
         <span class="pqwhat"><b>Assign script: ${esc(q.channel)}</b>${q.code ? ` <span class="pqcode">${esc(q.code)}</span>` : ""}<small>uploads ${esc(dayName(q.date))} · ${esc(standing(q))} · latest ${esc(dayName(q.latest))}${q.estimates.length ? " · estimate" : ""}</small></span>
-        <a class="clear" href="${assignHref(q)}">Assign it</a></div>${why(q.reasons)}</div>`;
+        <a class="clear" href="${assignHref(q)}">Assign it</a></div>${why(q.reasons, keyOf(q))}</div>`;
     }
     return `<div class="pqrow fassign h-${q.health}" style="--ch:${channelColour(q.channel)}"><div class="fassignin"><i class="pqbar"></i>
       <span class="pqwhat"><b>Give to a narrator:</b> <a href="/r/${q.id}#narration">${esc(q.title)}</a><small>${esc(q.channel)} · uploads ${esc(dayName(q.airDate))} · ${esc(standing(q))}</small></span>
@@ -598,7 +599,7 @@ function assignSection(items: QueueItem[], narrators: Narrator[], editors: strin
         working.length
           ? `<form method="post" action="/narration/video/${q.id}/assign" class="narr-give"><input type="hidden" name="back" value="${back}"><select name="narrator" aria-label="Give it to" required>${narratorOptions(working, null, "Give to…")}</select><button class="clear">Give</button></form>`
           : `<a class="clear" href="/narration#narrators">Add a narrator</a>`
-      }<form method="post" action="/narration/video/${q.id}/owner"><input type="hidden" name="owner" value="personal"><input type="hidden" name="back" value="${back}"><button class="linkbtn" title="Make it yours: it goes in your VOs">I'll record it</button></form></span></div>${why(q.reasons)}</div>`;
+      }<form method="post" action="/narration/video/${q.id}/owner"><input type="hidden" name="owner" value="personal"><input type="hidden" name="back" value="${back}"><button class="linkbtn" title="Make it yours: it goes in your VOs">I'll record it</button></form></span></div>${why(q.reasons, keyOf(q))}</div>`;
   };
   const slots = items.filter((q) => q.kind === "slot").length, edits = items.filter((q) => q.kind === "edit").length, vos = items.length - slots - edits;
   return `<section class="panel" id="assign"><h2>To assign <span class="sub">— added by itself from the production plan: ${[
@@ -615,7 +616,7 @@ function focusAssign(a: Slot): string {
   return `<div class="pqrow fassign h-${a.health}" style="--ch:${channelColour(a.channel)}"><div class="fassignin"><i class="pqbar"></i>
     <span class="pqwhat"><b>Assign ${esc(a.channel)}</b>${a.code ? ` <span class="pqcode">${esc(a.code)}</span>` : ""}<small>uploads ${esc(dayName(a.date))} · ${esc(standing(a))} · latest ${esc(dayName(a.latest))}</small></span>
     <a class="clear" href="${assignHref(a)}">Assign it</a></div>
-    <details class="pqwhyd"><summary>Why now?</summary><ul class="pqwhy">${a.reasons.map((r) => `<li>${esc(r)}</li>`).join("")}</ul></details></div>`;
+    <details class="pqwhyd" data-keep="fa-why"><summary>Why now?</summary><ul class="pqwhy">${a.reasons.map((r) => `<li>${esc(r)}</li>`).join("")}</ul></details></div>`;
 }
 
 export function renderMyDay(shell: Shell, d: MyDayData): string {
@@ -787,7 +788,7 @@ export function renderRecording(shell: Shell, d: RecordingData): string {
         <span>${c.est} min est.</span>
       </div>
       ${hit ? `<a class="clear secondary recscript" href="${esc(safeHref(hit.href))}"${hit.href.startsWith("http") ? ' target="_blank" rel="noreferrer"' : ""}>${SCRIPT_ICON} Open the script <small>(${esc(hit.where.join(" · "))})</small></a>` : `<p class="hint" style="padding:0">No script found for it — not attached, not in Story Lab, not on the Scripts tab.</p>`}
-      ${d.brief ? `<details class="recbrief"><summary>Story brief</summary><div class="brief">${esc(d.brief)}</div></details>` : ""}
+      ${d.brief ? `<details class="recbrief" data-keep="rec-brief"><summary>Story brief</summary><div class="brief">${esc(d.brief)}</div></details>` : ""}
       <div class="recclock"><span class="tclock"${d.running ? ` data-start="${d.running.startedAt.getTime()}"` : ""} data-before="${Math.round((d.running?.spentBefore ?? c.spent) * 60)}">0:00</span><small>of ${c.est} min</small></div>
       <div class="recacts">
         <form method="post" action="/vo/record/done"><input type="hidden" name="id" value="${c.id}"><input type="hidden" name="skip" value="${esc(skip)}"><button class="clear recbig">✓ Recorded — next</button></form>

@@ -558,7 +558,7 @@ export function workflowBlock(r: StoredRecord, a: Assignment | null, narrators: 
     const msg = state === "approved"
       ? "Change who narrated this?\n\nIt stays approved. If its payment is still owed, it moves to the new narrator at their pay. If it was already paid, that payment stays as it was and they get a new one to pay."
       : `Change who narrated this?\n\nIt stays ${state === "submitted" ? "submitted, with its file" : "in revisions"}, and pays the new narrator's rate when it's approved.`;
-    parts.push(`<details class="narr-wf narr-change"><summary>Change narrator</summary>
+    parts.push(`<details class="narr-wf narr-change" data-keep="nc-${r.id}"><summary>Change narrator</summary>
       <form method="post" action="/narration/video/${r.id}/reassign" class="narr-wf" onsubmit="return confirm(${esc(JSON.stringify(msg))})">${backTo(back)}
         <label>Who narrated it <select name="narrator" required>${narratorOptions(others, null, "Pick a narrator")}</select></label>
         <button class="clear secondary">Change narrator</button>

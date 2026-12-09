@@ -19,6 +19,13 @@ export interface Release {
 
 export const RELEASES: Release[] = [
   {
+    id: "2026-12-09-keep-open",
+    title: "Groups stay open when you press a button",
+    changes: [
+      { text: "Starting or pausing the timer, ticking something off or any other button no longer folds the groups you had open (a day done ahead, a Reading or Bits group, the queue's rows): they and your place on the page come back as they were.", href: "/my-day" },
+    ],
+  },
+  {
     id: "2026-12-09-ahead-grouped",
     title: "Work done ahead is grouped by day",
     changes: [
