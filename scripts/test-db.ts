@@ -1304,6 +1304,16 @@ const { CHANNELS: CHANNELS_E2E } = await import("../src/catalog.js");
   const afterHide = (await pool.query("SELECT title FROM script_hidden WHERE script_id = 'row-42'")).rows.map((r) => r.title);
   await post("/scripts/josh/hide", { id: "row-42", on: "0" });
   t("Scripts: × removes a script from the tab (kept to bring back), Bring back restores it", [hid.location, afterHide, (await pool.query("SELECT 1 FROM script_hidden WHERE script_id = 'row-42'")).rowCount], ["/scripts", ["What If Goku Joined The Avengers?"], 0]);
+  // Stories only: a Gaming channel isn't planned, and a Gaming title isn't checked against.
+  const { CHANNELS: ALL } = await import("../src/catalog.js");
+  const gaming = ALL.find((c) => c.category === "gaming")!;
+  await pool.query(`INSERT INTO uploads (video_id, channel, title, published_at, url, board) VALUES ('gamingtc001', $1, 'What If Thanos Fought Darkseid In Minecraft?', now() - interval '3 days', 'https://youtu.be/gamingtc001', true) ON CONFLICT DO NOTHING`, [gaming.name]);
+  const { checkTitle } = await import("../src/web/productiondata.js");
+  const onlyStories = await checkTitle("What If Thanos Fought Darkseid In Minecraft?", null);
+  const pv = (await productionView())!;
+  t("Stories only: no other category's channel in the production queue, and the title check never shows another category's video", [
+    pv.plan.channels.every((c) => ALL.find((x) => x.name === c.channel)?.category === "stories"), onlyStories.matches.some((m) => m.channel === gaming.name),
+  ], [true, false]);
   t("every page opens with the production queue", await crawl(), []);
 }
 

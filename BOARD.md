@@ -85,7 +85,7 @@ Recurring batches are left out; they fall due every evening. **Desktop alerts**
 in the panel asks your browser for permission, then an open dashboard checks
 every minute and pops a system notification for anything new.
 
-**The production queue** (its top card is **Assign script**) sits at the top of the dashboard all the time,
+**The production queue** (its top card is **Assign script**) sits at the top of the dashboard all the time. It's about the Stories channels only (Gaming and Movies keep their own pages),
 and says in one line what needs you (uploads to assign now, videos at risk).
 It goes by when each video has to be **assigned**, not when it uploads:
 
@@ -142,8 +142,8 @@ and overdue a day after the VO was due. Once given out it leaves both. Only
 VOs finished since this went live ask; older ones were handed out in Discord.
 
 **Check a title** is the search bar at the top of the queue. Type a title
-you're thinking of and it checks it against every upload on every linked
-channel and every video on the board, as you type, closest first, each with
+you're thinking of and it checks it against every Stories upload and every
+Stories video on the board (other categories aren't counted), as you type, closest first, each with
 a percentage and why. Pick a channel to check against that one only. It reads
 each title's premise, not just its words: who's in it (Story Lab's
 characters, worlds and powers, so *Dr. Doom* is *Doctor Doom*, and other

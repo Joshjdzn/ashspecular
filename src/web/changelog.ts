@@ -19,6 +19,13 @@ export interface Release {
 
 export const RELEASES: Release[] = [
   {
+    id: "2026-12-09-stories-only",
+    title: "The production queue and Check a title are Stories only",
+    changes: [
+      { text: "The production queue, its coverage timeline and Check a title now only look at Stories channels and Stories titles.", href: "/#queue" },
+    ],
+  },
+  {
     id: "2026-12-09-compilation-date",
     title: "Pick a compilation's day, and its new line",
     changes: [

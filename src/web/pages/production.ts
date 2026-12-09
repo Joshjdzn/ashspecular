@@ -296,7 +296,7 @@ export function titleResults(q: string, matches: TitleMatch[] | null, checked: n
   if (!q.trim() || !matches) return "";
   const top = matches[0]?.score ?? 0;
   const verdict = !matches.length
-    ? `<p class="tcverdict ok"><b>Nothing close</b> on any channel: checked against ${checked.toLocaleString("en-US")} titles.</p>`
+    ? `<p class="tcverdict ok"><b>Nothing close</b> in Stories: checked against ${checked.toLocaleString("en-US")} titles.</p>`
     : top >= TOO_CLOSE
       ? `<p class="tcverdict bad"><b>Too close to something already made.</b> ${top === 100 ? "The same title is" : "The same premise is"} below.</p>`
       : top >= CLOSE
@@ -322,10 +322,10 @@ export function titleResults(q: string, matches: TitleMatch[] | null, checked: n
 
 /** The search bar in the production queue: type a title, see what it's close to on every channel. Works without scripts (the form), and checks as you type with them. */
 export function titleCheck(q: string, channel: string, results: string): string {
-  const opts = [`<option value="">All channels</option>`, ...CHANNELS.filter((c) => !c.recurring).map((c) => `<option value="${esc(c.name)}"${c.name === channel ? " selected" : ""}>${esc(c.name)}</option>`)].join("");
+  const opts = [`<option value="">All channels</option>`, ...CHANNELS.filter((c) => c.category === "stories").map((c) => `<option value="${esc(c.name)}"${c.name === channel ? " selected" : ""}>${esc(c.name)}</option>`)].join("");
   return `<div class="tcheck" id="titlecheck">
     <form method="get" action="/#titlecheck" class="tcform" role="search">
-      <input type="search" name="tq" value="${esc(q)}" maxlength="200" placeholder="Check a title: What If Doctor Doom Raised Homelander?" aria-label="A title to check against every channel" autocomplete="off">
+      <input type="search" name="tq" value="${esc(q)}" maxlength="200" placeholder="Check a title: What If Doctor Doom Raised Homelander?" aria-label="A title to check against every Stories video" autocomplete="off">
       <select name="tch" aria-label="Which channel to check against">${opts}</select>
       <button class="clear secondary">Check</button>
     </form>

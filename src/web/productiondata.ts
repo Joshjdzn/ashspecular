@@ -17,11 +17,15 @@ import { dayOf } from "./cadence.js";
 import { withCodes } from "./gaps.js";
 import { leadFor, leadIsSet } from "./targets.js";
 import { TURNAROUND_BOUNDS } from "../narration/rules.js";
+import { CHANNELS } from "../catalog.js";
 import { gapInputs } from "./shell.js";
 import {
   type ChannelHealth, type CoverageCell, type CoverageVideo, type ProductionPlan, type RiskInput, type Slot,
   coverageCells, productionPlan, videoState,
 } from "./production.js";
+
+/** The production queue and the title check are about Stories: its channels, by name, as they're called now. */
+export const storiesChannels = (): Set<string> => new Set(CHANNELS.filter((c) => c.category === "stories").map((c) => c.name));
 
 /** The timeline's days: this far back, and this far ahead. */
 export const TIMELINE_BACK_DAYS = 14;
@@ -69,7 +73,10 @@ export async function productionView(now: Date = new Date()): Promise<Production
     const primary = n?.primaryId ? byId.get(n.primaryId) ?? null : null;
     return { delegated: n?.mode === "delegated", narrator: primary?.name ?? null, turnaround: primary?.turnaroundDays ?? null, assumed };
   };
-  const planned = new Set(inputs.channels.map((c) => c.channel));
+  // Stories only: Gaming and Movies keep their own pages.
+  const stories = storiesChannels();
+  const plannedChannels = inputs.channels.filter((c) => stories.has(c.channel));
+  const planned = new Set(plannedChannels.map((c) => c.channel));
   const records = entries.map((e) => e.record).filter((r) => r.channel && planned.has(r.channel) && r.airDate && r.status !== "removed");
   const spent = await minutesSpent(records.map((r) => r.id)).catch(() => new Map<number, number>());
 
@@ -87,7 +94,7 @@ export async function productionView(now: Date = new Date()): Promise<Production
     .map((r) => ({ id: r.id, channel: r.channel!, title: r.title ?? r.code ?? "Untitled", code: r.code, airDate: r.airDate!, voDay: r.voDue ? dayOf(r.voDue) : null, ...flags(r) }));
 
   const plan = productionPlan({
-    channels: inputs.channels.map((c) => ({ ...c, prep: leadFor(c.channel), prepSet: leadIsSet(c.channel), narration: narrationOf(c.channel) })),
+    channels: plannedChannels.map((c) => ({ ...c, prep: leadFor(c.channel), prepSet: leadIsSet(c.channel), narration: narrationOf(c.channel) })),
     today,
     margin: margin ?? Number.NaN,
     risks,
@@ -138,9 +145,11 @@ export async function titleRefs(): Promise<TitleRef[]> {
     listUploads(new Date(0)).catch((err) => (console.error("[titlecheck] reading uploads failed:", err), [])),
     boardTitles().catch((err) => (console.error("[titlecheck] reading the board failed:", err), [])),
   ]);
+  // Stories titles only: what a new Stories video could repeat.
+  const stories = storiesChannels();
   const refs: TitleRef[] = [
-    ...uploads.map((u) => ({ kind: "upload" as const, title: u.title, channel: u.channel, url: u.url, day: dayOf(u.publishedAt) })),
-    ...board.map((r) => ({ kind: "board" as const, title: r.title, channel: r.channel, id: r.id, day: r.airDate })),
+    ...uploads.filter((u) => stories.has(u.channel)).map((u) => ({ kind: "upload" as const, title: u.title, channel: u.channel, url: u.url, day: dayOf(u.publishedAt) })),
+    ...board.filter((r) => stories.has(r.channel)).map((r) => ({ kind: "board" as const, title: r.title, channel: r.channel, id: r.id, day: r.airDate })),
   ];
   titleCache = { at: Date.now(), refs };
   return refs;
