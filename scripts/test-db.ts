@@ -1131,6 +1131,28 @@ const { CHANNELS: CHANNELS_E2E } = await import("../src/catalog.js");
   const v7 = await file("E-7", "What If Ghostface Met Scream Queens?", horror, 22);
   await autoAssign();
   t("…deactivated, new VOs wait for a narrator again; ones already given stay theirs", [(await state(v7))?.narrator_id ?? null, Number((await state(v3))?.narrator_id)], [null, nia]);
+  // Change narrator, after approval: it stays approved; an unpaid expense moves to them, a paid one stays and they get a new one.
+  const samAdded = await post("/narration/narrators", { name: "Sam Ortega" });
+  const sam = Number((samAdded.location ?? "").split("/").pop());
+  const v2Page = await app.inject({ method: "GET", url: `/r/${v2}`, headers: { cookie } });
+  const v2Before = await expenses(v2);
+  const moved = await post(`/narration/video/${v2}/reassign`, { narrator: String(sam), back: `/r/${v2}` });
+  const v2After = await expenses(v2);
+  t("Change narrator on an approved VO: the button's on the video, it stays approved, and its unpaid expense moves to the new narrator", [
+    v2Page.body.includes(`action="/narration/video/${v2}/reassign"`), loc(moved).includes("Narrator changed from Nia"), (await state(v2))?.state, Number((await state(v2))?.narrator_id), (await getRecord(v2))?.status,
+    v2After.length, v2After[0]?.id === v2Before[0]?.id, Number(v2After[0]?.person_id), v2After[0]?.status,
+  ], [true, true, "approved", sam, "done", 1, true, sam, "unpaid"]);
+  const v1Before = await expenses(v1);
+  await post(`/narration/video/${v1}/reassign`, { narrator: String(sam), back: `/r/${v1}` });
+  const v1After = await expenses(v1);
+  t("…when it was already paid, that payment stays with who was paid, and the new narrator gets a new one to pay", [
+    v1Before.filter((e) => e.status === "paid").map((e) => Number(e.person_id)), v1After.length - v1Before.length, Number(v1After[v1After.length - 1]?.person_id), v1After[v1After.length - 1]?.status,
+    Number((await state(v1))?.expense_id) === Number(v1After[v1After.length - 1]?.id), loc(await post(`/narration/video/${v1}/reassign`, { narrator: String(sam), back: `/r/${v1}` })).includes("already have it"),
+  ], [[nia], 1, sam, "unpaid", true, true]);
+  // Back to Nia, so what follows finds the VOs as it expects.
+  await post(`/narration/video/${v1}/reassign`, { narrator: String(nia), back: `/r/${v1}` });
+  await post(`/narration/video/${v2}/reassign`, { narrator: String(nia), back: `/r/${v2}` });
+  await post(`/narration/narrators/${sam}/remove`, {});
   // × in the Narrators list: off the narrators, with a confirm; their open VOs need one again; nothing paid is touched.
   const listPage = await app.inject({ method: "GET", url: "/narration", headers: { cookie } });
   await pool.query("UPDATE channel_narration SET primary_id = $2 WHERE channel = $1", [horror, nia]);

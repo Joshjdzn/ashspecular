@@ -6,7 +6,7 @@ import { pausedChannels } from "../../db/channels.js";
 import type { FastifyInstance } from "fastify";
 import { CHANNELS } from "../../catalog.js";
 import { openStoriesVideos, getRecord } from "../../db/records.js";
-import { removeNarrator,
+import { changeNarrator, removeNarrator,
   activateChannel, addNarrator, applySetup, getCommentTemplate, saveCommentTemplate, approveScript, approveVo, assignVo, assignmentsFor, commentsToPin, dismissSetup, getSetup,
   listChannelNarration, listNarrators, narrationCounts, previewSetup, requestRevisions, saveNarratorProfile, setChannelMode,
   setChannelNarrators, setCommentPinned, setOverride, submitVo, toReview, unapproveVo,
@@ -231,6 +231,10 @@ export function registerNarration(app: FastifyInstance): void {
     return approveVo(id, cents);
   });
   voStep("unapprove", (id) => unapproveVo(id));
+  voStep("reassign", (id, b) => {
+    const to = formId(b.narrator);
+    return to ? changeNarrator(id, to) : Promise.resolve({ ok: false, why: "Pick who recorded it." });
+  });
   voStep("pinned", async (id, b) => (await setCommentPinned(id, formText(b.on) !== "0"), { ok: true, note: formText(b.on) !== "0" ? "Marked pinned" : "Unmarked" }));
 
   // The set-up: a preview that changes nothing, then one POST that does it.

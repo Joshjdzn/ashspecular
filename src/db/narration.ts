@@ -761,6 +761,59 @@ export async function unapproveVo(recordId: number): Promise<StepResult> {
   return res;
 }
 
+/**
+ * An approved VO, put down to another narrator after the fact (the wrong one
+ * was credited, or someone else really recorded it). It stays approved. Its
+ * pay: an expense still owed moves to the new narrator at their pay (or the
+ * same amount, when their pay model can't work it out); one already paid
+ * stays with whoever was paid (money left) and the new narrator gets a new
+ * expense, owed. The pinned comment, if it was up with the old credit, goes
+ * back on the checklist to post again.
+ */
+export async function changeNarrator(recordId: number, narratorId: number): Promise<StepResult> {
+  const narrators = await narratorStates();
+  if (!narrators.has(narratorId)) return { ok: false, why: "That person isn't a narrator." };
+  const r = await getRecord(recordId);
+  if (!r) return { ok: false, why: "That video isn't on the board." };
+  const today = dateIn(ORG_TZ);
+  const pay = await payFor(narratorId, r, today);
+  return step(recordId, "reassign", async (db, a) => {
+    if (!a?.narratorId) return { error: "Nobody has it to change from." };
+    if (a.narratorId === narratorId) return { error: "They already have it." };
+    const { rows: names } = await db.query("SELECT id, name FROM fin_people WHERE id = ANY($1::bigint[])", [[a.narratorId, narratorId]]);
+    const nameOf = (id: number) => String(names.find((p) => Number(p.id) === id)?.name ?? "a narrator");
+    const amount = pay.cents ?? a.compensationCents;
+    if (amount === null) return { error: `${nameOf(narratorId)}'s pay model can't work out what it pays: set it in Finance first.` };
+    let expenseId = a.expenseId;
+    let money = "";
+    const { rows: ex } = expenseId ? await db.query("SELECT status FROM fin_expenses WHERE id = $1 FOR UPDATE", [expenseId]) : { rows: [] };
+    if (ex[0]?.status === "unpaid") {
+      await db.query(
+        `UPDATE fin_expenses SET payee = $2, person_id = $3, amount_cents = $4, calculated_cents = $5, pay_snapshot = $6, updated_at = now() WHERE id = $1`,
+        [expenseId, nameOf(narratorId), narratorId, amount, pay.cents, pay.model ? JSON.stringify(pay.model) : null],
+      );
+      money = ` · its unpaid expense moved to them: ${fmtMoney(amount)}`;
+    } else {
+      // Paid already (or gone): that stays as it was; what the new narrator is owed is a new expense.
+      const { rows: co } = await db.query("SELECT company_id FROM fin_channel_companies WHERE channel = $1", [r.channel]);
+      const { rows } = await db.query(
+        `INSERT INTO fin_expenses (amount_cents, date, payee, person_id, type, company_id, record_id, status, units_videos, units_minutes, calculated_cents, pay_snapshot, notes)
+         VALUES ($1, $2::date, $3, $4, 'contractor', $5, $6, 'unpaid', 1, $7, $8, $9, $10) RETURNING id`,
+        [amount, today, nameOf(narratorId), narratorId, co[0]?.company_id ?? null, recordId, readMinutes(r.wordCount), pay.cents, pay.model ? JSON.stringify(pay.model) : null,
+          `VO: ${(r.title ?? r.code ?? "").slice(0, 200)} (narrator changed from ${nameOf(a.narratorId)})`],
+      );
+      if (r.channel) await db.query("INSERT INTO fin_expense_splits (expense_id, channel, weight) VALUES ($1, $2, 1) ON CONFLICT DO NOTHING", [rows[0].id, r.channel]);
+      money = ex[0] ? ` · ${nameOf(a.narratorId)} was already paid, so that stays; ${nameOf(narratorId)} is owed ${fmtMoney(amount)}` : ` · ${nameOf(narratorId)} is owed ${fmtMoney(amount)}`;
+      expenseId = Number(rows[0].id);
+    }
+    await db.query(
+      "UPDATE vo_assignments SET narrator_id = $2, compensation_cents = $3, expense_id = $4, trial = false, comment_pinned_at = NULL, updated_at = now() WHERE record_id = $1",
+      [recordId, narratorId, amount, expenseId],
+    );
+    return { to: "approved", narratorId, note: `Narrator changed from ${nameOf(a.narratorId)} to ${nameOf(narratorId)}${money}${a.commentPinnedAt ? " · post the pinned comment again with their credit" : ""}` };
+  });
+}
+
 /** The narrator credit comment posted and pinned on the uploaded video (or not after all). */
 export async function setCommentPinned(recordId: number, on: boolean): Promise<void> {
   await inTransaction(async (db) => {

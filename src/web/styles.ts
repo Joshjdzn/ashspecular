@@ -2583,6 +2583,9 @@ a.wbtn { text-decoration: none; }
 .scremlist > div { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; padding: 8px 12px; border-radius: 12px; background: var(--sunk); }
 .scremlist span { color: var(--ink2); flex: 1 1 200px; min-width: 0; }
 .scremlist small { color: var(--ink3); }
+.narr-change > summary { cursor: pointer; color: var(--ink2); font-weight: 700; font-size: 13px; }
+.narr-change > summary:hover { color: var(--ink); }
+.narr-change[open] > summary { margin-bottom: 8px; }
 .narr-name { display: inline-flex; align-items: center; gap: 6px; }
 .narr-rm { display: inline-flex; margin: 0; }
 .narr-rm button { display: inline-flex; align-items: center; justify-content: center; border: 0; background: transparent; color: var(--ink3); font-size: 17px; line-height: 1; width: 24px; height: 24px; border-radius: 50%; cursor: pointer; padding: 0; }

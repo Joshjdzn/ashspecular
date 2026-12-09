@@ -1161,6 +1161,15 @@ panel or the Narration page.
 The steps happen only in order: nothing is approved before it's submitted,
 and nothing can be approved twice. Each one is a line in the video's history.
 
+**Change narrator, after approval.** If an approved VO is credited to the
+wrong narrator, open the video (click its title) and use **Change narrator**
+in its Narration panel: pick who really recorded it and confirm. It stays
+approved. If its payment is still owed, that expense moves to the new
+narrator at their pay; if it was already paid, the payment stays with whoever
+was paid and the new narrator gets a new expense to pay. If the pinned comment
+was already up, it's back on the checklist so you can post it with the right
+credit. The change is a line in the video's history.
+
 ### The pinned comment
 
 Every narrated video gets the same pinned comment: the studio's explanation

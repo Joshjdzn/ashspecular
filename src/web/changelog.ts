@@ -19,6 +19,13 @@ export interface Release {
 
 export const RELEASES: Release[] = [
   {
+    id: "2026-12-09-change-narrator",
+    title: "Change the narrator on an approved VO",
+    changes: [
+      { text: "Open a video and use Change narrator in its Narration panel to put an approved VO down to someone else. It stays approved; an unpaid expense moves to them, and if it was already paid, that stays and they get a new one to pay.", href: "/narration" },
+    ],
+  },
+  {
     id: "2026-12-09-days-off-my-day",
     title: "A day off's recurring work goes straight onto My Day",
     changes: [

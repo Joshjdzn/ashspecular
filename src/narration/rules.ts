@@ -185,7 +185,7 @@ export function planSetup(videos: SetupVideo[], delegated: Set<string>, exceptio
  * recording, records the narrator's submission, then approves it or asks
  * for revisions. Approving pays (one expense) and finishes the video's VO.
  */
-export type VoStep = "assign" | "unassign" | "script" | "unscript" | "submit" | "revisions" | "approve" | "unapprove";
+export type VoStep = "assign" | "unassign" | "script" | "unscript" | "submit" | "revisions" | "approve" | "unapprove" | "reassign";
 
 export const VO_STEPS: Record<VoStep, readonly VoState[]> = {
   assign: ["unassigned", "assigned", "recording", "revisions"],
@@ -197,6 +197,8 @@ export const VO_STEPS: Record<VoStep, readonly VoState[]> = {
   revisions: ["submitted"],
   approve: ["submitted"],
   unapprove: ["approved"],
+  // An approved VO credited to the wrong narrator: it moves, approval and pay with it.
+  reassign: ["approved"],
 };
 
 export const canStep = (state: VoState | null | undefined, step: VoStep) => VO_STEPS[step].includes(state ?? "unassigned");
