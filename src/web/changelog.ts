@@ -20,9 +20,9 @@ export interface Release {
 export const RELEASES: Release[] = [
   {
     id: "2026-12-09-change-narrator",
-    title: "Change the narrator on an approved VO",
+    title: "Change the narrator on a submitted or approved VO",
     changes: [
-      { text: "Open a video and use Change narrator in its Narration panel to put an approved VO down to someone else. It stays approved; an unpaid expense moves to them, and if it was already paid, that stays and they get a new one to pay.", href: "/narration" },
+      { text: "Open a video and use Change narrator in its Narration panel to put a submitted or approved VO down to someone else. A submitted one stays submitted with its file. An approved one stays approved; an unpaid expense moves to them, and if it was already paid, that stays and they get a new one to pay.", href: "/narration" },
     ],
   },
   {

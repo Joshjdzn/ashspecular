@@ -197,8 +197,9 @@ export const VO_STEPS: Record<VoStep, readonly VoState[]> = {
   revisions: ["submitted"],
   approve: ["submitted"],
   unapprove: ["approved"],
-  // An approved VO credited to the wrong narrator: it moves, approval and pay with it.
-  reassign: ["approved"],
+  // Submitted (or back for revisions) or approved, credited to the wrong narrator: it moves where it is, pay with it.
+  // Before it's submitted, "assign" changes who has it.
+  reassign: ["submitted", "revisions", "approved"],
 };
 
 export const canStep = (state: VoState | null | undefined, step: VoStep) => VO_STEPS[step].includes(state ?? "unassigned");

@@ -1149,6 +1149,16 @@ const { CHANNELS: CHANNELS_E2E } = await import("../src/catalog.js");
     v1Before.filter((e) => e.status === "paid").map((e) => Number(e.person_id)), v1After.length - v1Before.length, Number(v1After[v1After.length - 1]?.person_id), v1After[v1After.length - 1]?.status,
     Number((await state(v1))?.expense_id) === Number(v1After[v1After.length - 1]?.id), loc(await post(`/narration/video/${v1}/reassign`, { narrator: String(sam), back: `/r/${v1}` })).includes("already have it"),
   ], [[nia], 1, sam, "unpaid", true, true]);
+  // …and once it's submitted, before approval: it stays submitted with its file; no expense yet.
+  await post(`/narration/video/${v3}/script`, { on: "1", back: `/r/${v3}` });
+  await post(`/narration/video/${v3}/submit`, { url: "https://example.com/nia/myers.wav", back: `/r/${v3}` });
+  const v3Page = await app.inject({ method: "GET", url: `/r/${v3}`, headers: { cookie } });
+  await post(`/narration/video/${v3}/reassign`, { narrator: String(sam), back: `/r/${v3}` });
+  const v3State = (await pool.query("SELECT state, narrator_id, submission_url FROM vo_assignments WHERE record_id = $1", [v3])).rows[0];
+  t("…a submitted VO can change narrator too: it stays submitted with its file, nothing paid yet", [
+    v3Page.body.includes(`action="/narration/video/${v3}/reassign"`), v3State?.state, Number(v3State?.narrator_id), v3State?.submission_url, (await expenses(v3)).length,
+  ], [true, "submitted", sam, "https://example.com/nia/myers.wav", 0]);
+  await post(`/narration/video/${v3}/reassign`, { narrator: String(nia), back: `/r/${v3}` });
   // Back to Nia, so what follows finds the VOs as it expects.
   await post(`/narration/video/${v1}/reassign`, { narrator: String(nia), back: `/r/${v1}` });
   await post(`/narration/video/${v2}/reassign`, { narrator: String(nia), back: `/r/${v2}` });

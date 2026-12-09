@@ -543,16 +543,6 @@ export function workflowBlock(r: StoredRecord, a: Assignment | null, narrators: 
   if (state === "approved" && a) {
     parts.push(`<div class="narr-wf"><span class="narr-state approved">Approved ${a.approvedAt ? esc(renderIn(a.approvedAt, ORG_TZ, "ET")) : ""}${a.compensationCents !== null ? ` · ${money(a.compensationCents)}` : ""}</span>${a.expenseId ? `<a class="linkbtn" href="/finance/expenses/${a.expenseId}">Its expense</a>` : ""}
       <form method="post" action="/narration/video/${r.id}/unapprove" class="narr-inl" onsubmit="return confirm('Take the approval back? The VO is submitted again; its expense is removed if it's still unpaid.')">${backTo(back)}<button class="linkbtn">Undo approval</button></form></div>`);
-    // Credited to the wrong narrator: change who it was, after the fact. It stays approved; the pay follows.
-    const others = narrators.filter((n) => n.id !== a.narratorId && n.stage !== "inactive");
-    if (others.length) {
-      const msg = `Change who narrated this?\n\nIt stays approved. If its payment is still owed, it moves to the new narrator at their pay. If it was already paid, that payment stays as it was and they get a new one to pay.`;
-      parts.push(`<details class="narr-wf narr-change"><summary>Change narrator</summary>
-        <form method="post" action="/narration/video/${r.id}/reassign" class="narr-wf" onsubmit="return confirm(${esc(JSON.stringify(msg))})">${backTo(back)}
-          <label>Who narrated it <select name="narrator" required>${narratorOptions(others, null, "Pick a narrator")}</select></label>
-          <button class="clear secondary">Change narrator</button>
-        </form></details>`);
-    }
     if (credit) {
       const text = creditComment(credit.name, credit.credit, template);
       parts.push(`<div class="narr-wf col"><pre class="narr-credit">${esc(text)}</pre><div class="narr-wf"><button class="linkbtn" type="button" onclick="navigator.clipboard&&navigator.clipboard.writeText(${esc(JSON.stringify(text))}).then(()=>{this.textContent='✓ Copied'})">Copy the comment</button>${
@@ -561,6 +551,18 @@ export function workflowBlock(r: StoredRecord, a: Assignment | null, narrators: 
           : `<form method="post" action="/narration/video/${r.id}/pinned" class="narr-inl">${backTo(back)}<input type="hidden" name="on" value="1"><button class="clear secondary">Comment posted &amp; pinned</button></form>`
       }</div></div>`);
     }
+  }
+  // Credited to the wrong narrator once it's submitted or approved: change who it was. It stays where it is; the pay follows.
+  const others = narrators.filter((n) => n.id !== a?.narratorId && n.stage !== "inactive");
+  if (a?.narratorId && canStep(state, "reassign") && others.length) {
+    const msg = state === "approved"
+      ? "Change who narrated this?\n\nIt stays approved. If its payment is still owed, it moves to the new narrator at their pay. If it was already paid, that payment stays as it was and they get a new one to pay."
+      : `Change who narrated this?\n\nIt stays ${state === "submitted" ? "submitted, with its file" : "in revisions"}, and pays the new narrator's rate when it's approved.`;
+    parts.push(`<details class="narr-wf narr-change"><summary>Change narrator</summary>
+      <form method="post" action="/narration/video/${r.id}/reassign" class="narr-wf" onsubmit="return confirm(${esc(JSON.stringify(msg))})">${backTo(back)}
+        <label>Who narrated it <select name="narrator" required>${narratorOptions(others, null, "Pick a narrator")}</select></label>
+        <button class="clear secondary">Change narrator</button>
+      </form></details>`);
   }
   return `<div class="narr-flow">${parts.join("")}</div>`;
 }

@@ -762,13 +762,14 @@ export async function unapproveVo(recordId: number): Promise<StepResult> {
 }
 
 /**
- * An approved VO, put down to another narrator after the fact (the wrong one
- * was credited, or someone else really recorded it). It stays approved. Its
- * pay: an expense still owed moves to the new narrator at their pay (or the
- * same amount, when their pay model can't work it out); one already paid
- * stays with whoever was paid (money left) and the new narrator gets a new
- * expense, owed. The pinned comment, if it was up with the old credit, goes
- * back on the checklist to post again.
+ * A submitted (or in revisions) or approved VO, put down to another narrator
+ * after the fact (the wrong one was credited, or someone else really recorded
+ * it). It stays where it is, its submission with it. Before approval it just
+ * carries the new narrator's pay. Approved, its expense: one still owed moves
+ * to the new narrator at their pay (or the same amount, when their pay model
+ * can't work it out); one already paid stays with whoever was paid (money
+ * left) and the new narrator gets a new expense, owed. The pinned comment, if
+ * it was up with the old credit, goes back on the checklist to post again.
  */
 export async function changeNarrator(recordId: number, narratorId: number): Promise<StepResult> {
   const narrators = await narratorStates();
@@ -783,6 +784,11 @@ export async function changeNarrator(recordId: number, narratorId: number): Prom
     const { rows: names } = await db.query("SELECT id, name FROM fin_people WHERE id = ANY($1::bigint[])", [[a.narratorId, narratorId]]);
     const nameOf = (id: number) => String(names.find((p) => Number(p.id) === id)?.name ?? "a narrator");
     const amount = pay.cents ?? a.compensationCents;
+    if (a.state !== "approved") {
+      // Not approved yet: no money has moved. It's theirs now, at their pay (set at approval when their model can't say).
+      await db.query("UPDATE vo_assignments SET narrator_id = $2, compensation_cents = $3, trial = false, updated_at = now() WHERE record_id = $1", [recordId, narratorId, amount]);
+      return { to: a.state, narratorId, note: `Narrator changed from ${nameOf(a.narratorId)} to ${nameOf(narratorId)}${amount !== null ? ` · pays ${fmtMoney(amount)}` : " · pay set when it's approved"}` };
+    }
     if (amount === null) return { error: `${nameOf(narratorId)}'s pay model can't work out what it pays: set it in Finance first.` };
     let expenseId = a.expenseId;
     let money = "";
