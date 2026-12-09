@@ -93,7 +93,7 @@ import { DEFAULT_THRESHOLDS, breakEven, derived, pnl as finPnl, project as finPr
 import { parseMultipart } from "../src/web/finance/routes.js";
 import { moviePicks, sleepPicks, shapeOf, oneEach, nextMovieSlot, nextSleepSlot, maxOverlap, thumbPick, type Source as CompSource } from "../src/compilations/engine.js";
 import { tidyPackage } from "../src/compilations/package.js";
-import { clock, outputBlock, packageBlock, parseRuntime, renderCompilation, videoIdOf } from "../src/web/specular.js";
+import { clock, compilationLine, outputBlock, packageBlock, parseRuntime, renderCompilation, videoIdOf } from "../src/web/specular.js";
 import { readSplits, voiceBox, checkMark, channelChips } from "../src/web/finance/ui.js";
 import { readByRules, missingFor, amountsIn, channelsIn } from "../src/finance/voice.js";
 import { payChannels } from "../src/finance/pay.js";
@@ -2186,7 +2186,11 @@ t("the package keeps to its sources: every one once, a transition into each afte
 const comp = { id: 1, kind: "movie" as const, number: 7, title: "What If X? (Full Movie)", concept: "", slotDate: "2026-09-29", status: "planned" as const, recordId: null, uploadVideoId: null, inferred: false,
   sources: [{ id: "a", title: "A", channel: "Specular Survives", runtime: 1200, runtimeFrom: "youtube", published: "2026-01-01", views: 50_000 }, { id: "b", title: "B", channel: "Specular Survives", runtime: null, runtimeFrom: null, published: "2026-01-02", views: 90_000 }],
   thumb: null as string | null, playOrder: ["b", "a"], intro: "Intro.", transitions: ["Into A."], packageNote: null, packagedAt: null };
-t("the output block: DATE | MOVIE ### | TITLE, the list in play order, the total", outputBlock(comp, 600).split("\n"), ["9/29/2026 | MOVIE 007 | What If X? (Full Movie)", "", "1. B — ~10:00 (est.)", "2. A — 20:00", "", "Total Source Runtime: 30:00 (some estimated)"]);
+t("a compilation's line, as it's posted: 11-30-2026 | MOVIE-033 | its title (Full Movie); a Sleep's title as it is", [
+  compilationLine({ kind: "movie", number: 33, title: "Could Spider-Man Survive The US Military, The Last of Us, World War Z, & The Death Note? (Full Movie)", slotDate: "2026-11-30" }),
+  compilationLine({ kind: "movie", number: 4, title: "What If Goku Joined The Avengers?", slotDate: "2026-12-01" }), compilationLine({ kind: "sleep", number: 12, title: "Stories To Fall Asleep To", slotDate: "2026-12-04" }),
+], ["11-30-2026 | MOVIE-033 | Could Spider-Man Survive The US Military, The Last of Us, World War Z, & The Death Note? (Full Movie)", "12-01-2026 | MOVIE-004 | What If Goku Joined The Avengers? (Full Movie)", "12-04-2026 | SLEEP-012 | Stories To Fall Asleep To"]);
+t("the output block: MM-DD-YYYY | MOVIE-### | TITLE, the list in play order, the total", outputBlock(comp, 600).split("\n"), ["09-29-2026 | MOVIE-007 | What If X? (Full Movie)", "", "1. B — ~10:00 (est.)", "2. A — 20:00", "", "Total Source Runtime: 30:00 (some estimated)"]);
 t("thumbnail to reuse: the most-viewed source's, skipping any used before; none when all have been", [
   thumbPick(comp.sources, new Set())?.id, thumbPick(comp.sources, new Set(["b"]))?.id, thumbPick(comp.sources, new Set(["a", "b"])),
 ], ["b", "a", null]);

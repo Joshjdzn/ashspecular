@@ -528,6 +528,30 @@ t("every page opens with a little of everything in it", await crawl(), []);
   await post(`/story-lab/specular/${two}/thumb`, { video: "" });
   await post(`/story-lab/specular/${three}/thumb`, { video: "thumbBBBBB2" });
   t("…one set free can be used by another", [await thumbOf(two), await thumbOf(three)], [null, "thumbBBBBB2"]);
+  // Use, on a day picked on the card: a past day or one already holding a Movie is refused; a free one is used.
+  const { specularState } = await import("../src/web/specular.js");
+  // Five Stories videos one Movie can be made of: five heroes who joined The Avengers, twenty minutes each.
+  for (const [i, hero] of ["Goku", "Batman", "Naruto", "Saitama", "Deadpool"].entries()) {
+    await pool.query(
+      `INSERT INTO uploads (video_id, channel, title, published_at, url, views, duration_s, board) VALUES ($1, 'Specular Studios', $2, now() - make_interval(days => $3), $4, 100000, 1200, true) ON CONFLICT DO NOTHING`,
+      [`avengers${i}xxx`, `What If ${hero} Joined The Avengers?`, 60 + i * 9, `https://www.youtube.com/watch?v=avengers${i}xxx`],
+    );
+  }
+  const st = await specularState();
+  const card = await app.inject({ method: "GET", url: "/story-lab", headers: { cookie } });
+  t("Story Lab: Use has a day to pick, starting at the next free slot", card.body.includes(`name="slot" value="${st.movie.slot}"`) || !st.movie.pick, true);
+  t("…(there's a Movie to use, from the five)", Boolean(st.movie.pick), true);
+  if (st.movie.pick) {
+    const combo = st.movie.pick.combo;
+    const past = await post("/story-lab/specular/use", { kind: "movie", combo, slot: shiftDate(today, -2) });
+    const clash = await post("/story-lab/specular/use", { kind: "movie", combo, slot: shiftDate(today, 40) });
+    const free = shiftDate(today, 55);
+    const used = await post("/story-lab/specular/use", { kind: "movie", combo, slot: free });
+    const made = Number((used.location ?? "").split("/").pop());
+    t("…a past day and a day that has a Movie are refused, saying why; a free day is used", [
+      decodeURIComponent(past.location ?? "").includes("has passed"), decodeURIComponent(clash.location ?? "").includes("already has a Movie"), (await listCompilations({ id: made }))[0]?.slotDate,
+    ], [true, true, free]);
+  }
 }
 
 // ── Network Overview: readings in, figures out ──────────────────────────────

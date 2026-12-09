@@ -19,6 +19,14 @@ export interface Release {
 
 export const RELEASES: Release[] = [
   {
+    id: "2026-12-09-compilation-date",
+    title: "Pick a compilation's day, and its new line",
+    changes: [
+      { text: "Story Lab: Use on a Movie or Sleep has a For box, starting at the next open slot. Pick any day from today without one already.", href: "/story-lab#specular" },
+      { text: "Compilations are written 11-30-2026 | MOVIE-033 | Title (Full Movie) in the Planned list, the history and the output block.", href: "/story-lab/specular" },
+    ],
+  },
+  {
     id: "2026-12-09-keep-open",
     title: "Groups stay open when you press a button",
     changes: [

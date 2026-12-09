@@ -15,6 +15,7 @@ import { usDate } from "../parse/derive.js";
 import { channelColour, layout, pageHeader, type Shell } from "./page.js";
 import { channelInk } from "../catalog.js";
 import { esc } from "./html.js";
+import { safeDate } from "./http.js";
 import { compactViews } from "./performance.js";
 
 const LABEL: Record<Kind, string> = { movie: "MOVIE", sleep: "SLEEP" };
@@ -33,6 +34,17 @@ export function clock(secs: number): string {
 }
 const shortChannel = (c: string) => c.replace(/^Specular /, "");
 const num3 = (n: number | null) => (n === null ? "###" : String(n).padStart(3, "0"));
+/** 2026-11-30 → 11-30-2026: how a compilation's day is written in its line. */
+const dashDate = (d: string) => `${d.slice(5, 7)}-${d.slice(8, 10)}-${d.slice(0, 4)}`;
+/** "MOVIE-033". */
+const compCode = (c: { kind: Kind; number: number | null }) => `${LABEL[c.kind]}-${num3(c.number)}`;
+/** Its title as posted: a Movie's ends "(Full Movie)". */
+const compTitle = (c: { kind: Kind; title: string }) => (c.kind === "movie" && !/\(full movie\)\s*$/i.test(c.title) ? `${c.title} (Full Movie)` : c.title);
+/** A compilation in one line: "11-30-2026 | MOVIE-033 | Could Spider-Man Survive …? (Full Movie)". */
+export const compilationLine = (c: { kind: Kind; number: number | null; title: string; slotDate: string | null }) => `${c.slotDate ? dashDate(c.slotDate) : "—"} | ${compCode(c)} | ${compTitle(c)}`;
+/** The line's parts, for a list: date · code · title. */
+const lineParts = (c: Compilation) =>
+  `<span class="spd">${c.slotDate ? esc(dashDate(c.slotDate)) : "—"}</span><span class="spsep">|</span><span class="spk ${c.kind}">${esc(compCode(c))}</span><span class="spsep">|</span><span class="spt">${esc(compTitle(c))}</span>`;
 
 // ── state ──────────────────────────────────────────────────────────────────
 
@@ -43,6 +55,8 @@ interface KindState {
   more: number;
   slot: string;
   upcoming: Compilation[];
+  /** Today (ET): the earliest day one can be set for. */
+  today: string;
 }
 export interface SpecularState {
   movie: KindState;
@@ -68,7 +82,7 @@ export async function specularState(): Promise<SpecularState> {
   const planned = (await listCompilations({ statuses: ["planned"], limit: 60 })).filter((c) => (c.slotDate ?? "") >= today);
   const one = async (kind: Kind): Promise<KindState> => {
     const { picks, slot } = await picksFor(kind, sources);
-    return { kind, pick: picks[0] ?? null, more: Math.max(0, picks.length - 1), slot, upcoming: planned.filter((c) => c.kind === kind).reverse() };
+    return { kind, pick: picks[0] ?? null, more: Math.max(0, picks.length - 1), slot, upcoming: planned.filter((c) => c.kind === kind).reverse(), today };
   };
   const [movie, sleep] = [await one("movie"), await one("sleep")];
   return { movie, sleep, typical: typicalRuntime(sources), catalog: sources.length, excluded: excluded.length, unknown: sources.filter((s) => s.runtime === null).length };
@@ -133,7 +147,9 @@ function pickCard(k: KindState, typical: number): string {
     ${p.why.length ? `<p class="spwhy">${p.why.map(esc).join(" · ")}</p>` : ""}
     <div class="wnacts">
       <form method="post" action="/story-lab/specular/reroll" data-swap>${hidden}<button class="wnbtn" title="A different combination — this one won't come back for three weeks">↻ Reroll</button></form>
-      <form method="post" action="/story-lab/specular/use">${hidden}<button class="wnbtn go" title="Put it on the calendar on ${esc(usDate(k.slot))}${k.kind === "movie" ? " and write the intro and transitions" : ""}">✓ Use</button></form>
+      <form method="post" action="/story-lab/specular/use" class="spuse">${hidden}
+        <label class="spdate" title="The day it goes up: the next free slot, or any day from today without a ${k.kind === "movie" ? "Movie" : "Sleep"} on it">For <input type="date" name="slot" value="${esc(k.slot)}" min="${esc(k.today)}" required></label>
+        <button class="wnbtn go" title="Put it on the calendar on the day picked${k.kind === "movie" ? " and write the intro and transitions" : ""}">✓ Use</button></form>
       ${k.more ? `<span class="wnskip">${k.more} more combinations behind it</span>` : ""}
     </div>
   </article>`;
@@ -149,7 +165,7 @@ export function specularPanel(s: SpecularState): string {
     ${
       upcoming.length
         ? `<div class="spnext"><h4>Planned</h4><ul>${upcoming
-            .map((c) => `<li><a href="/story-lab/specular/${c.id}"><span class="spd">${esc(usDate(c.slotDate!))}</span><span class="spk ${c.kind}">${LABEL[c.kind]} ${num3(c.number)}</span><span class="spt">${esc(c.title)}</span>${
+            .map((c) => `<li><a href="/story-lab/specular/${c.id}">${lineParts(c)}${
               c.kind === "movie" ? (c.packagedAt ? `<span class="spok">✓ package</span>` : writing.has(c.id) ? `<span class="spwait">writing…</span>` : `<span class="spwait">no package</span>`) : ""
             }</a></li>`)
             .join("")}</ul></div>`
@@ -196,7 +212,7 @@ export function outputBlock(c: Compilation, typical: number): string {
   const total = list.reduce((a, s) => a + (s.runtime ?? typical), 0);
   const est = list.some((s) => s.runtime === null);
   return [
-    `${c.slotDate ? usDate(c.slotDate) : "—"} | ${LABEL[c.kind]} ${num3(c.number)} | ${c.title}`,
+    compilationLine(c),
     "",
     ...list.map((s, i) => `${i + 1}. ${s.title} — ${s.runtime !== null ? clock(s.runtime) : `~${clock(typical)} (est.)`}`),
     "",
@@ -323,7 +339,7 @@ export function renderSpecularCatalog(
 ): string {
   const titles = [...d.sources, ...d.excluded].sort((a, b) => a.title.localeCompare(b.title));
   const hist = d.history
-    .map((c) => `<li><a href="/story-lab/specular/${c.id}"><span class="spd">${c.slotDate ? esc(usDate(c.slotDate)) : "—"}</span><span class="spk ${c.kind}">${LABEL[c.kind]} ${num3(c.number)}</span><span class="spt">${esc(c.title)}</span><span class="spwait">${
+    .map((c) => `<li><a href="/story-lab/specular/${c.id}">${lineParts(c)}<span class="spwait">${
       c.status === "planned" ? "planned" : c.inferred ? (c.sources.length ? `${c.sources.length} sources read from title` : "sources unknown") : `${c.sources.length} sources`
     }</span></a></li>`)
     .join("");
@@ -400,9 +416,15 @@ export function registerSpecular(app: FastifyInstance, shell: (active: string) =
     const combo = str(request.body?.combo);
     if (!KINDS.includes(kind) || !combo) return reply.redirect("/story-lab#specular");
     const { sources } = await loadCatalog();
-    const { picks, slot } = await picksFor(kind, sources);
+    const { picks, slot: nextSlot } = await picksFor(kind, sources);
     const pick = picks.find((p) => p.combo === combo);
     if (!pick) return reply.redirect("/story-lab#specular");
+    // The day picked on the card (the next free slot unless changed): from today on, and not one already holding this kind.
+    const slot = safeDate(request.body?.slot) ?? nextSlot;
+    const { taken } = await takenDays(kind);
+    const name = kind === "movie" ? "Movie" : "Sleep";
+    if (slot < todayOrg()) return reply.redirect(`/story-lab/specular?msg=${encodeURIComponent(`${usDate(slot)} has passed: pick today or a later day for the ${name}.`)}`);
+    if (slot !== nextSlot && taken.has(slot)) return reply.redirect(`/story-lab/specular?msg=${encodeURIComponent(`${usDate(slot)} already has a ${name}: pick another day, or discard that one first.`)}`);
     const id = await planCompilation(pick, slot);
     if (kind === "movie" && canWritePackages()) {
       const [c] = await listCompilations({ id });

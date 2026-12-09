@@ -1938,7 +1938,7 @@ a.chlink:hover { text-decoration: underline; text-decoration-color: var(--ink3);
 .spnext ul, .sphist { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 2px; }
 .spnext a, .sphist a { display: flex; align-items: center; gap: 10px; padding: 6px 8px; border-radius: 8px; font-size: 13px; min-width: 0; }
 .spnext a:hover, .sphist a:hover { background: var(--sunk); }
-.spnext .spt, .sphist .spt { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 600; }
+.spnext .spt, .sphist .spt { flex: 1; min-width: 0; overflow-wrap: anywhere; font-weight: 600; }
 .spd { color: var(--ink3); font-variant-numeric: tabular-nums; white-space: nowrap; min-width: 72px; }
 .spk { font-size: 10.5px; font-weight: 800; letter-spacing: .08em; border-radius: 6px; padding: 2px 7px; white-space: nowrap; }
 .spk.movie { background: rgba(229,83,75,.16); color: #FFB0A8; } .spk.sleep { background: rgba(120,140,255,.16); color: #BCC6FF; }
@@ -2612,6 +2612,11 @@ a.wbtn { text-decoration: none; }
 .scremlist > div { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; padding: 8px 12px; border-radius: 12px; background: var(--sunk); }
 .scremlist span { color: var(--ink2); flex: 1 1 200px; min-width: 0; }
 .scremlist small { color: var(--ink3); }
+.spuse { display: inline-flex; align-items: center; gap: 8px; flex-wrap: wrap; margin: 0; }
+.spdate { display: inline-flex; align-items: center; gap: 6px; font-size: 12.5px; font-weight: 700; color: var(--ink2); }
+.spdate input { padding: 6px 10px; border-radius: 999px; border: 1px solid var(--line); background: var(--sunk); color: var(--ink); font: inherit; font-size: 13px; color-scheme: dark; }
+.spdate input:focus { outline: 0; border-color: var(--salmon); }
+.spsep { color: var(--ink3); margin: 0 2px; }
 .narr-change > summary { cursor: pointer; color: var(--ink2); font-weight: 700; font-size: 13px; }
 .narr-change > summary:hover { color: var(--ink); }
 .narr-change[open] > summary { margin-bottom: 8px; }

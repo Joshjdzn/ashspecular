@@ -1621,13 +1621,21 @@ Sleep use. The same story uploaded twice counts as one source.
 **↻ Reroll** shows the next-best combination. The rerolled one stays away for
 three weeks.
 
-**✓ Use** puts it on the calendar in the next open slot:
+**✓ Use** puts it on the calendar on the day in the **For** box beside it,
+which starts at the next open slot; change it to any day from today that
+doesn't already have one of that kind (a day that does is refused, saying so).
+By default:
 
 - **A Movie** goes on the next day with no Movie (skipping days off). It takes
   over that day's Specular card and title, so the calendar, the dashboard
   and My Day show the Movie's title instead of just *Specular*. A batch that
   opens later for a day with a Movie already planned takes its title too.
 - **A Sleep** goes 4 days after the last one, as its own Specular Sleep card.
+
+Every compilation is written as one line, the same in the Planned list, the
+history and the output block: **11-30-2026 | MOVIE-033 | Could Spider-Man
+Survive The US Military, The Last of Us, World War Z, & The Death Note? (Full
+Movie)** (a Sleep: *SLEEP-012* and its title).
 
 Use then opens the compilation's page, which has:
 
