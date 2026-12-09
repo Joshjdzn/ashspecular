@@ -557,14 +557,16 @@ meant to open a particular section.
 
 **Days off.** A day off is a day no work can be done, so the work due on it is
 **spread over the working days from tomorrow up to it**, not piled onto the
-day before. That includes **every daily batch** (Long-form, Reading and Bits,
-opened when the day is marked) and **every repeating task** that falls on it
-(its occurrence for that day is made then, even when its next one isn't due
-yet). All of them show in My Day's **Do ahead**, however many there are; the
-list's usual limit is only for the rest. Every few hours the board checks the
-days off ahead and brings anything missing forward the same way (a channel or
-repeating task added after the day was marked). Made a working day again, the
-copies made for it go. Each of those days takes an even share (a day off in 5 days with
+day before. Its **recurring work** is different: **every daily batch**
+(Long-form, Reading and Bits, opened when the day is marked) and **every
+repeating task** that falls on it (its occurrence for that day is made then,
+even when its next one isn't due yet) goes **straight onto today's My Day**,
+marked *ahead, for* the day off, to be cleared in one go. Every few hours the
+board checks the days off ahead and does the same for anything missing (a
+channel or repeating task added after the day was marked), and brings onto My
+Day any recurring work that was spread over the days before one. Made a
+working day again, the batches go back to their day and the copies made for it
+go. Each of those days takes an even share (a day off in 5 days with
 4 VOs on it puts one VO on each of the 4 days before it). Any pieces left
 over go to the days with the least work already on them. The most pressing
 pieces (VOs first, then revisions, then the rest, earliest air date first)

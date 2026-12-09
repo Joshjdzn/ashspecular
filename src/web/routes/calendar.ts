@@ -3,10 +3,11 @@
  * off; and the subscribable feed (calendar.ics, signed by its own key).
  */
 import { CATEGORIES, CHANNELS } from "../../catalog.js";
-import { type CalendarMode, type StoredRecord, batchCountsByDay, batchesToDoOn, calendarRange, clearWorkDaysOn, dueOnDay, feedRecords, listDaysOff, saveDayOffMoves, setDayOff, setWorkDays } from "../../db/records.js";
+import { type CalendarMode, type StoredRecord, batchCountsByDay, batchesToDoOn, calendarRange, clearWorkDaysOn, dueOnDay, feedRecords, listDaysOff, pullDayOffRecurring, saveDayOffMoves, setDayOff, setWorkDays } from "../../db/records.js";
 import { closeTasksAhead, moveTasksForDayOff, openRepeatsOn, restoreTasksOn, tasksDueOn } from "../../db/tasks.js";
 import { DAY_SPAN, type StatusHide, calendarGrid, monthOf, renderCalendar, renderDay, renderWeek, weekStart } from "../pages/calendar.js";
-import { type WorkItem as MyWorkItem, projectBatches, remaining, spreadDayOff, taskItem, toItem } from "../work.js";
+import { type WorkItem as MyWorkItem, projectBatches, remaining, spreadDayOff, taskItem, toItem, workdayOf } from "../work.js";
+import { getDayEnd } from "../../db/timers.js";
 import { ORG_TZ, dateIn, shiftDate } from "../../parse/derive.js";
 import { isMonth } from "../../finance/money.js";
 import { buildIcs, checkFeedKey, feedKey, parseFeedOptions } from "../ics.js";
@@ -149,13 +150,16 @@ async function markDayOff(date: string, on: boolean): Promise<void> {
  * Days off already marked, brought up to date: any daily batch or repeating
  * task that falls on one and isn't open yet (a channel added since, a task
  * made repeating since, or a day marked before these were brought forward)
- * is opened and spread over the working days before it, leaving everything
- * already spread where it is. Run at start and every few hours.
+ * is opened and put on My Day's list, and any spread over the days before it
+ * (as days off used to) comes onto My Day too. Run at start and every few hours.
  */
 export async function catchUpDaysOff(): Promise<number> {
   const today = dateIn(ORG_TZ);
+  const myDay = workdayOf(new Date(), await getDayEnd()).day;
   let added = 0;
   for (const day of (await listDaysOff()).filter((d) => d > today)) {
+    // Recurring work spread over the days before it (as days off used to) comes onto My Day's list too.
+    added += await pullDayOffRecurring(day, myDay < day ? myDay : today);
     const batches = await openBatchesFor(day, () => true, { onDayOff: true });
     const tasks = await openRepeatsOn(day);
     if (!batches.opened && !tasks) continue;
@@ -176,12 +180,20 @@ async function spreadOff(date: string, only?: { batchIds: Set<number>; tasksOnly
   const now = new Date();
   const today = dateIn(ORG_TZ, now);
   if (date <= today) return;
-  const [allDue, allBatches, tasks, offs, work] = await Promise.all([dueOnDay(date), batchesToDoOn(date), tasksDueOn(date), listDaysOff(), loadWork(now)]);
+  const [allDue, allBatches, allTasks, offs, work, ended] = await Promise.all([dueOnDay(date), batchesToDoOn(date), tasksDueOn(date), listDaysOff(), loadWork(now), getDayEnd()]);
   // Catching up: only the new batches and tasks; what's spread already stays.
   const due = only ? [] : allDue;
   const batches = only ? allBatches.filter((b) => only.batchIds.has(b.id)) : allBatches;
-  // Tasks share the spread with records: their ids are kept apart by going negative.
-  const pieces = [...due, ...batches].map((r) => toItem(r)).filter((i): i is MyWorkItem => i !== null)
+  // The day's recurring work (its daily batches, its repeating tasks) goes straight onto My Day's list now:
+  // it's routine, best cleared in one go, and Ash would rather see it there than spread over the days before.
+  const myDay = workdayOf(now, ended).day;
+  const onto = myDay < date ? myDay : today;
+  const recurring = (t: (typeof allTasks)[number]) => Boolean(t.repeat) || t.aheadFor === date;
+  await setWorkDays(new Map(batches.map((b) => [b.id, onto] as const)));
+  await moveTasksForDayOff(date, new Map(allTasks.filter(recurring).map((t) => [t.id, onto] as const)));
+  const tasks = allTasks.filter((t) => !recurring(t));
+  // The rest (VOs, one-off tasks) spreads over the working days before it. Tasks share the spread with records: their ids go negative.
+  const pieces = due.map((r) => toItem(r)).filter((i): i is MyWorkItem => i !== null)
     .concat(tasks.map((t) => ({ ...taskItem(t, now), id: -t.id })));
   if (!pieces.length) return;
   const off = new Set(offs);
@@ -202,10 +214,8 @@ async function spreadOff(date: string, only?: { batchIds: Set<number>; tasksOnly
     load.set(i.day, (load.get(i.day) ?? 0) + remaining(i));
   }
   const spread = spreadDayOff(pieces, days, load);
-  const batchIds = new Set(batches.map((b) => b.id));
   const pick = (keep: (id: number) => boolean, map = (id: number) => id) => new Map([...spread].filter(([id]) => keep(id)).map(([id, d]) => [map(id), d] as const));
-  if (!only) await saveDayOffMoves(date, pick((id) => id > 0 && !batchIds.has(id)));
-  await setWorkDays(pick((id) => batchIds.has(id)));
+  if (!only) await saveDayOffMoves(date, pick((id) => id > 0));
   await moveTasksForDayOff(date, pick((id) => id < 0, (id) => -id));
 }
 

@@ -398,6 +398,25 @@ export async function dueOnDay(day: string): Promise<StoredRecord[]> {
   return rows.map(hydrate);
 }
 
+/**
+ * A day off's batches and repeating tasks that were put on a later working
+ * day before it: onto `onto` (My Day's day). What's on My Day already, or was
+ * taken back off it, stays where it is.
+ */
+export async function pullDayOffRecurring(day: string, onto: string): Promise<number> {
+  const { rowCount: b } = await pool.query(
+    `UPDATE records SET work_day = $2::date WHERE batch_no IS NOT NULL AND status = 'open' AND air_date = $1::date AND work_day > $2::date AND work_day < $1::date`,
+    [day, onto],
+  );
+  const { rowCount: t } = await pool.query(
+    `UPDATE tasks SET due = (($2::date + ((due AT TIME ZONE '${ORG_TZ}')::time)) AT TIME ZONE '${ORG_TZ}'), updated_at = now()
+      WHERE status = 'open' AND off_day = $1::date AND (repeat IS NOT NULL OR ahead_for = $1::date)
+        AND (due AT TIME ZONE '${ORG_TZ}')::date > $2::date AND (due AT TIME ZONE '${ORG_TZ}')::date < $1::date`,
+    [day, onto],
+  );
+  return (b ?? 0) + (t ?? 0);
+}
+
 /** Daily batches to be worked on other days than their own: batch → that day. */
 export async function setWorkDays(days: Map<number, string>): Promise<void> {
   for (const [id, day] of days) await pool.query(`UPDATE records SET work_day = $2::date WHERE id = $1 AND batch_no IS NOT NULL`, [id, day]);

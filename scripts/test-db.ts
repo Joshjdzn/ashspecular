@@ -712,13 +712,14 @@ t("every page opens with a little of everything in it", await crawl(), []);
     [category, instantIn(off, "10:00", ORG_TZ)],
   )).rows[0].id);
   const taskDay = async () => (await pool.query(`SELECT to_char(due AT TIME ZONE '${ORG_TZ}', 'YYYY-MM-DD HH24:MI') AS due, to_char(off_day, 'YYYY-MM-DD') AS off FROM tasks WHERE id = $1`, [task])).rows[0];
+  const dayNow = workdayOf(new Date(), await getDayEnd()).day;
   const batches = async () => (await pool.query(
-    `SELECT count(*)::int AS n, count(*) FILTER (WHERE work_day > $2::date AND work_day < $1::date)::int AS ahead FROM records WHERE batch_no IS NOT NULL AND air_date = $1::date AND status = 'open'`, [off, today],
+    `SELECT count(*)::int AS n, count(*) FILTER (WHERE work_day = $2::date)::int AS ahead FROM records WHERE batch_no IS NOT NULL AND air_date = $1::date AND status = 'open'`, [off, dayNow],
   )).rows[0];
   await post("/days-off", { date: off });
   const marked = { batches: await batches(), task: await taskDay() };
-  t("Day off: its daily batches are opened and done ahead on the working days before it; its task moves before it too, same time", [
-    marked.batches.n > 0, marked.batches.ahead === marked.batches.n, marked.task.due < off, marked.task.due.endsWith("10:00"), marked.task.off,
+  t("Day off: its daily batches are opened and put straight on today's My Day; its repeating task comes to today too, same time", [
+    marked.batches.n > 0, marked.batches.ahead === marked.batches.n, marked.task.due.startsWith(dayNow), marked.task.due.endsWith("10:00"), marked.task.off,
   ], [true, true, true, true, off]);
   await post(`/days-off/${off}`, { on: "0" });
   const back = { batches: (await pool.query(`SELECT count(*) FILTER (WHERE work_day IS NOT NULL)::int AS n FROM records WHERE batch_no IS NOT NULL AND air_date = $1::date`, [off])).rows[0].n, task: await taskDay() };
@@ -733,7 +734,7 @@ t("every page opens with a little of everything in it", await crawl(), []);
   const copyOf = async () => (await pool.query(`SELECT id, to_char(due AT TIME ZONE '${ORG_TZ}', 'YYYY-MM-DD HH24:MI') AS due, to_char(off_day, 'YYYY-MM-DD') AS off FROM tasks WHERE title = 'Post the community update' AND ahead_for = $1::date AND status = 'open'`, [off])).rows;
   await post("/days-off", { date: off });
   const made = await copyOf();
-  t("Day off: a repeating task whose occurrence falls on it is opened for it and done ahead, same time", [made.length, made[0]?.due < off, made[0]?.due.endsWith("11:00"), made[0]?.off], [1, true, true, off]);
+  t("Day off: a repeating task whose occurrence falls on it is opened for it and put on today's My Day, same time", [made.length, made[0]?.due.startsWith(dayNow), made[0]?.due.endsWith("11:00"), made[0]?.off], [1, true, true, off]);
   // Catching up: a batch and the task's copy that went missing are opened and spread again; what's spread stays.
   const { catchUpDaysOff } = await import("../src/web/routes/calendar.js");
   const oneBatch = (await pool.query(`SELECT id, channel FROM records WHERE batch_no IS NOT NULL AND air_date = $1::date AND status = 'open' ORDER BY id LIMIT 2`, [off])).rows;
@@ -743,8 +744,13 @@ t("every page opens with a little of everything in it", await crawl(), []);
   const added = await catchUpDaysOff();
   const reopened = (await pool.query(`SELECT to_char(work_day, 'YYYY-MM-DD') AS d FROM records WHERE batch_no IS NOT NULL AND air_date = $1::date AND channel = $2 AND status = 'open'`, [off, oneBatch[0].channel])).rows[0];
   t("…catching up: a missing batch and repeating task are opened and done ahead; nothing already spread moves; running it again adds nothing", [
-    added >= 2, Boolean(reopened?.d && reopened.d < off), (await copyOf())[0]?.due < off, (await pool.query("SELECT to_char(work_day, 'YYYY-MM-DD') AS d FROM records WHERE id = $1", [oneBatch[1].id])).rows[0].d === keptDay, await catchUpDaysOff(),
+    added >= 2, reopened?.d === dayNow, (await copyOf())[0]?.due < off, (await pool.query("SELECT to_char(work_day, 'YYYY-MM-DD') AS d FROM records WHERE id = $1", [oneBatch[1].id])).rows[0].d === keptDay, await catchUpDaysOff(),
   ], [true, true, true, true, 0]);
+  // A day off marked before recurring work went straight to My Day: what was spread before it comes onto My Day.
+  const spreadOne = (await pool.query(`SELECT id FROM records WHERE batch_no IS NOT NULL AND air_date = $1::date AND status = 'open' ORDER BY id DESC LIMIT 1`, [off])).rows[0].id;
+  await pool.query("UPDATE records SET work_day = $2::date WHERE id = $1", [spreadOne, shiftDate(off, -1)]);
+  await catchUpDaysOff();
+  t("…recurring work a day off spread over the days before it (as it used to) is brought onto My Day", (await pool.query("SELECT to_char(work_day, 'YYYY-MM-DD') AS d FROM records WHERE id = $1", [spreadOne])).rows[0].d, dayNow);
   await post(`/days-off/${off}`, { on: "0" });
   t("…made a working day again, the copy made for it goes (the chain brings the day's own)", (await copyOf()).length, 0);
   await pool.query("DELETE FROM tasks WHERE id = $1", [dailyTask]);

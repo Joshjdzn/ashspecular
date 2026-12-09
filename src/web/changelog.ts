@@ -19,6 +19,13 @@ export interface Release {
 
 export const RELEASES: Release[] = [
   {
+    id: "2026-12-09-days-off-my-day",
+    title: "A day off's recurring work goes straight onto My Day",
+    changes: [
+      { text: "Mark a day off and its daily batches and repeating tasks go straight onto today's My Day, marked ahead for that day, instead of being spread over the days before it. Days off already marked are moved over by themselves. VOs and one-off tasks still spread.", href: "/my-day" },
+    ],
+  },
+  {
     id: "2026-12-09-days-off-ahead",
     title: "Days off bring all their recurring work ahead",
     changes: [
