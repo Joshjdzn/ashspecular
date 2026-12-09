@@ -19,6 +19,13 @@ export interface Release {
 
 export const RELEASES: Release[] = [
   {
+    id: "2026-12-09-ahead-grouped",
+    title: "Work done ahead is grouped by day",
+    changes: [
+      { text: "In My Day, everything done ahead for a day off is folded under one header for that day: what's in it, the time left and a progress bar. Open it for a checklist of its tasks and its Reading and Bits batches, grouped.", href: "/my-day" },
+    ],
+  },
+  {
     id: "2026-12-09-change-narrator",
     title: "Change the narrator on a submitted or approved VO",
     changes: [

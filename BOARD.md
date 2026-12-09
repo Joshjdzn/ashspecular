@@ -561,7 +561,11 @@ day before. Its **recurring work** is different: **every daily batch**
 (Long-form, Reading and Bits, opened when the day is marked) and **every
 repeating task** that falls on it (its occurrence for that day is made then,
 even when its next one isn't due yet) goes **straight onto today's My Day**,
-marked *ahead, for* the day off, to be cleared in one go. Every few hours the
+to be cleared in one go. In My Day's list it's folded under one header per
+day (*Thursday 12/10 · Day off · 4 tasks · 5 Reading · 8 Bits · 1 Long-form*,
+with the time left and a progress bar), after today's own work; open it for a
+checklist of its tasks and long-form, and its Reading and Bits batches grouped
+by kind. Every few hours the
 board checks the days off ahead and does the same for anything missing (a
 channel or repeating task added after the day was marked), and brings onto My
 Day any recurring work that was spread over the days before one. Made a

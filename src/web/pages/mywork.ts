@@ -294,7 +294,7 @@ const batchGroupKey = (i: WorkItem) => `${i.type}-${(i.airDate ?? "").replace(/-
  * can be ungrouped on its own: then its batches are rows of their own, with
  * how many uploads are done, under a line that groups them again.
  */
-function groupBatches(items: WorkItem[], now: Date, running: string | null, back: string, exploded: string[] = [], today?: string): string {
+function groupBatches(items: WorkItem[], now: Date, running: string | null, back: string, exploded: string[] = [], today?: string, quiet = false): string {
   const units = (i: WorkItem) => {
     const target = i.record?.batchTarget ?? 1;
     return isBatch(i.type) && target > 1 ? `<span class="wunits">${Math.min(target, i.record?.batchDone ?? 0)}/${target} uploaded</span>` : "";
@@ -312,7 +312,7 @@ function groupBatches(items: WorkItem[], now: Date, running: string | null, back
     const t = TYPE_BY_ID.get(batches[0]!.type)!;
     const kind = batches[0]!.type === "reading" ? "Reading" : "Bits";
     const day = batches[0]!.airDate;
-    const whose = day && today && day > today ? whyNow(batches[0]!, now, today) : "today";
+    const whose = quiet ? "" : day && today && day > today ? whyNow(batches[0]!, now, today) : "today";
     const name = `${batches.length} ${kind} batches`;
     if (exploded.includes(key)) {
       return `<div class="wgrouphead" style="--wc:${t.colour}"><span>${esc(name)} · ${esc(whose)}</span><span class="wghacts">${toggle(key, false, "⤡ Group", `Fold these ${kind} batches back into one row`)}${removeAll(batches, kind)}</span></div>
@@ -325,7 +325,7 @@ function groupBatches(items: WorkItem[], now: Date, running: string | null, back
     const pct = est ? Math.min(100, Math.round((spent / est) * 100)) : 0;
     return `<details class="wgroup"${batches.some((i) => itemKey(i) === running) ? " open" : ""}>
     <summary class="wrow" style="--wc:${t.colour}"><span class="wtype">${esc(t.short)}</span>
-      <div class="wmain"><span class="wt">${esc(name)}</span><div class="wmeta"><span class="wwhy">${esc(whose)}</span><span>${esc(fmtMin(left))} left · ${esc(each)}</span></div></div>
+      <div class="wmain"><span class="wt">${esc(name)}</span><div class="wmeta">${whose ? `<span class="wwhy">${esc(whose)}</span>` : ""}<span>${esc(fmtMin(left))} left · ${esc(each)}</span></div></div>
       <div class="wtime"><span class="wbar"><i style="width:${pct}%"></i></span><span class="wnum">${spent >= 1 ? `${esc(fmtMin(spent))} / ` : ""}${esc(fmtMin(est))}</span></div>
       <div class="wacts">${toggle(key, true, "⤢", `Each of these ${kind} batches as its own row`)}<a class="wbtn" href="/recurring${day && today && day > today ? `?day=${day}` : ""}" title="Open Recurring to tick uploads">↗</a>${removeAll(batches, kind)}</div>
     </summary>
@@ -345,6 +345,70 @@ function groupBatches(items: WorkItem[], now: Date, running: string | null, back
     out.push(groupHtml(key, batches));
   }
   return out.join("");
+}
+
+/** A quick piece done ahead, as a checklist line: tick it off, what it is, its time, and the timer. */
+function checkRow(i: WorkItem, running: string | null, back: string): string {
+  const t = TYPE_BY_ID.get(i.type)!;
+  const on = i.id !== null && running === itemKey(i);
+  const kind = i.task ? '<input type="hidden" name="kind" value="task">' : "";
+  const hidden = `<input type="hidden" name="id" value="${i.id}">${kind}<input type="hidden" name="back" value="${esc(back)}">`;
+  const cat = i.task ? TASK_CATEGORY.get(i.task.category) : null;
+  return `<div class="mdtk${on ? " on" : ""}" style="--wc:${cat?.colour ?? t.colour}">
+    <form method="post" action="/timer/done">${hidden}<button class="mdtkdone" title="Done — clear it" aria-label="${esc(`Done: ${i.title}`)}"></button></form>
+    <a class="mdtkt" href="${workHref(i)}">${esc(i.title)}</a>
+    <span class="mdtkmeta">${cat ? `${cat.emoji} ` : `<span class="mdtktype">${esc(t.short)}</span> `}${esc(fmtMin(remaining(i)))}</span>
+    ${on
+      ? `<form method="post" action="/timer/stop"><input type="hidden" name="back" value="${esc(back)}"><button class="wbtn on" title="Stop the timer">${PAUSE_ICON}</button></form>`
+      : `<form method="post" action="/timer/start">${hidden}<button class="wbtn" title="Start the timer">${PLAY_ICON}</button></form>`}
+  </div>`;
+}
+
+/**
+ * Today's list, with the recurring work brought ahead for other days (a day
+ * off's batches and repeating tasks) folded under one header a day: when it's
+ * for, whether that's a day off, what's in it by kind, and the time left on
+ * it. Today's own work comes first, as it always was; each day's opens to its
+ * rows (its batches still grouped by kind).
+ */
+function aheadByDay(items: WorkItem[], now: Date, running: string | null, back: string, exploded: string[], today: string, daysOff: Set<string>): string {
+  const forDay = (i: WorkItem) => {
+    const d = (i.record?.batchNo || i.task?.aheadFor) ? aheadFor(i) : null;
+    return d && d > today ? d : null;
+  };
+  const own = items.filter((i) => !forDay(i));
+  const days = new Map<string, WorkItem[]>();
+  for (const i of items) {
+    const d = forDay(i);
+    if (d) days.set(d, [...(days.get(d) ?? []), i]);
+  }
+  const blocks = [...days].sort(([a], [b]) => a.localeCompare(b)).map(([day, list]) => {
+    const count = (types: WorkType[]) => list.filter((i) => types.includes(i.type)).length;
+    const kinds = [
+      [count(["task"]), "task"], [count(["reading"]), "Reading"], [count(["bits"]), "Bits"], [count(["longform"]), "Long-form"],
+    ].filter(([n]) => n) as Array<[number, string]>;
+    const what = kinds.map(([n, k]) => `${n} ${k === "task" ? `task${n === 1 ? "" : "s"}` : k}`).join(" · ");
+    const est = list.reduce((n, i) => n + i.est, 0), spent = list.reduce((n, i) => n + Math.min(i.spent, i.est), 0), left = list.reduce((n, i) => n + remaining(i), 0);
+    const pct = est ? Math.min(100, Math.round((spent / est) * 100)) : 0;
+    const name = `${new Intl.DateTimeFormat("en-US", { weekday: "long", timeZone: "UTC" }).format(new Date(`${day}T12:00:00Z`))} ${usDate(day).replace(/\/\d{4}$/, "")}`;
+    const open = list.some((i) => itemKey(i) === running);
+    // The quick ones (tasks, the long-form) as a checklist; the Reading and Bits batches grouped by kind, as everywhere.
+    const quick = list.filter((i) => i.task || i.type === "longform");
+    const batches = list.filter((i) => !(i.task || i.type === "longform"));
+    return `<details class="mdahd"${open ? " open" : ""}>
+      <summary><span class="mdahdchev" aria-hidden="true"></span>
+        <span class="mdahdhead"><span class="mdahdday"><b>${esc(name)}</b>${daysOff.has(day) ? `<span class="mdahdoff">Day off</span>` : `<span class="mdahdoff ahead">Opened ahead</span>`}</span>
+          <span class="mdahdwhat">${esc(what)}</span></span>
+        <span class="mdahdtime"><b>${esc(fmtMin(left))}</b><span class="wbar"><i style="width:${pct}%"></i></span></span></summary>
+      <div class="mdahdbody">
+        ${quick.length ? `<div class="mdtks">${quick.map((i) => checkRow(i, running, back)).join("")}</div>` : ""}
+        ${batches.length ? `<div class="wlist">${groupBatches(batches, now, running, back, exploded, today, true)}</div>` : ""}
+      </div>
+    </details>`;
+  });
+  return `${own.length ? `<div class="wlist">${groupBatches(own, now, running, back, exploded, today)}</div>` : ""}${
+    blocks.length ? `<div class="mdahds"><p class="mdahdlbl">Done ahead, for other days</p>${blocks.join("")}</div>` : ""
+  }`;
 }
 
 /** A cleared piece: what it was, tracked against its estimate, and No time if someone else did it. */
@@ -606,7 +670,7 @@ export function renderMyDay(shell: Shell, d: MyDayData): string {
   const todayList = `<section class="panel"><h2>${esc(dayName)} <span class="sub">— ${d.required.length} to do · ${esc(fmtMin(leftToday))} left${
     d.required.some((i) => whyNow(i, d.now, d.today).endsWith("late")) ? ` · <b class="late">${d.required.filter((i) => whyNow(i, d.now, d.today).endsWith("late")).length} late</b>` : ""
   }</span></h2>
-    ${todayWork.length ? `<div class="wlist">${groupBatches(todayWork, d.now, running, back, d.exploded ?? [], d.today)}</div>` : `<div class="empty">Everything due ${w && (w.carried || w.ahead) ? `on ${esc(dayName)}` : "today"} is done. Do ahead is below.</div>`}
+    ${todayWork.length ? aheadByDay(todayWork, d.now, running, back, d.exploded ?? [], d.today, new Set(shell.daysOff ?? [])) : `<div class="empty">Everything due ${w && (w.carried || w.ahead) ? `on ${esc(dayName)}` : "today"} is done. Do ahead is below.</div>`}
   </section>`;
 
   const doneList = d.done.length ? doneToday(d.done, d.today) : "";

@@ -721,6 +721,8 @@ t("every page opens with a little of everything in it", await crawl(), []);
   t("Day off: its daily batches are opened and put straight on today's My Day; its repeating task comes to today too, same time", [
     marked.batches.n > 0, marked.batches.ahead === marked.batches.n, marked.task.due.startsWith(dayNow), marked.task.due.endsWith("10:00"), marked.task.off,
   ], [true, true, true, true, off]);
+  const grouped = await app.inject({ method: "GET", url: "/my-day", headers: { cookie } });
+  t("…in My Day it's one group for the day, saying it's a day off, its tasks a checklist", [grouped.body.includes('class="mdahd"'), grouped.body.includes('class="mdahdoff">Day off'), grouped.body.includes('class="mdtk')], [true, true, true]);
   await post(`/days-off/${off}`, { on: "0" });
   const back = { batches: (await pool.query(`SELECT count(*) FILTER (WHERE work_day IS NOT NULL)::int AS n FROM records WHERE batch_no IS NOT NULL AND air_date = $1::date`, [off])).rows[0].n, task: await taskDay() };
   t("…made a working day again: the batches are back on their own day, the task due when it was", [back.batches, back.task], [0, { due: `${off} 10:00`, off: null }]);
