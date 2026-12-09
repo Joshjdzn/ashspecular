@@ -19,6 +19,13 @@ export interface Release {
 
 export const RELEASES: Release[] = [
   {
+    id: "2026-12-09-thumb-title",
+    title: "A Movie's title follows its thumbnail",
+    changes: [
+      { text: "A Movie's title now names first the source whose thumbnail it reuses (its most-viewed not used before). Choose another thumbnail on its page and the title is rewritten to lead with that one.", href: "/story-lab#specular" },
+    ],
+  },
+  {
     id: "2026-12-09-stories-only",
     title: "The production queue and Check a title are Stories only",
     changes: [

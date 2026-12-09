@@ -91,7 +91,7 @@ import { fmtMoney, isMonth, parseMoney, monthlyEquivalent, nextBill as finNextBi
 import { computePay, describePay, modelOn, parseTiers } from "../src/finance/pay.js";
 import { DEFAULT_THRESHOLDS, breakEven, derived, pnl as finPnl, project as finProject, reportingMonth, sustainability, type ExpenseFact, type Facts } from "../src/finance/metrics.js";
 import { parseMultipart } from "../src/web/finance/routes.js";
-import { moviePicks, sleepPicks, shapeOf, oneEach, nextMovieSlot, nextSleepSlot, maxOverlap, thumbPick, type Source as CompSource } from "../src/compilations/engine.js";
+import { moviePicks, retitle, sleepPicks, shapeOf, oneEach, nextMovieSlot, nextSleepSlot, maxOverlap, thumbPick, type Source as CompSource } from "../src/compilations/engine.js";
 import { tidyPackage } from "../src/compilations/package.js";
 import { clock, compilationLine, outputBlock, packageBlock, parseRuntime, renderCompilation, videoIdOf } from "../src/web/specular.js";
 import { readSplits, voiceBox, checkMark, channelChips } from "../src/web/finance/ui.js";
@@ -2168,6 +2168,19 @@ t("title shapes: who, what happens, to what", [shapeOf("What If Spider-Man Had S
 const avCat = ["Gojo", "Sukuna", "Batman", "Deadpool", "Naruto", "Goku"].map((h, i) => cs(`av${i}`, `What If ${h} Joined The Avengers?`, `2026-0${i + 1}-10`, 20 * 60, 100000 * (i + 1)));
 const mvPicks = moviePicks(avCat, [], { today: "2026-09-28" });
 t("a Movie: four sources under one umbrella title, 60-90+ minutes", [mvPicks[0]!.sources.length, /^What If .+, .+, .+, & .+ Joined The Avengers\? \(Full Movie\)$/.test(mvPicks[0]!.title), mvPicks[0]!.runtime], [4, true, 80 * 60]);
+{
+  // The thumbnail rules the title: whoever's thumbnail it'll reuse (its most-viewed, not used before) is named first.
+  const p0 = mvPicks[0]!;
+  const lead = thumbPick(p0.sources, new Set())!;
+  const leadHero = lead.title.replace(/^What If (.+) Joined The Avengers\?$/, "$1");
+  const used = moviePicks(avCat, [], { today: "2026-09-28", usedThumbs: new Set([lead.id]) }).find((p) => p.combo === p0.combo)!;
+  const next = thumbPick(used.sources, new Set([lead.id]))!;
+  t("a Movie's title names its thumbnail's source first (the most-viewed); with that thumbnail used, the next most-viewed leads instead", [
+    p0.sources[0]!.id === lead.id, p0.title.startsWith(`What If ${leadHero},`), used.sources[0]!.id === next.id, used.title.startsWith(`What If ${next.title.replace(/^What If (.+) Joined The Avengers\?$/, "$1")},`),
+  ], [true, true, true, true]);
+  const other = p0.sources[2]!;
+  t("…and choosing another thumbnail rewrites the title with that one first", retitle(p0.concept, p0.sources, other.id)?.startsWith(`What If ${other.title.replace(/^What If (.+) Joined The Avengers\?$/, "$1")},`), true);
+}
 const mvPast = [{ kind: "movie" as const, concept: "x", date: "2026-09-01", sources: ["av5", "av4", "av3"] }];
 const mvPicks2 = moviePicks(avCat, mvPast, { today: "2026-09-28" });
 t("never more than two sources shared with an earlier Movie", [mvPicks2.length > 0, mvPicks2.every((p) => maxOverlap(p.sources.map((x) => x.id), mvPast, "movie") <= 2)], [true, true]);

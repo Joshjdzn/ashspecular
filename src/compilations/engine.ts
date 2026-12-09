@@ -328,7 +328,7 @@ function combosOf(g: Group, ctx: Ctx, size: number): Array<Array<{ r: Read; item
 }
 
 /** Every Movie worth considering, best first. */
-export function moviePicks(sources: Source[], past: PastCompilation[], opts: { today: string; skipped?: Set<string>; limit?: number }): Pick[] {
+export function moviePicks(sources: Source[], past: PastCompilation[], opts: { today: string; skipped?: Set<string>; limit?: number; usedThumbs?: Set<string> }): Pick[] {
   const ctx: Ctx = { kind: "movie", today: opts.today, typical: typicalRuntime(sources), pct: percentiles(sources), past, skipped: opts.skipped ?? new Set() };
   const reads = sources.map(read);
   const out: Pick[] = [];
@@ -339,8 +339,9 @@ export function moviePicks(sources: Source[], past: PastCompilation[], opts: { t
         const secs = combo.reduce((a, m) => a + runtimeOf(m.r.s, ctx.typical), 0);
         if (size === 5 && combo.slice(0, 4).reduce((a, m) => a + runtimeOf(m.r.s, ctx.typical), 0) >= 55 * 60) continue;
         if (size === 4 && secs < 45 * 60) continue;
-        // Most recent first reads naturally in a title; the editor package settles the play order.
-        const ordered = [...combo].sort((a, b) => b.r.s.published.localeCompare(a.r.s.published));
+        // The thumbnail leads: the source whose thumbnail it'll reuse (its most-viewed not used before) is named
+        // first, so the title matches the picture; the rest most recent first. The editor package settles the play order.
+        const ordered = thumbFirst(combo, opts.usedThumbs ?? new Set());
         const ids = ordered.map((m) => m.r.s.id);
         const key = [...ids].sort().join(",");
         if (ctx.skipped.has(key)) continue;
@@ -504,6 +505,28 @@ export function nextSleepSlot(today: string, lastSleep: string | null, taken: Se
  * that thumbnail has been used before (by another compilation, or listed by
  * hand), then the next most-viewed; null when every source's has been used.
  */
+/** A combination's members in title order: its thumbnail's source first (the thumbnail rules the title), then the rest most recent first. */
+function thumbFirst<M extends { r: Read }>(members: M[], used: Set<string>): M[] {
+  const recent = [...members].sort((a, b) => b.r.s.published.localeCompare(a.r.s.published));
+  const lead = thumbPick(members.map((m) => m.r.s), used);
+  return lead ? [...recent.filter((m) => m.r.s.id === lead.id), ...recent.filter((m) => m.r.s.id !== lead.id)] : recent;
+}
+
+/**
+ * A planned Movie's title again, with `firstId`'s source named first: when its
+ * thumbnail changes, the title follows the picture. Null when its sources no
+ * longer make its concept (the title then stays as it is).
+ */
+export function retitle(concept: string, sources: Source[], firstId: string): string | null {
+  const g = movieGroups(sources.map(read)).find((x) => x.concept === concept);
+  if (!g) return null;
+  const mine = g.members.filter((m) => sources.some((s) => s.id === m.r.s.id));
+  if (mine.length !== sources.length) return null;
+  const recent = [...mine].sort((a, b) => b.r.s.published.localeCompare(a.r.s.published));
+  const ordered = [...recent.filter((m) => m.r.s.id === firstId), ...recent.filter((m) => m.r.s.id !== firstId)];
+  return g.title(ordered.map((m) => m.item));
+}
+
 export function thumbPick<T extends { id: string; title: string; views: number | null }>(sources: T[], used: Set<string>): T | null {
   return [...sources].filter((s) => !used.has(s.id)).sort((a, b) => (b.views ?? -1) - (a.views ?? -1) || a.title.localeCompare(b.title))[0] ?? null;
 }

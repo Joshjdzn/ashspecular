@@ -1632,6 +1632,13 @@ By default:
   opens later for a day with a Movie already planned takes its title too.
 - **A Sleep** goes 4 days after the last one, as its own Specular Sleep card.
 
+**The thumbnail rules the title.** A Movie's title names first the source
+whose thumbnail it reuses (its most-viewed source whose thumbnail hasn't been
+used), so the title matches the picture: with Toji's the most-viewed, it's
+*What If Toji, Rimuru, Spider-Man, & Sukuna Were In The Boys?*. Choose another
+thumbnail on its page and a planned Movie's title is rewritten to lead with
+that source (and its card on the calendar with it).
+
 Every compilation is written as one line, the same in the Planned list, the
 history and the output block: **11-30-2026 | MOVIE-033 | Could Spider-Man
 Survive The US Military, The Last of Us, World War Z, & The Death Note? (Full

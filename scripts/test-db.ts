@@ -551,6 +551,15 @@ t("every page opens with a little of everything in it", await crawl(), []);
     t("…a past day and a day that has a Movie are refused, saying why; a free day is used", [
       decodeURIComponent(past.location ?? "").includes("has passed"), decodeURIComponent(clash.location ?? "").includes("already has a Movie"), (await listCompilations({ id: made }))[0]?.slotDate,
     ], [true, true, free]);
+    // The thumbnail rules the title: it starts with the source whose thumbnail it reuses; choose another and the title follows.
+    const [mc] = await listCompilations({ id: made });
+    const heroOf = (t: string) => t.replace(/^What If (.+) Joined The Avengers\?$/, "$1");
+    const firstNamed = (title: string) => title.replace(/^What If ([^,]+),.*$/, "$1");
+    const startsRight = firstNamed(mc!.title) === heroOf(mc!.sources.find((x) => x.id === mc!.thumb)?.title ?? "");
+    const otherSrc = mc!.sources.find((x) => x.id !== mc!.thumb)!;
+    await post(`/story-lab/specular/${made}/thumb`, { video: otherSrc.id });
+    const [after] = await listCompilations({ id: made });
+    t("…its title names its thumbnail's source first; choosing another thumbnail renames it to lead with that one", [startsRight, firstNamed(after!.title), after!.thumb], [true, heroOf(otherSrc.title), otherSrc.id]);
   }
 }
 

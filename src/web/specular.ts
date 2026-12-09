@@ -9,7 +9,7 @@ import {
   listSkips, removeExclusion, renameCompilation, savePackage, setRuntime, setSources, sourceTexts, syncPosted, takenDays, todayOrg, voiceSamples,
   addUsedThumbs, listUsedThumbs, removeUsedThumb, setThumb, type Compilation, type UsedThumb,
 } from "../db/compilations.js";
-import { moviePicks, nextMovieSlot, nextSleepSlot, sleepPicks, thumbPick, typicalRuntime, type Kind, type Pick, type Source } from "../compilations/engine.js";
+import { moviePicks, nextMovieSlot, nextSleepSlot, retitle, sleepPicks, thumbPick, typicalRuntime, type Kind, type Pick, type Source } from "../compilations/engine.js";
 import { canWritePackages, writePackage } from "../compilations/package.js";
 import { usDate } from "../parse/derive.js";
 import { channelColour, layout, pageHeader, type Shell } from "./page.js";
@@ -69,8 +69,9 @@ export interface SpecularState {
 
 async function picksFor(kind: Kind, catalog: Source[]): Promise<{ picks: Pick[]; slot: string }> {
   const today = todayOrg();
-  const [past, skips, days] = await Promise.all([loadPast(), listSkips(kind), takenDays(kind)]);
-  const picks = kind === "movie" ? moviePicks(catalog, past, { today, skipped: skips, limit: 30 }) : sleepPicks(catalog, past, { today, skipped: skips, limit: 30 });
+  const [past, skips, days, used] = await Promise.all([loadPast(), listSkips(kind), takenDays(kind), listUsedThumbs()]);
+  // The thumbnail it'll reuse leads the title: the same pick as the one claimed when it's used.
+  const picks = kind === "movie" ? moviePicks(catalog, past, { today, skipped: skips, limit: 30, usedThumbs: new Set(used.map((t) => t.videoId)) }) : sleepPicks(catalog, past, { today, skipped: skips, limit: 30 });
   const slot = kind === "movie" ? nextMovieSlot(today, days.taken, days.daysOff) : nextSleepSlot(today, days.last, days.taken);
   return { picks, slot };
 }
@@ -488,7 +489,16 @@ export function registerSpecular(app: FastifyInstance, shell: (active: string) =
     const [c] = Number.isInteger(id) && id > 0 ? await listCompilations({ id }) : [];
     if (!c) return reply.redirect("/story-lab/specular");
     const video = str(request.body?.video);
-    if (!video || c.sources.some((s) => s.id === video)) await setThumb(id, video || null);
+    if (!video || c.sources.some((s) => s.id === video)) {
+      const ok = await setThumb(id, video || null);
+      // The thumbnail rules the title: a planned Movie's title now names its thumbnail's source first.
+      if (ok && video && c.kind === "movie" && c.status === "planned") {
+        const { sources } = await loadCatalog();
+        const full = c.sources.map((x) => sources.find((s) => s.id === x.id) ?? { ...x, movieUses: 0, sleepUses: 0 });
+        const title = retitle(c.concept, full as Source[], video);
+        if (title && title !== c.title) await renameCompilation(id, title);
+      }
+    }
     return reply.redirect(`/story-lab/specular/${id}`);
   });
   app.post<{ Body: Record<string, string | undefined> }>("/story-lab/specular/thumbs", async (request, reply) => {
