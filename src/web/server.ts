@@ -25,6 +25,7 @@ import { loadChannelColours } from "../jobs/avatars.js";
 import { startIdeaJobs } from "../jobs/ideas.js";
 import { startCompetitorJobs } from "../jobs/competitors.js";
 import { startStoryIdeas } from "../jobs/storyideas.js";
+import { startDaysOffJobs } from "../jobs/daysoff.js";
 import { startHourlyRead } from "../jobs/hourly.js";
 import { repairCatchUpPushes } from "../jobs/postcheck.js";
 import { restoreMoves } from "../db/records.js";
@@ -110,6 +111,7 @@ export async function startWeb(): Promise<void> {
     startHourlyRead();
     // Narrators' VOs given out on activated channels.
     startNarrationJobs();
+    startDaysOffJobs();
   }
 
   await app.listen({ port: config.port, host: "0.0.0.0" });

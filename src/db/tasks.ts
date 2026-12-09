@@ -201,6 +201,31 @@ export async function openTasksAhead(days: string[], workOn: string): Promise<nu
 }
 
 /**
+ * A day off: each open repeating task that falls on it gets that day's
+ * occurrence now, due on the day at its usual time and marked as for it, so
+ * the day off moves it to a working day before (like everything due then).
+ * The chain itself skips days off, so it's never made twice; one already
+ * made isn't either. Returns how many were made.
+ */
+export async function openRepeatsOn(day: string): Promise<number> {
+  const { rows } = await pool.query(`SELECT * FROM tasks WHERE status = 'open' AND repeat IS NOT NULL AND due IS NOT NULL`);
+  let made = 0;
+  for (const t of rows.map(row)) {
+    const from = t.aheadFor ?? dateIn(ORG_TZ, t.due!);
+    if (!fallsOn(from, t.repeat!, day)) continue;
+    const time = new Intl.DateTimeFormat("en-GB", { timeZone: ORG_TZ, hour: "2-digit", minute: "2-digit", hourCycle: "h23" }).format(t.due!);
+    const { rowCount } = await pool.query(
+      `INSERT INTO tasks (title, body, category, priority, person, due, est_min, author, notes, ahead_for)
+       SELECT $1, $2, $3, $4, $5, $6, $7, $8, $9, $10::date
+        WHERE NOT EXISTS (SELECT 1 FROM tasks WHERE title = $1 AND ahead_for = $10::date)`,
+      [t.title, t.body, t.category, t.priority, t.person, instantIn(day, time, ORG_TZ), t.estMin, t.author, t.notes, day],
+    );
+    made += rowCount ?? 0;
+  }
+  return made;
+}
+
+/**
  * A day opened ahead, closed again: its copies opened ahead and still open
  * go, and a repeating task's own occurrence brought to today goes back to
  * its day, same time.

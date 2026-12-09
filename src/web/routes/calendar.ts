@@ -4,7 +4,7 @@
  */
 import { CATEGORIES, CHANNELS } from "../../catalog.js";
 import { type CalendarMode, type StoredRecord, batchCountsByDay, batchesToDoOn, calendarRange, clearWorkDaysOn, dueOnDay, feedRecords, listDaysOff, saveDayOffMoves, setDayOff, setWorkDays } from "../../db/records.js";
-import { moveTasksForDayOff, restoreTasksOn, tasksDueOn } from "../../db/tasks.js";
+import { closeTasksAhead, moveTasksForDayOff, openRepeatsOn, restoreTasksOn, tasksDueOn } from "../../db/tasks.js";
 import { DAY_SPAN, type StatusHide, calendarGrid, monthOf, renderCalendar, renderDay, renderWeek, weekStart } from "../pages/calendar.js";
 import { type WorkItem as MyWorkItem, projectBatches, remaining, spreadDayOff, taskItem, toItem } from "../work.js";
 import { ORG_TZ, dateIn, shiftDate } from "../../parse/derive.js";
@@ -129,14 +129,41 @@ async function calendar(
 async function markDayOff(date: string, on: boolean): Promise<void> {
   await setDayOff(date, on);
   if (on) {
-    if (date > dateIn(ORG_TZ)) await openBatchesFor(date, () => true, { onDayOff: true }).catch((err) => console.error("[days off] couldn't open the day's batches:", err));
+    if (date > dateIn(ORG_TZ)) {
+      await openBatchesFor(date, () => true, { onDayOff: true }).catch((err) => console.error("[days off] couldn't open the day's batches:", err));
+      // Every repeating task that falls on it too, so it's done ahead with the rest.
+      await openRepeatsOn(date).catch((err) => console.error("[days off] couldn't open the day's repeating tasks:", err));
+    }
     await spreadOff(date).catch((err) => console.error("[days off] couldn't spread the work:", err));
   } else {
     await clearWorkDaysOn(date);
     await restoreTasksOn(date);
+    // The repeating tasks' copies made for it go: the day's own occurrences come by themselves now.
+    await closeTasksAhead(date).catch((err) => console.error("[days off] couldn't take back the day's repeating tasks:", err));
     await reopenBatchesOn(date);
   }
   forgetGaps();
+}
+
+/**
+ * Days off already marked, brought up to date: any daily batch or repeating
+ * task that falls on one and isn't open yet (a channel added since, a task
+ * made repeating since, or a day marked before these were brought forward)
+ * is opened and spread over the working days before it, leaving everything
+ * already spread where it is. Run at start and every few hours.
+ */
+export async function catchUpDaysOff(): Promise<number> {
+  const today = dateIn(ORG_TZ);
+  let added = 0;
+  for (const day of (await listDaysOff()).filter((d) => d > today)) {
+    const batches = await openBatchesFor(day, () => true, { onDayOff: true });
+    const tasks = await openRepeatsOn(day);
+    if (!batches.opened && !tasks) continue;
+    added += batches.opened + tasks;
+    // Only what's new is spread: the batches just opened (still on their day) and the tasks still due on it.
+    await spreadOff(day, { batchIds: new Set(batches.ids), tasksOnly: true });
+  }
+  return added;
 }
 
 /**
@@ -145,11 +172,14 @@ async function markDayOff(date: string, on: boolean): Promise<void> {
  * tomorrow), balanced against what those days already hold, most pressing
  * first, rather than all on the day before.
  */
-async function spreadOff(date: string): Promise<void> {
+async function spreadOff(date: string, only?: { batchIds: Set<number>; tasksOnly: true }): Promise<void> {
   const now = new Date();
   const today = dateIn(ORG_TZ, now);
   if (date <= today) return;
-  const [due, batches, tasks, offs, work] = await Promise.all([dueOnDay(date), batchesToDoOn(date), tasksDueOn(date), listDaysOff(), loadWork(now)]);
+  const [allDue, allBatches, tasks, offs, work] = await Promise.all([dueOnDay(date), batchesToDoOn(date), tasksDueOn(date), listDaysOff(), loadWork(now)]);
+  // Catching up: only the new batches and tasks; what's spread already stays.
+  const due = only ? [] : allDue;
+  const batches = only ? allBatches.filter((b) => only.batchIds.has(b.id)) : allBatches;
   // Tasks share the spread with records: their ids are kept apart by going negative.
   const pieces = [...due, ...batches].map((r) => toItem(r)).filter((i): i is MyWorkItem => i !== null)
     .concat(tasks.map((t) => ({ ...taskItem(t, now), id: -t.id })));
@@ -174,7 +204,7 @@ async function spreadOff(date: string): Promise<void> {
   const spread = spreadDayOff(pieces, days, load);
   const batchIds = new Set(batches.map((b) => b.id));
   const pick = (keep: (id: number) => boolean, map = (id: number) => id) => new Map([...spread].filter(([id]) => keep(id)).map(([id, d]) => [map(id), d] as const));
-  await saveDayOffMoves(date, pick((id) => id > 0 && !batchIds.has(id)));
+  if (!only) await saveDayOffMoves(date, pick((id) => id > 0 && !batchIds.has(id)));
   await setWorkDays(pick((id) => batchIds.has(id)));
   await moveTasksForDayOff(date, pick((id) => id < 0, (id) => -id));
 }

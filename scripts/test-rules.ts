@@ -1732,6 +1732,13 @@ t("…everything due done: from Do ahead", [aheadOnly.ahead, aheadOnly.items[0]!
   t("…with a time chosen, the assignment comes first and the work that fits after it", [budgeted.assign?.date, budgeted.items.map((i) => i.id), budgeted.reason.includes(", then: ")], ["2026-09-29", [206, 202], true]);
 }
 t("Do ahead puts VOs first — the team waits on them", doAhead(wItems, wNow).map((i) => i.id), [203, 207]);
+{
+  // A day off's batches: every channel's, for every day off ahead, however many.
+  const offBatches = Array.from({ length: 14 }, (_, n) => toItem(mk({ id: 300 + n, category: n % 2 ? "bits" : "reading", channel: n % 2 ? "Specular Anime Bits" : "Specular DC", batchNo: 1, title: "Batch", airDate: "2026-10-03", workDay: "2026-10-02", deadline: new Date("2026-10-03T22:00:00Z") }))!);
+  const vosAhead = Array.from({ length: 12 }, (_, n) => toItem(mk({ id: 400 + n, category: "stories", title: `VO ${n}`, voDue: new Date(`2026-10-${String(10 + n).padStart(2, "0")}T03:59:00Z`), airDate: "2026-10-20" }))!);
+  const list = doAhead([...offBatches, ...vosAhead], wNow, 10);
+  t("Do ahead shows every batch done ahead for a day off (Bits and Reading alike), whatever its limit; the limit is for the rest", [list.filter((i) => i.record?.batchNo).length, list.filter((i) => !i.record?.batchNo).length], [14, 10]);
+}
 t("the VO queue: late first, then by VO time", voQueue(wItems, wNow).map((i) => i.id), [201, 202, 203]);
 t("reading time from the word count, at 150 wpm", [readMinutes(4500), readMinutes(null), fmtMin(40), fmtMin(130), fmtMin(60)], [30, null, "40m", "2h 10m", "1h"]);
 

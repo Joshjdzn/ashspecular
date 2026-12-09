@@ -418,10 +418,14 @@ export function doAhead(items: WorkItem[], now: Date, limit = 12, today = dateIn
   // A high task is quick and someone's waiting, so it goes right after the VOs;
   // a task with no date and no hurry stays on the Tasks page.
   const rank = (i: WorkItem) => (i.task ? (i.task.priority === "high" ? 0.5 : 5) : { vo: 0, moviesvo: 0, revision: 1, narration: 1, gaming: 2, longform: 3, reading: 4, bits: 4, task: 5 }[i.type]);
-  return items
+  const list = items
     .filter((i) => i.id !== null && remaining(i) > 0 && !isRequired(i, today) && (i.day !== null || i.task?.priority === "high"))
-    .sort((a, b) => rank(a) - rank(b) || (a.day ?? "9").localeCompare(b.day ?? "9") || (a.due?.getTime() ?? 0) - (b.due?.getTime() ?? 0))
-    .slice(0, limit);
+    .sort((a, b) => rank(a) - rank(b) || (a.day ?? "9").localeCompare(b.day ?? "9") || (a.due?.getTime() ?? 0) - (b.due?.getTime() ?? 0));
+  // A day off's batches (and repeating tasks) are opened to be done ahead: all of them show, whatever the limit,
+  // or a Bits or Reading batch would fall off the end and look missing. The limit is for the rest.
+  const dayOffWork = (i: WorkItem) => Boolean(aheadFor(i)) || Boolean(i.record?.batchNo);
+  let rest = 0;
+  return list.filter((i) => dayOffWork(i) || rest++ < limit);
 }
 
 /** The VO queue: every open VO, Stories and Movies, most pressing first. */

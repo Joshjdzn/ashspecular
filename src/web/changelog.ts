@@ -19,6 +19,14 @@ export interface Release {
 
 export const RELEASES: Release[] = [
   {
+    id: "2026-12-09-days-off-ahead",
+    title: "Days off bring all their recurring work ahead",
+    changes: [
+      { text: "Do ahead shows every batch done ahead for a day off: Bits and every Reading batch no longer fall off the end of the list.", href: "/my-day#ahead" },
+      { text: "Every repeating task that falls on a day off now comes ahead too, not only one whose next occurrence was that day. Days off already marked are brought up to date by themselves.", href: "/my-day#ahead" },
+    ],
+  },
+  {
     id: "2026-12-08-remove-script",
     title: "Remove a script from the Scripts tab",
     changes: [

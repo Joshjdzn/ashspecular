@@ -725,13 +725,38 @@ t("every page opens with a little of everything in it", await crawl(), []);
   t("…made a working day again: the batches are back on their own day, the task due when it was", [back.batches, back.task], [0, { due: `${off} 10:00`, off: null }]);
   await pool.query("DELETE FROM tasks WHERE id = $1", [task]);
 
+  // Every repeating task that falls on a day off comes ahead too, not just one whose next occurrence is that day.
+  const dailyTask = Number((await pool.query(
+    "INSERT INTO tasks (title, body, category, priority, due, repeat) VALUES ('Post the community update', '', $1, 'normal', $2, 'daily') RETURNING id",
+    [category, instantIn(shiftDate(off, -3), "11:00", ORG_TZ)],
+  )).rows[0].id);
+  const copyOf = async () => (await pool.query(`SELECT id, to_char(due AT TIME ZONE '${ORG_TZ}', 'YYYY-MM-DD HH24:MI') AS due, to_char(off_day, 'YYYY-MM-DD') AS off FROM tasks WHERE title = 'Post the community update' AND ahead_for = $1::date AND status = 'open'`, [off])).rows;
+  await post("/days-off", { date: off });
+  const made = await copyOf();
+  t("Day off: a repeating task whose occurrence falls on it is opened for it and done ahead, same time", [made.length, made[0]?.due < off, made[0]?.due.endsWith("11:00"), made[0]?.off], [1, true, true, off]);
+  // Catching up: a batch and the task's copy that went missing are opened and spread again; what's spread stays.
+  const { catchUpDaysOff } = await import("../src/web/routes/calendar.js");
+  const oneBatch = (await pool.query(`SELECT id, channel FROM records WHERE batch_no IS NOT NULL AND air_date = $1::date AND status = 'open' ORDER BY id LIMIT 2`, [off])).rows;
+  const keptDay = (await pool.query("SELECT to_char(work_day, 'YYYY-MM-DD') AS d FROM records WHERE id = $1", [oneBatch[1].id])).rows[0].d;
+  await pool.query("DELETE FROM records WHERE id = $1", [oneBatch[0].id]);
+  await pool.query("DELETE FROM tasks WHERE id = $1", [made[0].id]);
+  const added = await catchUpDaysOff();
+  const reopened = (await pool.query(`SELECT to_char(work_day, 'YYYY-MM-DD') AS d FROM records WHERE batch_no IS NOT NULL AND air_date = $1::date AND channel = $2 AND status = 'open'`, [off, oneBatch[0].channel])).rows[0];
+  t("…catching up: a missing batch and repeating task are opened and done ahead; nothing already spread moves; running it again adds nothing", [
+    added >= 2, Boolean(reopened?.d && reopened.d < off), (await copyOf())[0]?.due < off, (await pool.query("SELECT to_char(work_day, 'YYYY-MM-DD') AS d FROM records WHERE id = $1", [oneBatch[1].id])).rows[0].d === keptDay, await catchUpDaysOff(),
+  ], [true, true, true, true, 0]);
+  await post(`/days-off/${off}`, { on: "0" });
+  t("…made a working day again, the copy made for it goes (the chain brings the day's own)", (await copyOf()).length, 0);
+  await pool.query("DELETE FROM tasks WHERE id = $1", [dailyTask]);
+
   // Opening a day ahead on Recurring puts its batches in today's My Day.
   const ahead = shiftDate(today, 12);
   await post("/recurring/ahead", { day: ahead });
   const myDay = workdayOf(new Date(), await getDayEnd()).day;
   const brought = (await pool.query(`SELECT count(*)::int AS n, count(*) FILTER (WHERE work_day = $2::date)::int AS today FROM records WHERE batch_no IS NOT NULL AND air_date = $1::date`, [ahead, myDay])).rows[0];
   const page = await app.inject({ method: "GET", url: "/my-day", headers: { cookie } });
-  const label = new Intl.DateTimeFormat("en-US", { weekday: "short", timeZone: "UTC" }).format(new Date(`${ahead}T12:00:00Z`));
+  // The day itself, not just its weekday: a day off a week away has the same weekday.
+  const label = `${new Intl.DateTimeFormat("en-US", { weekday: "short", timeZone: "UTC" }).format(new Date(`${ahead}T12:00:00Z`))} ${Number(ahead.slice(5, 7))}/${Number(ahead.slice(8, 10))}`;
   t("Recurring: a day opened ahead joins today's My Day as new batches, saying whose day they are", [brought.n > 0, brought.today === brought.n, page.body.includes(`ahead, for ${label}`)], [true, true, true]);
 
   const { repeatTask } = await import("../src/db/tasks.js");
