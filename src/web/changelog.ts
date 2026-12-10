@@ -19,6 +19,13 @@ export interface Release {
 
 export const RELEASES: Release[] = [
   {
+    id: "2026-12-10-comp-shift",
+    title: "Move every planned compilation a day, in one click",
+    changes: [
+      { text: "Missed a day? Above Story Lab's Planned compilations, pick a day and press A day later: every planned Movie and Sleep from then on moves a day, calendar cards with them. A day earlier undoes it. A missed one that never went up is marked in the list.", href: "/story-lab#specular" },
+    ],
+  },
+  {
     id: "2026-12-09-comp-link-script",
     title: "Link a missing script from the compilation",
     changes: [

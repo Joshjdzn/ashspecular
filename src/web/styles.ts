@@ -1939,6 +1939,19 @@ a.chlink:hover { text-decoration: underline; text-decoration-color: var(--ink3);
 .spnext a, .sphist a { display: flex; align-items: center; gap: 10px; padding: 6px 8px; border-radius: 8px; font-size: 13px; min-width: 0; }
 .spnext a:hover, .sphist a:hover { background: var(--sunk); }
 .spnext .spt, .sphist .spt { flex: 1; min-width: 0; overflow-wrap: anywhere; font-weight: 600; }
+/* Compilation lines: the date and code never shrink; on a phone the title takes its own line under them */
+.spnext .spd, .sphist .spd, .spnext .spk, .sphist .spk, .spnext .spsep, .sphist .spsep { flex-shrink: 0; white-space: nowrap; }
+@media (max-width: 640px) {
+  .spnext a, .sphist a { flex-wrap: wrap; row-gap: 2px; }
+  .spnext .spt, .sphist .spt { flex: 1 1 100%; order: 5; }
+  .spnext .spsep:has(+ .spt), .sphist .spsep:has(+ .spt) { display: none; }
+}
+/* Compilations: move every planned one a day later or earlier */
+.spshift { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin: 4px 0 10px; font-size: 13px; color: var(--ink2); }
+.spshift select, .spshift input[type=date] { font: inherit; background: var(--sunk); color: var(--ink); border: 1px solid var(--line); border-radius: 8px; padding: 5px 8px; }
+.spshift label { display: inline-flex; align-items: center; gap: 6px; }
+.spshb { display: inline-flex; gap: 6px; flex-wrap: wrap; }
+.spmissed { font-size: 11px; font-weight: 700; color: #FFB4A8; background: #3a1f1c; border-radius: 999px; padding: 2px 8px; white-space: nowrap; }
 .spd { color: var(--ink3); font-variant-numeric: tabular-nums; white-space: nowrap; min-width: 72px; }
 .spk { font-size: 10.5px; font-weight: 800; letter-spacing: .08em; border-radius: 6px; padding: 2px 7px; white-space: nowrap; }
 .spk.movie { background: rgba(229,83,75,.16); color: #FFB0A8; } .spk.sleep { background: rgba(120,140,255,.16); color: #BCC6FF; }

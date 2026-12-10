@@ -538,6 +538,31 @@ t("every page opens with a little of everything in it", await crawl(), []);
     before.includes(`value="${linkTitle}"`), linked.status, linked.location?.startsWith(`/story-lab/specular/${one}?linked=`), linked.location?.endsWith("#package"),
     bad.location?.startsWith(`/story-lab/specular/${one}?linkerr=`), after.includes("Linked the script for"), after.includes(`value="${linkTitle}"`), after.includes('value="Thumb test thumbAAAAA1"'),
   ], [true, 302, true, true, true, true, false, true]);
+  // A day missed: every planned compilation from a day on moves a day later, calendar and all, and back.
+  {
+    const { compilationChannel, discardCompilation } = await import("../src/db/compilations.js");
+    const m1 = await planCompilation(pick(61), shiftDate(today, 60));
+    const m2 = await planCompilation(pick(62), shiftDate(today, 61));
+    const sl = await planCompilation({ ...(pick(63) as object), kind: "sleep" } as never, shiftDate(today, 62));
+    const dayOf = async (id: number) => (await listCompilations({ id }))[0]!.slotDate;
+    const batchTitle = async (day: string) => (await pool.query("SELECT title FROM records WHERE channel = $1 AND batch_no IS NOT NULL AND air_date = $2::date", [compilationChannel("movie"), day])).rows[0]?.title ?? null;
+    const sleepDay = async () => (await pool.query("SELECT to_char(air_date, 'YYYY-MM-DD') AS d FROM records WHERE source_message_id = $1", [`compilation:${sl}`])).rows[0]?.d;
+    const later = await post("/story-lab/specular/shift", { kind: "all", from: shiftDate(today, 60), days: "1" });
+    t("Compilations: A day later moves every planned one from that day on, its batch title and its Sleep video with it", [
+      later.location?.startsWith("/story-lab?spmsg=Moved%203"), await dayOf(m1), await dayOf(m2), await dayOf(sl), await sleepDay(),
+      await batchTitle(shiftDate(today, 60)), await batchTitle(shiftDate(today, 61)), await batchTitle(shiftDate(today, 62)),
+    ], [true, shiftDate(today, 61), shiftDate(today, 62), shiftDate(today, 63), shiftDate(today, 63), compilationChannel("movie"), "Thumb Movie 61", "Thumb Movie 62"]);
+    await post("/story-lab/specular/shift", { kind: "all", from: shiftDate(today, 61), days: "-1" });
+    t("…and A day earlier undoes it", [await dayOf(m1), await dayOf(m2), await dayOf(sl), await batchTitle(shiftDate(today, 60)), await batchTitle(shiftDate(today, 62))], [shiftDate(today, 60), shiftDate(today, 61), shiftDate(today, 62), "Thumb Movie 61", compilationChannel("movie")]);
+    const blocker = await planCompilation(pick(64), shiftDate(today, 59));
+    const taken = await post("/story-lab/specular/shift", { kind: "movie", from: shiftDate(today, 60), days: "-1" });
+    const now = await planCompilation(pick(65), today);
+    const past = await post("/story-lab/specular/shift", { kind: "movie", from: today, days: "-1" });
+    t("…nothing moves onto a day holding one that isn't moving, or onto a day that has passed", [
+      decodeURIComponent(taken.location ?? "").includes("already has a Movie"), decodeURIComponent(past.location ?? "").includes("has passed"), await dayOf(m1), await dayOf(now),
+    ], [true, true, shiftDate(today, 60), today]);
+    for (const id of [m1, m2, sl, blocker, now]) await discardCompilation(id);
+  }
   // Use, on a day picked on the card: a past day or one already holding a Movie is refused; a free one is used.
   const { specularState } = await import("../src/web/specular.js");
   // Five Stories videos one Movie can be made of: five heroes who joined The Avengers, twenty minutes each.

@@ -6,7 +6,7 @@
  */
 import { inTransaction, pool } from "./pool.js";
 import { CHANNELS, COMPILATION_CHANNEL_ID } from "../catalog.js";
-import { DEADLINE_TIME, ORG_TZ, dateIn, instantIn } from "../parse/derive.js";
+import { DEADLINE_TIME, ORG_TZ, dateIn, instantIn, shiftDate } from "../parse/derive.js";
 import { inferMovieConcept, inferMovieSources, inferSleepConcept, oneEach, thumbPick, type Kind, type PastCompilation, type Pick, type Source } from "../compilations/engine.js";
 import { corpus } from "../web/stories/corpus.js";
 import { norm } from "../web/stories/lab.js";
@@ -228,12 +228,7 @@ export async function planCompilation(pick: Pick, slot: string): Promise<number>
   });
   let recordId: number | null = null;
   if (pick.kind === "movie") {
-    await openBatchesFor(slot, (c) => c.id === COMPILATION_CHANNEL_ID.movie).catch(() => null);
-    const { rows } = await pool.query(
-      "UPDATE records SET title = $2, updated_at = now() WHERE channel = $1 AND batch_no IS NOT NULL AND air_date = $3::date RETURNING id",
-      [compilationChannel("movie"), pick.title, slot],
-    );
-    recordId = rows[0] ? Number(rows[0].id) : null;
+    recordId = await titleMovieBatch(pick.title, slot);
   } else {
     const { rows } = await pool.query(
       `INSERT INTO records (kind, category, channel, title, air_date, deadline, vo_source, status, parsed_by, confidence, source_message_id, raw_content, note)
@@ -248,6 +243,58 @@ export async function planCompilation(pick: Pick, slot: string): Promise<number>
   const thumb = thumbPick(pick.sources, new Set((await listUsedThumbs()).map((t) => t.videoId)));
   if (thumb) await setThumb(id, thumb.id).catch((err) => console.error("[specular] couldn't claim the thumbnail:", err));
   return id;
+}
+
+/** A Movie goes on its day's Specular batch (opened early if it isn't yet): the batch takes its title. */
+async function titleMovieBatch(title: string, slot: string): Promise<number | null> {
+  await openBatchesFor(slot, (c) => c.id === COMPILATION_CHANNEL_ID.movie).catch((err) => console.error("[specular] couldn't open the Movie's batch:", err));
+  const { rows } = await pool.query(
+    "UPDATE records SET title = $2, updated_at = now() WHERE channel = $1 AND batch_no IS NOT NULL AND air_date = $3::date RETURNING id",
+    [compilationChannel("movie"), title, slot],
+  );
+  return rows[0] ? Number(rows[0].id) : null;
+}
+
+export type ShiftResult = { moved: number } | { error: "past" | "taken"; day: string; kind: Kind };
+
+/**
+ * Move every planned compilation of these kinds from `from` on by `days`
+ * (a day missed: everything after it a day later), with their calendar
+ * entries: a Movie's title leaves its old day's batch for the new day's, a
+ * Sleep's video moves its day and deadline. All or nothing: nothing moves
+ * when one would land on a day that has passed, or on one already holding
+ * a compilation of its kind that isn't moving.
+ */
+export async function shiftCompilations(kinds: Kind[], from: string, days: number): Promise<ShiftResult> {
+  const today = todayOrg();
+  const all = (await listCompilations({ statuses: ["planned", "posted"], limit: 2000 })).filter((c) => c.slotDate);
+  const moving = all.filter((c) => c.status === "planned" && kinds.includes(c.kind) && c.slotDate! >= from).sort((a, b) => a.slotDate!.localeCompare(b.slotDate!));
+  if (!moving.length) return { moved: 0 };
+  const ids = new Set(moving.map((c) => c.id));
+  for (const c of moving) {
+    const to = shiftDate(c.slotDate!, days);
+    if (to < today) return { error: "past", day: to, kind: c.kind };
+    if (all.some((o) => !ids.has(o.id) && o.kind === c.kind && o.slotDate === to)) return { error: "taken", day: to, kind: c.kind };
+  }
+  await inTransaction(async (client) => {
+    for (const c of moving) {
+      await client.query("UPDATE compilations SET slot_date = slot_date + $2::int WHERE id = $1", [c.id, days]);
+      if (c.kind === "movie" && c.recordId) await client.query("UPDATE records SET title = channel, updated_at = now() WHERE id = $1 AND batch_no IS NOT NULL", [c.recordId]);
+      if (c.kind === "sleep" && c.recordId) {
+        await client.query(
+          "UPDATE records SET air_date = air_date + $2::int, deadline = deadline + make_interval(days => $2::int), updated_at = now() WHERE id = $1 AND source_message_id = $3",
+          [c.recordId, days, `compilation:${c.id}`],
+        );
+      }
+    }
+  });
+  // Every old day's batch is cleared first, so a Movie moving onto a day another just left takes it cleanly.
+  for (const c of moving.filter((m) => m.kind === "movie")) {
+    const recordId = await titleMovieBatch(c.title, shiftDate(c.slotDate!, days));
+    await pool.query("UPDATE compilations SET record_id = $2 WHERE id = $1", [c.id, recordId]);
+  }
+  await syncNumbers();
+  return { moved: moving.length };
 }
 
 // ── reused thumbnails: each source's, once ever ──

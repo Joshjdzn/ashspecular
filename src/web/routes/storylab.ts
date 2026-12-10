@@ -40,6 +40,8 @@ type LabQuery = {
   format?: string; hero?: string; world?: string; power?: string; target?: string; shape?: string;
   /** 🎲: any value rolls; `dice` keeps the roll to one group; `added` shows what was just added. */
   roll?: string; dice?: string; added?: string;
+  /** What moving the planned compilations did, or why it didn't. */
+  spmsg?: string;
   /** Why a script couldn't be added. */
   scripterr?: string;
   /** Unassigned videos: open the list; the title just linked, or why it couldn't be. */
@@ -210,7 +212,7 @@ const storyLab = async (query: LabQuery, check?: { title: string; text: string }
   for (const t of [...scripts.map((x) => x.title), ...stories.map((u) => u.title)]) for (const p of keyOfTitle(t).pairs) done.add(p);
   const leadIds = new Set([...scripts.map((x) => x.heroes[0]?.id), ...ideas.map((i) => i.idea.hero?.id)].filter(Boolean) as string[]);
   return renderStoryLab(s, {
-    specular: hasDatabase ? await specularState().then(specularPanel).catch((err) => (console.error("[specular] panel failed:", err), "")) : "",
+    specular: hasDatabase ? await specularState().then((st) => specularPanel(st, (query.spmsg ?? "").slice(0, 300))).catch((err) => (console.error("[specular] panel failed:", err), "")) : "",
     scripts: scripts.length,
     words: scripts.reduce((n, x) => n + x.words, 0),
     matched: results.length,

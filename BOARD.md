@@ -1644,6 +1644,17 @@ history and the output block: **11-30-2026 | MOVIE-033 | Could Spider-Man
 Survive The US Military, The Last of Us, World War Z, & The Death Note? (Full
 Movie)** (a Sleep: *SLEEP-012* and its title).
 
+**Missed a day? Move them all.** Above the Planned list: *Move every planned
+[Movie & Sleep / Movie / Sleep] from [day]* with **A day later →** and
+**← A day earlier**. One click moves every planned compilation from that day
+on by a day, calendar and all: a Movie's title leaves its old day's Specular
+card for the new day's (the day left behind goes back to plain *Specular*), and
+a Sleep's card moves its day and deadline. The other button undoes it. Nothing
+moves if one would land on a day that has passed, or on a day already holding
+one that isn't moving; the panel says which day. A planned compilation from
+the last two weeks that never went up stays in the list, marked *missed · not
+posted*, and the From day starts at the earliest of those (else today).
+
 Use then opens the compilation's page, which has:
 
 - **The thumbnail to reuse:** its most-viewed source's whose thumbnail hasn't

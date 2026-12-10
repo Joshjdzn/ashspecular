@@ -7,11 +7,11 @@ import type { FastifyInstance } from "fastify";
 import {
   compilationChannel, addExclusion, addSkip, discardCompilation, listCompilations, listExclusions, loadCatalog, loadPast, planCompilation,
   listSkips, removeExclusion, renameCompilation, savePackage, setRuntime, setSources, sourceTexts, syncPosted, takenDays, todayOrg, voiceSamples,
-  addUsedThumbs, listUsedThumbs, removeUsedThumb, setThumb, type Compilation, type UsedThumb,
+  addUsedThumbs, listUsedThumbs, removeUsedThumb, setThumb, shiftCompilations, type Compilation, type UsedThumb,
 } from "../db/compilations.js";
 import { moviePicks, nextMovieSlot, nextSleepSlot, retitle, sleepPicks, thumbPick, typicalRuntime, type Kind, type Pick, type Source } from "../compilations/engine.js";
 import { canWritePackages, writePackage } from "../compilations/package.js";
-import { usDate } from "../parse/derive.js";
+import { shiftDate, usDate } from "../parse/derive.js";
 import { channelColour, layout, pageHeader, type Shell } from "./page.js";
 import { channelInk } from "../catalog.js";
 import { esc } from "./html.js";
@@ -65,6 +65,9 @@ export interface SpecularState {
   catalog: number;
   excluded: number;
   unknown: number;
+  /** Planned in the last two weeks for a day that has passed, and not posted: a day missed. */
+  missed: Compilation[];
+  today: string;
 }
 
 async function picksFor(kind: Kind, catalog: Source[]): Promise<{ picks: Pick[]; slot: string }> {
@@ -80,13 +83,15 @@ export async function specularState(): Promise<SpecularState> {
   const { sources, excluded } = await loadCatalog();
   await syncPosted(sources);
   const today = todayOrg();
-  const planned = (await listCompilations({ statuses: ["planned"], limit: 60 })).filter((c) => (c.slotDate ?? "") >= today);
+  const all = await listCompilations({ statuses: ["planned"], limit: 80 });
+  const planned = all.filter((c) => (c.slotDate ?? "") >= today);
+  const missed = all.filter((c) => c.slotDate && c.slotDate < today && c.slotDate >= shiftDate(today, -14)).reverse();
   const one = async (kind: Kind): Promise<KindState> => {
     const { picks, slot } = await picksFor(kind, sources);
     return { kind, pick: picks[0] ?? null, more: Math.max(0, picks.length - 1), slot, upcoming: planned.filter((c) => c.kind === kind).reverse(), today };
   };
   const [movie, sleep] = [await one("movie"), await one("sleep")];
-  return { movie, sleep, typical: typicalRuntime(sources), catalog: sources.length, excluded: excluded.length, unknown: sources.filter((s) => s.runtime === null).length };
+  return { movie, sleep, typical: typicalRuntime(sources), catalog: sources.length, excluded: excluded.length, unknown: sources.filter((s) => s.runtime === null).length, missed, today };
 }
 
 // ── editor packages, written in the background ─────────────────────────────
@@ -156,8 +161,19 @@ function pickCard(k: KindState, typical: number): string {
   </article>`;
 }
 
-export function specularPanel(s: SpecularState): string {
-  const upcoming = [...s.movie.upcoming, ...s.sleep.upcoming].sort((a, b) => (a.slotDate ?? "").localeCompare(b.slotDate ?? ""));
+/** One click to move every planned compilation from a day on, a day later or earlier — for a day missed. */
+function shiftForm(s: SpecularState): string {
+  const from = s.missed[0]?.slotDate ?? s.today;
+  return `<form method="post" action="/story-lab/specular/shift" class="spshift">
+    <span class="spshl">Move every planned</span>
+    <select name="kind" aria-label="Which compilations"><option value="all">Movie &amp; Sleep</option><option value="movie">Movie</option><option value="sleep">Sleep</option></select>
+    <label>from <input type="date" name="from" value="${esc(from)}" required></label>
+    <span class="spshb"><button class="wnbtn" name="days" value="-1" title="Everything planned from that day on, a day earlier">← A day earlier</button><button class="wnbtn go" name="days" value="1" title="Everything planned from that day on, a day later — for a day missed">A day later →</button></span>
+  </form>`;
+}
+
+export function specularPanel(s: SpecularState, msg = ""): string {
+  const upcoming = [...s.missed, ...s.movie.upcoming, ...s.sleep.upcoming].sort((a, b) => (a.slotDate ?? "").localeCompare(b.slotDate ?? ""));
   return `<div class="panel ideas spanel" id="specular"><h2>Specular compilations <span class="sub">— a Movie every day, a Sleep every 4 days, from all ${s.catalog.toLocaleString("en-US")} long-form Stories videos${
     s.excluded ? ` (${s.excluded} excluded)` : ""
   } · <a href="/story-lab/specular">history, exclusions &amp; runtimes</a></span></h2>
@@ -165,8 +181,9 @@ export function specularPanel(s: SpecularState): string {
     <div class="spgrid">${pickCard(s.movie, s.typical)}${pickCard(s.sleep, s.typical)}</div>
     ${
       upcoming.length
-        ? `<div class="spnext"><h4>Planned</h4><ul>${upcoming
+        ? `<div class="spnext"><h4>Planned</h4>${msg ? `<div class="ualinked" role="status">${esc(msg)}</div>` : ""}${shiftForm(s)}<ul>${upcoming
             .map((c) => `<li><a href="/story-lab/specular/${c.id}">${lineParts(c)}${
+              (c.slotDate ?? "") < s.today ? `<span class="spmissed">missed · not posted</span>` : ""}${
               c.kind === "movie" ? (c.packagedAt ? `<span class="spok">✓ package</span>` : writing.has(c.id) ? `<span class="spwait">writing…</span>` : `<span class="spwait">no package</span>`) : ""
             }</a></li>`)
             .join("")}</ul></div>`
@@ -446,6 +463,25 @@ export function registerSpecular(app: FastifyInstance, shell: (active: string) =
       if (c && !(await missingTexts(c)).length) startPackage(id);
     }
     return reply.redirect(`/story-lab/specular/${id}`);
+  });
+
+  app.post<{ Body: Record<string, string | undefined> }>("/story-lab/specular/shift", async (request, reply) => {
+    const kind = request.body?.kind;
+    const kinds: Kind[] = kind === "movie" || kind === "sleep" ? [kind] : KINDS;
+    const days = request.body?.days === "-1" ? -1 : request.body?.days === "1" ? 1 : 0;
+    const from = safeDate(request.body?.from);
+    const back = (m: string) => reply.redirect(`/story-lab?spmsg=${encodeURIComponent(m)}#specular`);
+    if (!days || !from) return back("Pick a day to move from, then a day later or earlier.");
+    const what = kinds.length === 2 ? "compilation" : kinds[0] === "movie" ? "Movie" : "Sleep";
+    const r = await shiftCompilations(kinds, from, days);
+    if ("error" in r) {
+      const name = r.kind === "movie" ? "Movie" : "Sleep";
+      return back(r.error === "past"
+        ? `Nothing moved: a ${name} would land on ${usDate(r.day)}, which has passed. Move from a later day.`
+        : `Nothing moved: ${usDate(r.day)} already has a ${name} that isn't moving. Move from an earlier day, or discard that one first.`);
+    }
+    if (!r.moved) return back(`No planned ${what} on ${usDate(from)} or after: nothing to move.`);
+    return back(`Moved ${r.moved} planned ${what}${r.moved === 1 ? "" : "s"} from ${usDate(from)} on, a day ${days > 0 ? "later" : "earlier"}, calendar and all. ${days > 0 ? "← A day earlier" : "A day later →"} undoes it.`);
   });
 
   app.get("/story-lab/specular", async (request, reply) => {
