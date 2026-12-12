@@ -21,7 +21,7 @@ import { boardScripts, corpus } from "./stories/corpus.js";
 import { config, hasDatabase } from "../config.js";
 import { dismissedGaps, pausedChannels } from "../db/channels.js";
 import { everyFor, ownPaceChannels, setOwnPaces } from "./targets.js";
-import { fetchScriptReport } from "./scriptcheck.js";
+import { fetchScriptReport, isHiddenRow } from "./scriptcheck.js";
 import { hiddenScripts } from "../db/scripts.js";
 import { financeAlerts } from "./finance/routes.js";
 import { getTask, openTasks, tasksDoneToday } from "../db/tasks.js";
@@ -66,11 +66,10 @@ async function refreshScriptIndex(): Promise<void> {
     hasDatabase && config.scriptsUrl ? hiddenScripts().catch((err) => (console.error("[scripts] reading removed scripts failed:", err), [])) : [],
   ]);
   // A script removed from the Scripts tab no longer counts as a video's.
-  const gone = new Set(removed.map((h) => h.id));
   setScriptIndex({
     attached: boardScripts().map((b) => ({ recordId: b.recordId, title: b.title })),
     lab: corpus().filter((c) => !c.board),
-    delivered: (report?.rows ?? []).filter((r) => !gone.has(r.id)),
+    delivered: (report?.rows ?? []).filter((r) => !isHiddenRow(r, removed)),
   });
 }
 

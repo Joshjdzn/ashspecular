@@ -2194,6 +2194,13 @@ deadline, the script doc that was delivered and the Discord thread. Cached a min
 only reads Josh's board, so nothing changes there: here it's hidden, and it no
 longer counts as a video's delivered script. **Removed** at the bottom lists
 what's been taken off, with **Bring back**.
+A removed script is matched by its thread *and* its title, so removing one
+never hides other scripts in the same Discord thread.
+
+Nothing goes missing quietly: a status Josh's board starts using that this one
+doesn't know yet shows under **Other**, in his board's own words, and scripts
+his board leaves out on purpose (assigned to someone else, duplicates, ignored)
+are counted in a line under the list.
 
 Two variables on tJosh's board's Railway service:
 

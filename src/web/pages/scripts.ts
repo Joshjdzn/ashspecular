@@ -3,7 +3,7 @@
  * framed, when there's no view-only password).
  */
 import { ORG_TZ, TEAM_TZ, daysUntil, relativeDay, renderIn, usDate } from "../../parse/derive.js";
-import type { ScriptReport, ScriptRow, ScriptStatus } from "../scriptcheck.js";
+import { isHiddenRow, type ScriptReport, type ScriptRow, type ScriptStatus } from "../scriptcheck.js";
 import { type Shell, layout, pageHeader, timeAgo } from "../page.js";
 import { esc, safeUrl } from "../html.js";
 
@@ -45,6 +45,16 @@ const SCRIPT_GROUPS: Array<{ status: ScriptStatus; label: string; colour: string
   { status: "SUBMITTED", label: "Delivered", colour: "#56C990" },
 ];
 
+/** Left off the tab on purpose, by his board's own reading; counted in a line so none goes missing unseen. */
+const LEFT_OUT: Partial<Record<ScriptStatus, [string, string]>> = {
+  NOT_MINE: ["assigned to someone else", "assigned to someone else"],
+  DUPLICATE: ["duplicate", "duplicates"],
+  IGNORED: ["ignored there", "ignored there"],
+};
+/** A status his board starts using that this one doesn't know yet: shown, under its own words, never dropped. */
+const OTHER = { label: "Other", colour: "#B79CF2" };
+const KNOWN = new Set<string>(SCRIPT_GROUPS.map((g) => g.status));
+
 /**
  * The Scripts tab, from his board's own data: every script grouped by where
  * it stands, in this board's rows, with its air date, deadline, the script
@@ -53,9 +63,13 @@ const SCRIPT_GROUPS: Array<{ status: ScriptStatus; label: string; colour: string
 export function renderScriptBoard(shell: Shell, url: string, full: ScriptReport, hidden: Array<{ id: string; title: string; at: Date }> = []): string {
   const open = `<a class="clear" href="${esc(url)}" target="_blank" rel="noopener">Open Josh's board ↗</a>`;
   // Removed with ×: hidden here, and listed at the bottom to bring back.
-  const gone = new Set(hidden.map((h) => h.id));
-  const report = { ...full, rows: full.rows.filter((r) => !gone.has(r.id)) };
-  const counts = SCRIPT_GROUPS.map((g) => ({ ...g, n: report.rows.filter((r) => r.status === g.status).length }));
+  const report = { ...full, rows: full.rows.filter((r) => !isHiddenRow(r, hidden)) };
+  const groupOf = (r: ScriptRow): string | null => (KNOWN.has(r.status) ? r.status : r.status in LEFT_OUT ? null : "OTHER");
+  const counts = [...SCRIPT_GROUPS, { status: "OTHER", ...OTHER }].map((g) => ({ ...g, n: report.rows.filter((r) => groupOf(r) === g.status).length }));
+  const leftOut = Object.entries(LEFT_OUT)
+    .map(([st, [one, many]]) => ({ n: report.rows.filter((r) => r.status === st).length, one, many }))
+    .filter((x) => x.n)
+    .map((x) => `${x.n} ${x.n === 1 ? x.one : x.many}`);
 
   const scriptRow = (r: ScriptRow, colour: string) => {
     const done = r.status === "SUBMITTED" || r.status === "SUBMITTED_LATE";
@@ -69,6 +83,7 @@ export function renderScriptBoard(shell: Shell, url: string, full: ScriptReport,
     r.delivered.slice(-1).forEach((l) => meta.push(`<a class="lnk" href="${esc(safeUrl(l))}" target="_blank" rel="noreferrer">Script doc ↗</a>`));
     if (r.discordUrl) meta.push(`<a class="lnk" href="${esc(safeUrl(r.discordUrl))}" target="_blank" rel="noreferrer">Discord ↗</a>`);
     if (r.needsReview) meta.push(`<span class="warn">needs a look</span>`);
+    if (!KNOWN.has(r.status)) meta.push(`<span>${esc(r.label.toLowerCase().replace(/_/g, " "))}</span>`);
 
     let pill = `<span class="due none">no deadline</span>`;
     if (done) {
@@ -98,7 +113,7 @@ export function renderScriptBoard(shell: Shell, url: string, full: ScriptReport,
     .filter((g) => g.n)
     .map((g) => {
       const list = report.rows
-        .filter((r) => r.status === g.status)
+        .filter((r) => groupOf(r) === g.status)
         .sort((a, b) => (a.deadline?.getTime() ?? Infinity) - (b.deadline?.getTime() ?? Infinity));
       return `<div class="group" id="s-${g.status.toLowerCase()}">
         <div class="head" style="--c:${g.colour}"><span class="dot" style="border-radius:50%"></span>
@@ -124,6 +139,7 @@ export function renderScriptBoard(shell: Shell, url: string, full: ScriptReport,
             report.generatedAt ? ` · updated ${esc(timeAgo(report.generatedAt))}` : ""
           }</span></div>
           ${groups || `<div class="empty">No scripts on Josh's board right now.</div>`}
+          ${leftOut.length ? `<p class="hint">Not shown: ${esc(leftOut.join(", "))}, by Josh's board's reading. Open his board to change that.</p>` : ""}
           ${
             hidden.length
               ? `<details class="panel scremoved"><summary>Removed <span class="n">${hidden.length}</span> <span class="sub">— hidden here; still on Josh's board</span></summary>

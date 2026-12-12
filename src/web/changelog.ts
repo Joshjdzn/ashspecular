@@ -19,6 +19,14 @@ export interface Release {
 
 export const RELEASES: Release[] = [
   {
+    id: "2026-12-12-scripts-pending",
+    title: "Scripts: pending scripts show again",
+    changes: [
+      { text: "Removing a script with × could hide every other script in the same Discord thread, new ones included. Now only the one you removed is hidden, and the rest come back.", href: "/scripts" },
+      { text: "A status the Scripts tab doesn't know yet shows under Other instead of disappearing, and scripts Josh's board leaves out (someone else's, duplicates) are counted under the list.", href: "/scripts" },
+    ],
+  },
+  {
     id: "2026-12-10-comp-shift",
     title: "Move every planned compilation a day, in one click",
     changes: [

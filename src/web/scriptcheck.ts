@@ -25,6 +25,8 @@ export interface ScriptRow {
   airDate: string | null;
   deadline: Date | null;
   status: ScriptStatus;
+  /** His board's own words for the status, for one this board doesn't know. */
+  label: string;
   role: string;
   /** Drive/Docs links from his deliveries, newest last. */
   delivered: string[];
@@ -63,6 +65,7 @@ export function readReport(data: unknown): ScriptRow[] {
       airDate: isRealDate(slate) ? slate : null,
       deadline: date(a.deadline),
       status: a.status as ScriptStatus,
+      label: typeof a.status_label === "string" && a.status_label ? a.status_label : a.status,
       role: typeof a.role === "string" ? a.role : "",
       delivered: links,
       deliveredAt: date(subs[subs.length - 1]?.posted_at),
@@ -70,6 +73,15 @@ export function readReport(data: unknown): ScriptRow[] {
       needsReview: a.needs_review === true,
     }];
   });
+}
+
+/**
+ * Whether a row was removed with ×. It's matched by its id on Josh's board
+ * and its title, so one removed never takes another in the same Discord
+ * thread with it (a thread can carry more than one assignment).
+ */
+export function isHiddenRow(r: { id: string; title: string }, hidden: Array<{ id: string; title: string }>): boolean {
+  return hidden.some((h) => h.id === r.id && (!h.title || h.title === r.title));
 }
 
 let cache: { at: number; report: ScriptReport } | null = null;

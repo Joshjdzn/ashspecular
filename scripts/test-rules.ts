@@ -683,6 +683,16 @@ const withHidden = renderScriptBoard(shellFix, "https://scripts.example", { rows
 t("each script has × to remove it, behind a confirm; a removed one is hidden and listed under Removed to bring back", [
   (board.match(/action="\/scripts\/josh\/hide"/g) ?? []).length, board.includes("return confirm("), [...withHidden.matchAll(/class="name">([^<]+)</g)].map((m) => m[1]), withHidden.includes("Bring back"),
 ], [scriptRows.length, true, ["Delivered late", "Delivered"], true]);
+{
+  // Six new ones in one Discord thread, as his board can send: removing an older one there never takes them with it.
+  const base = { ...scriptRows[0]!, deadline: new Date(Date.now() + 9 * 86_400_000), delivered: [] };
+  const six = Array.from({ length: 6 }, (_, i) => ({ ...base, id: "thread-9", title: `New script ${i + 1}`, status: "PENDING" as const, label: "PENDING" }));
+  const extra = [{ ...base, id: "x1", title: "Someone else's", status: "NOT_MINE" as const, label: "NOT_MINE" }, { ...base, id: "x2", title: "Brand new status", status: "WAITING_ON_BRIEF" as never, label: "Waiting on brief" }];
+  const page = renderScriptBoard(shellFix, "https://scripts.example", { rows: [...six, ...extra], generatedAt: new Date(), error: null }, [{ id: "thread-9", title: "An older one in that thread", at: new Date() }]);
+  t("Scripts tab: pending ones all show, even beside one removed from the same thread; a status it doesn't know shows under Other; ones left out are counted", [
+    page.match(/id="s-pending"[\s\S]*?class="n">(\d+)</)?.[1], page.includes("New script 6"), [...page.matchAll(/class="name">([^<]+)</g)].map((m) => m[1]), page.includes("waiting on brief"), page.includes("Not shown: 1 assigned to someone else"),
+  ], ["6", true, ["Pending", "Other"], true, true]);
+}
 t("the Scripts tab's own scripts compile", [...board.matchAll(/<script>([\s\S]*?)<\/script>/g)].every((m) => { try { new Function(m[1]!); return true; } catch { return false; } }), true);
 const cfg = config as { scriptsUrl: string; scriptsToken: string };
 cfg.scriptsUrl = "https://scripts.example"; cfg.scriptsToken = "";
@@ -1518,8 +1528,8 @@ section("Where's the script? — attached, Story Lab, or the Scripts tab");
 setScriptIndex({
   attached: [{ recordId: 70, title: "What If Gojo Was In Invincible?" }],
   lab: [{ title: "Could Batman Stop The Purge" }],
-  delivered: [{ id: "t1", code: "VIDEO-031", title: "Thanos In The Boys", airDate: null, deadline: null, status: "SUBMITTED", role: "", delivered: ["https://docs.google.com/document/d/abc"], deliveredAt: null, discordUrl: null, needsReview: false },
-    { id: "t2", code: "VIDEO-032", title: "Not Delivered Yet", airDate: null, deadline: null, status: "PENDING", role: "", delivered: [], deliveredAt: null, discordUrl: null, needsReview: false }],
+  delivered: [{ id: "t1", code: "VIDEO-031", title: "Thanos In The Boys", airDate: null, deadline: null, status: "SUBMITTED", label: "SUBMITTED", role: "", delivered: ["https://docs.google.com/document/d/abc"], deliveredAt: null, discordUrl: null, needsReview: false },
+    { id: "t2", code: "VIDEO-032", title: "Not Delivered Yet", airDate: null, deadline: null, status: "PENDING", label: "PENDING", role: "", delivered: [], deliveredAt: null, discordUrl: null, needsReview: false }],
 });
 t("a script attached on the video's page is found by the video", scriptFor({ id: 70 })?.where, ["attached"]);
 t("…Story Lab's by its title, whatever the punctuation", scriptFor({ title: "Could Batman Stop the Purge?" })?.where, ["Story Lab"]);
