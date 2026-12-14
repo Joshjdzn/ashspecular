@@ -279,3 +279,33 @@ export function missedLine(m: MissedPost, title: string, usDate: (d: string) => 
   }.`;
 }
 
+
+/**
+ * An upload left its channel (made private or deleted). A video it had
+ * counted as posted is matched to another live, unclaimed upload of it on the
+ * channel (posted again under the same title) if there is one; otherwise it's
+ * no longer up, and shows as not posted again.
+ */
+export async function releasePost(videoId: string): Promise<void> {
+  const { rows } = await pool.query<{ id: string; title: string | null; channel: string | null; air_date: string | null }>(
+    "SELECT id, title, channel, to_char(air_date, 'YYYY-MM-DD') AS air_date FROM records WHERE posted_video_id = $1",
+    [videoId],
+  );
+  for (const r of rows) {
+    const id = Number(r.id);
+    const { rows: ups } = await pool.query<{ video_id: string; title: string }>(
+      `SELECT u.video_id, u.title FROM uploads u
+        WHERE u.channel = $1 AND u.board AND u.gone_at IS NULL AND u.video_id <> $2 AND u.url NOT LIKE '%/shorts/%'
+          AND u.published_at >= $3 AND NOT EXISTS (SELECT 1 FROM records x WHERE x.posted_video_id = u.video_id)
+        ORDER BY u.published_at`,
+      [r.channel, videoId, instantIn(shiftDate(r.air_date ?? dateIn(ORG_TZ), -1), "00:00", ORG_TZ)],
+    );
+    const again = ups.find((u) => titleOverlap(r.title ?? "", u.title) >= 0.5);
+    if (again) {
+      await pool.query("UPDATE records SET posted_video_id = $2 WHERE id = $1", [id, again.video_id]);
+    } else {
+      await pool.query("UPDATE records SET posted_video_id = NULL WHERE id = $1", [id]);
+      await setUploaded(id, false);
+    }
+  }
+}

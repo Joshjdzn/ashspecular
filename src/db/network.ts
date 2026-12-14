@@ -196,7 +196,7 @@ export async function loadVideos(channels: string[]): Promise<Array<{
   videoId: string; channel: string; title: string; publishedAt: Date; url: string; views: number | null; format: VideoFormat; board: boolean;
 }>> {
   const { rows } = await pool.query(
-    "SELECT video_id, channel, title, published_at, url, views, COALESCE(format, 'unknown') AS format, board FROM uploads WHERE channel = ANY($1)",
+    "SELECT video_id, channel, title, published_at, url, views, COALESCE(format, 'unknown') AS format, board FROM uploads WHERE channel = ANY($1) AND gone_at IS NULL",
     [channels],
   );
   return rows.map((r) => ({

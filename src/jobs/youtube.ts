@@ -14,6 +14,7 @@
  */
 import { CHANNELS } from "../catalog.js";
 import { pool } from "../db/pool.js";
+import { releasePost } from "./postcheck.js";
 import { formatFor } from "../web/targets.js";
 import { youtubeQuotaHit } from "../db/keys.js";
 import { recordViewReadings } from "../db/network.js";
@@ -285,7 +286,8 @@ async function saveVideos(channel: string, videos: FeedVideo[], format: "long" |
        VALUES ($1, $2, $3, $4, $5, $6, $7)
        ON CONFLICT (video_id) DO UPDATE SET title = EXCLUDED.title, channel = EXCLUDED.channel,
          format = CASE WHEN EXCLUDED.format = 'unknown' THEN COALESCE(uploads.format, 'unknown') ELSE EXCLUDED.format END,
-         board = CASE WHEN EXCLUDED.format = 'unknown' THEN uploads.board ELSE EXCLUDED.board END
+         board = CASE WHEN EXCLUDED.format <> 'unknown' THEN EXCLUDED.board WHEN uploads.gone_at IS NOT NULL THEN COALESCE(uploads.gone_board, uploads.board) ELSE uploads.board END,
+         gone_at = NULL, gone_board = NULL
        RETURNING (xmax = 0) AS inserted`,
       [v.videoId, channel, v.title, v.publishedAt, v.url, format, board],
     );
@@ -295,6 +297,46 @@ async function saveVideos(channel: string, videos: FeedVideo[], format: "long" |
   if (views !== "ignore") await recordViewReadings(withViews.map((v) => ({ videoId: v.videoId, views: v.views! })), { count: views === "count" });
   for (const v of withViews) await snapshot(v.videoId, v.views!, v.publishedAt);
   return added;
+}
+
+/**
+ * Videos that have left their channel (made private, unlisted or deleted):
+ * off the board's pages, so a day stops showing as posted, until one is seen
+ * public again. A scheduled video that one had been matched to is matched to
+ * another live upload of it if there is one, else it's no longer up.
+ */
+export async function markGone(videoIds: string[]): Promise<number> {
+  if (!videoIds.length) return 0;
+  const { rows } = await pool.query<{ video_id: string; channel: string; title: string }>(
+    "UPDATE uploads SET gone_board = board, board = false, gone_at = now() WHERE video_id = ANY($1) AND gone_at IS NULL RETURNING video_id, channel, title",
+    [videoIds],
+  );
+  for (const r of rows) {
+    console.log(`[uploads] ${r.channel}: "${r.title}" is no longer public, so it's off the board until it's back`);
+    await releasePost(r.video_id).catch((err) => console.error(`[uploads] couldn't un-post ${r.video_id}:`, err));
+  }
+  return rows.length;
+}
+
+/** Public again: back on the board as it was. */
+async function markBack(videoIds: string[]): Promise<void> {
+  if (videoIds.length) await pool.query("UPDATE uploads SET board = COALESCE(gone_board, board), gone_at = NULL, gone_board = NULL WHERE video_id = ANY($1) AND gone_at IS NOT NULL", [videoIds]);
+}
+
+/**
+ * Without a key, the feed says it: the newest videos on the channel. A video
+ * the board has from inside the feed's window that the feed no longer lists
+ * has left the channel. Only when the feed lists the format exactly, so a
+ * mixed feed never passes for a gone video.
+ */
+async function goneFromFeed(channel: string, videos: FeedVideo[], format: "long" | "short"): Promise<number> {
+  if (videos.length < 2) return 0;
+  const oldest = new Date(Math.min(...videos.map((v) => v.publishedAt.getTime())));
+  const { rows } = await pool.query<{ video_id: string }>(
+    "SELECT video_id FROM uploads WHERE channel = $1 AND gone_at IS NULL AND format = $2 AND published_at > $3 AND NOT (video_id = ANY($4))",
+    [channel, format, oldest, videos.map((v) => v.videoId)],
+  );
+  return markGone(rows.map((r) => r.video_id));
 }
 
 /**
@@ -327,10 +369,16 @@ async function refreshViews(key: string, fetcher: Fetcher): Promise<void> {
   for (let i = 0; i < rows.length; i += 50) {
     const ids = rows.slice(i, i + 50).map((r) => r.video_id);
     const u = new URL("https://www.googleapis.com/youtube/v3/videos");
-    u.search = new URLSearchParams({ part: "statistics", id: ids.join(","), key }).toString();
+    u.search = new URLSearchParams({ part: "statistics,status", id: ids.join(","), key }).toString();
     const res = await fetcher(u, { signal: AbortSignal.timeout(15_000) });
     if (!res.ok) return;
-    const data = (await res.json()) as { items?: Array<{ id: string; statistics?: { viewCount?: string } }> };
+    const data = (await res.json()) as { items?: Array<{ id: string; statistics?: { viewCount?: string }; status?: { privacyStatus?: string } }> };
+    // Not listed back (deleted or private), or no longer public: it's left the channel.
+    const isPublic = new Set((data.items ?? []).filter((item) => (item.status?.privacyStatus ?? "public") === "public").map((item) => item.id));
+    if (Array.isArray(data.items)) {
+      await markGone(ids.filter((id) => !isPublic.has(id)));
+      await markBack([...isPublic]);
+    }
     const readings = (data.items ?? [])
       .map((item) => ({ videoId: item.id, views: Number(item.statistics?.viewCount ?? NaN) }))
       .filter((r) => Number.isFinite(r.views));
@@ -444,6 +492,8 @@ export async function syncUploads(fetcher: Fetcher = fetch): Promise<{ channels:
       const feed = format === "long" ? await readLongFormFeed(id, fetcher) : await readShortsFeed(id, fetcher);
       // With a key, its views come exactly from the API below; the feed's only set a first value.
       added += await saveVideos(row.channel, feed.videos, feed.fromList ? format : "unknown", true, key ? "ignore" : "count");
+      // With a key, each video's own status says it (refreshViews); without, the feed does.
+      if (!key && feed.fromList) await goneFromFeed(row.channel, feed.videos, format);
       if (key && !row.backfilled_at) {
         added += await saveVideos(row.channel, await readFullHistory(id, key, fetcher, format), format, true, "store");
         await pool.query("UPDATE youtube_channels SET backfilled_at = now() WHERE channel = $1", [row.channel]);

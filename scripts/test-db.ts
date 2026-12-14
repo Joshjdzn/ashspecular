@@ -1358,6 +1358,42 @@ const { CHANNELS: CHANNELS_E2E } = await import("../src/catalog.js");
   t("Stories only: no other category's channel in the production queue, and the title check never shows another category's video", [
     pv.plan.channels.every((c) => ALL.find((x) => x.name === c.channel)?.category === "stories"), onlyStories.matches.some((m) => m.channel === gaming.name),
   ], [true, false]);
+  // A video made private after the board saw it: off the board (its day no longer posted) until it's public again.
+  {
+    const { syncUploads, markGone } = await import("../src/jobs/youtube.js");
+    const ch = "Specular Comics";
+    const ytId = "UCgonetestgonetestgone1x";
+    await pool.query("INSERT INTO youtube_channels (channel, input, youtube_id) VALUES ($1, 'x', $2) ON CONFLICT (channel) DO UPDATE SET youtube_id = $2", [ch, ytId]);
+    const ago = (d: number) => new Date(Date.now() - d * 86_400_000).toISOString();
+    const vid = (id: string, title: string, d: number) => ({ id, title, at: ago(d) });
+    const all = [vid("goneTest001", "Comics Gone One", 3), vid("goneTest002", "What If Hulk Lost His Powers?", 2), vid("goneTest003", "Comics Gone Three", 1)];
+    for (const v of all) {
+      await pool.query("INSERT INTO uploads (video_id, channel, title, published_at, url, format, board) VALUES ($1, $2, $3, $4, $5, 'long', true) ON CONFLICT DO NOTHING", [v.id, ch, v.title, v.at, `https://www.youtube.com/watch?v=${v.id}`]);
+    }
+    const { rows: rec } = await pool.query("INSERT INTO records (kind, category, channel, title, air_date, status, parsed_by, confidence, source_message_id, raw_content, uploaded_at, posted_video_id) VALUES ('assignment', 'stories', $1, 'What If Hulk Lost His Powers?', $2::date, 'done', 'test', 1, 'gone-test-1', '', now(), 'goneTest002') RETURNING id", [ch, ago(2).slice(0, 10)]);
+    const feedOf = (vs: typeof all) => `<feed><author><name>${ch}</name></author>${vs.map((v) => `<entry><yt:videoId>${v.id}</yt:videoId><title>${v.title}</title><link rel="alternate" href="https://www.youtube.com/watch?v=${v.id}"/><published>${v.at}</published></entry>`).join("")}</feed>`;
+    const fake = (vs: typeof all) => (async (u: string | URL) => (String(u).includes(`UULF${ytId.slice(2)}`) ? new Response(feedOf(vs)) : new Response("", { status: 404 }))) as unknown as typeof fetch;
+    const key = process.env.YOUTUBE_API_KEY;
+    delete process.env.YOUTUBE_API_KEY;
+    const state = async () => (await pool.query("SELECT video_id, board, gone_at IS NOT NULL AS gone FROM uploads WHERE video_id LIKE 'goneTest%' ORDER BY video_id")).rows.map((r) => `${r.video_id}:${r.board ? "board" : "off"}${r.gone ? ":gone" : ""}`);
+    const posted = async () => (await pool.query("SELECT uploaded_at IS NOT NULL AS up, posted_video_id FROM records WHERE id = $1", [rec[0].id])).rows[0];
+    await syncUploads(fake([all[0]!, all[2]!]));
+    const afterGone = [await state(), await posted()];
+    await syncUploads(fake(all));
+    const afterBack = await state();
+    t("A video that drops off its channel's feed is off the board, and its day no longer posted; back in the feed, it's back", [afterGone, afterBack], [
+      [["goneTest001:board", "goneTest002:off:gone", "goneTest003:board"], { up: false, posted_video_id: null }],
+      ["goneTest001:board", "goneTest002:board", "goneTest003:board"],
+    ]);
+    // Posted again under the same title, then the first one taken down: the video stays posted, on the new upload.
+    await pool.query("INSERT INTO uploads (video_id, channel, title, published_at, url, format, board) VALUES ('goneTest004', $1, 'What If Hulk Lost His Powers? (Reupload)', $2, 'https://youtu.be/goneTest004', 'long', true)", [ch, ago(1.5)]);
+    await pool.query("UPDATE records SET uploaded_at = now(), status = 'done', posted_video_id = 'goneTest002' WHERE id = $1", [rec[0].id]);
+    await markGone(["goneTest002"]);
+    t("…a video posted again before the first was taken down stays posted, on the new upload", await posted(), { up: true, posted_video_id: "goneTest004" });
+    if (key !== undefined) process.env.YOUTUBE_API_KEY = key;
+    await pool.query("UPDATE records SET status = 'removed' WHERE id = $1", [rec[0].id]);
+    await pool.query("UPDATE youtube_channels SET youtube_id = NULL WHERE channel = $1", [ch]);
+  }
   t("every page opens with the production queue", await crawl(), []);
 }
 

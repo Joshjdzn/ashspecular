@@ -1204,6 +1204,14 @@ tiles and tables. **⏸ N paused channels hidden · show**, under the switch,
 brings them back, and this browser remembers the choice. A paused channel's
 own page always shows it.
 
+**A video taken down comes off.** If a video goes private, unlisted or is
+deleted after the board saw it, the next hourly read notices: with
+`YOUTUBE_API_KEY`, from each video's own status; without, when a recent video
+drops out of the channel's feed. It leaves the board's pages, so its day no
+longer shows as posted, and a scheduled video it had counted as up is
+matched to another upload of it (posted again under the same title) or shows
+as not up again. If it comes back public, it's back where it was.
+
 | Category | Counts | Target | View |
 |---|---|---|---|
 | **Stories** | long form only | one every 4 days per channel | timeline lanes, gaps red when over 4 days |

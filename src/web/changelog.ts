@@ -19,6 +19,13 @@ export interface Release {
 
 export const RELEASES: Release[] = [
   {
+    id: "2026-12-14-uploads-gone",
+    title: "A video taken down stops counting as posted",
+    changes: [
+      { text: "When a video goes private, unlisted or is deleted, the next hourly check takes it off the board: its day no longer shows as posted, and its scheduled video shows as not up (or moves to a re-upload of it). If it comes back public, so does its day.", href: "/uploads" },
+    ],
+  },
+  {
     id: "2026-12-12-scripts-pending",
     title: "Scripts: pending scripts show again",
     changes: [
