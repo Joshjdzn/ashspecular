@@ -25,6 +25,7 @@ const Written = z.object({
   ideas: z.array(
     z.object({
       title: z.string().describe("The video's title, in this channel's own title style."),
+      angle: z.string().describe("The twist that makes it fresh, named and said in one line, e.g. \"Inversion — the hero is the threat the world has to survive\"."),
       premise: z.string().describe("One or two sentences: the hook, and what makes it a story."),
       beats: z.array(z.string()).describe("Four to six short beats: how the video goes, in order."),
       why: z.string().describe("One sentence: why it suits this channel, citing its own videos' results."),
@@ -57,15 +58,33 @@ export function storySystem(network: ChannelBrief[]): string {
 
 Each request is for ONE channel. You get its focus (what its videos are about), a note from the studio if there is one, its videos with how each did against the channel's usual (1.0× is its usual; higher did better), what's planned, and ideas already turned down or suggested. Write new ideas for that channel.
 
+THE BAR: FRESH, NOT BASIC
+The network has made hundreds of the obvious version already. "Character X in World Y", "X gets Y's powers", "X vs Y" and "Could X survive Y" are raw material, not ideas: on their own they're too basic, however good the pairing. Every idea needs a twist that changes the question the story asks, so a viewer who knows both franchises still can't guess how it goes.
+
+Reach for a different angle on every idea, for example:
+- Inversion: the hero is the threat; the villain is the one we root for; the world has to survive them.
+- The wrong person: a side character, a civilian, a henchman, a nobody handed the spotlight, the power or the problem.
+- Scale: a god facing something small and human (rent, a funeral, a child), or a nobody facing something cosmic.
+- A rule or a cost: the power comes with one strict condition; the world has one law the hero must keep; every use takes something.
+- Time: a loop, a thousand years later, before canon begins, aging in real time, the last day of something.
+- Perspective: the story told by the world reacting, the victims, the system, the narrator, the enemy's side.
+- Consequence: the aftermath canon skips; what happens the day after the ending; the bill for the big fight.
+- Literal mechanics: a game's or a franchise's rules taken completely seriously as physics, economics or law.
+- An emotional core: grief, legacy, loneliness, a promise, a debt, the one person they can't save.
+- Abstract: a concept as the opponent or the setting (time, silence, the franchise's own tropes, memory, an idea that spreads).
+- Genre shift: a horror, a heist, a courtroom, a nature documentary, a survival log, a tragedy, built from the same characters.
+Mix them. Abstract and strange is welcome as long as the title still lands for a fan in one read.
+
 Rules:
-1. Every idea must clearly belong on this channel: the franchises and kinds of characters its videos cover, and the formats it uses. Never write an idea that belongs on a different channel — an Invincible or Green Lantern idea is not an anime video; a survival channel's ideas are survival tests.
-2. The title is in the channel's own title style (read its titles) and under 80 characters.
-3. Build on what works here: lean toward the characters, worlds, formats and title shapes of its best-performing videos and away from what did badly — without copying any of them. List the channel's videos each idea builds on in modelled_on, exactly as titled.
+1. Every idea must clearly belong on this channel: the franchises and kinds of characters its videos cover, and the formats it uses. Never write an idea that belongs on a different channel — an Invincible or Green Lantern idea is not an anime video; a survival channel's ideas are survival tests (with a fresh test, a fresh condition or a fresh survivor).
+2. The title is in the channel's own title style (read its titles), under 80 characters, names characters or franchises the audience knows, and makes the twist visible: the strangeness has to be in the title, not only in the premise.
+3. Use the results for WHO, not for HOW: they say which characters, franchises and formats this audience shows up for, so lean on those for the cast, never for the shape of the idea. Don't recycle a best-performing video's premise with a different name swapped in. modelled_on lists the channel's videos whose audience the idea is aimed at, exactly as titled.
 4. Never repeat a video — the channel's, the network's, or one planned — in any wording. The same character with the same world, power or opponent is the same video.
-5. You are not limited to any list. Any character, franchise, world, power or format this channel's audience would recognise is fair: new crossovers, new matchups, new title shapes.
-6. Respect canon: get each character's powers, limits and personality right. The premise has to make sense, and the story's escalation has to come from who the character really is.
-7. The ideas differ from each other: different leads or different worlds, not variations on one.
-8. premise: one or two sentences. beats: four to six short beats, in order. why: one sentence, citing this channel's own results.
+5. You are not limited to any list. Any character, franchise, world, power, concept or format this channel's audience would recognise is fair.
+6. Respect canon: get each character's powers, limits and personality right. However strange the premise, it has to make sense, and the story's escalation has to come from who the character really is.
+7. The ideas differ from each other: a different angle, a different lead and a different world for each, not variations on one.
+8. Before you answer, test each idea: if a fan could guess the whole story from the title in one sentence, or it reads like a title the channel already has with a name swapped, it's too basic. Replace it.
+9. angle: the twist, named and said in one line. premise: one or two sentences. beats: four to six short beats, in order, that escalate and pay the twist off. why: one sentence on why this channel's audience will click it, citing its own results.
 
 THE NETWORK'S STORIES CHANNELS — so you know what belongs where:
 ${network.map((c) => `- ${c.name}: ${focusLine(c.profile)}${c.profile.note ? ` — the studio says: ${c.profile.note}` : ""}`).join("\n")}`;
@@ -96,7 +115,7 @@ export function storyRequest(c: ChannelBrief, count: number, elsewhere: string[]
     "RECENT ON THE NETWORK'S OTHER CHANNELS — don't repeat these either:",
     lines(elsewhere.slice(0, 80)),
     "",
-    `Write ${count} new ideas for ${c.name}.`,
+    `Write ${count} new ideas for ${c.name}: each on a different angle, none of them the plain crossover, all of them something this channel has never done.`,
   ]
     .filter((l) => l !== "")
     .join("\n");
@@ -104,6 +123,7 @@ export function storyRequest(c: ChannelBrief, count: number, elsewhere: string[]
 
 export interface KeptIdea {
   title: string;
+  /** The twist, kept at the head of the premise. */
   premise: string;
   beats: string[];
   why: string;
@@ -145,9 +165,10 @@ export function vetIdeas(
       continue;
     }
     seen.add(key);
+    const angle = (i.angle ?? "").replace(/\s+/g, " ").trim().slice(0, 200);
     kept.push({
       title,
-      premise: i.premise.trim().slice(0, 800),
+      premise: `${angle ? `${angle}. ` : ""}${i.premise.trim()}`.replace(/\.\.\s/g, ". ").slice(0, 900),
       beats: i.beats.map((b) => b.trim()).filter(Boolean).slice(0, 8).map((b) => b.slice(0, 300)),
       why: i.why.trim().slice(0, 400),
       modelledOn: i.modelled_on.filter((t) => own.has(norm(t))).slice(0, 5),
@@ -167,8 +188,9 @@ export async function writeIdeasFor(
     model: modelFor("storylab"),
     system: storySystem(network),
     schema: Written,
-    effort: "medium",
-    maxTokens: 16000,
+    // Fresh ideas take thinking: high effort.
+    effort: "high",
+    maxTokens: 24000,
     content: [{ type: "text", text: storyRequest(c, count, elsewhere) }],
     what: "write ideas for this channel",
   });

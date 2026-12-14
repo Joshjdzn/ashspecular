@@ -188,16 +188,11 @@ export function writeNext(opts: {
       }
       return false;
     };
-    // The best idea first; then, when both kinds are there, one of the other kind — so a channel sees Claude's ideas and the lore's side by side.
+    // Claude's ideas first, each written to a twist; the lore's plain combinations only fill what's left.
+    // A channel with nothing left under the page's spread still gets its cards.
     const pick = () => {
-      while (cards.length < per) {
-        const kinds = new Set(cards.map((c) => kindOf(c.idea)));
-        const want = kinds.size === 1 ? (kinds.has("written") ? "lore" : "written") : null;
-        // A channel with nothing left under the page's spread still gets its cards.
-        if (want && (pickOne(true, want) || pickOne(false, want))) continue;
-        if (pickOne(true, null) || pickOne(false, null)) continue;
-        return;
-      }
+      while (cards.length < per && (pickOne(true, "written") || pickOne(false, "written")));
+      while (cards.length < per && (pickOne(true, "lore") || pickOne(false, "lore")));
     };
     const take = (r: (typeof ranked)[number], t: string[]) => {
       // Checked again: an earlier card on the page may be close to it now.

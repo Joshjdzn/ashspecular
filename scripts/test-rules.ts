@@ -2618,30 +2618,39 @@ const brief = {
   planned: ["What If Yuji Was In The MCU?"], avoid: ["What If Denji Was In FNAF?"],
 };
 const vetted = vetIdeas([
-  { title: "What If Invincible Had A Green Lantern Ring?", premise: "p", beats: ["a"], why: "w", modelled_on: [] },
-  { title: "Could Gojo Survive Saw?", premise: "p", beats: ["a"], why: "w", modelled_on: [] },
-  { title: "What If Yuji Joined The Avengers?", premise: "p", beats: ["a"], why: "w", modelled_on: [] },
-  { title: "What If Denji Was In FNAF?", premise: "p", beats: ["a"], why: "w", modelled_on: [] },
-  { title: "Every Sukuna Villain, Ranked", premise: " Sukuna ranks them. ", beats: [" Mahito ", ""], why: "Rankings do well.", modelled_on: ["What If Gojo Joined The Avengers?", "Made up"] },
-  { title: "Every Sukuna Villain, Ranked", premise: "again", beats: [], why: "", modelled_on: [] },
+  { title: "What If Invincible Had A Green Lantern Ring?", premise: "p", beats: ["a"], why: "w", modelled_on: [], angle: "" },
+  { title: "Could Gojo Survive Saw?", premise: "p", beats: ["a"], why: "w", modelled_on: [], angle: "" },
+  { title: "What If Yuji Joined The Avengers?", premise: "p", beats: ["a"], why: "w", modelled_on: [], angle: "" },
+  { title: "What If Denji Was In FNAF?", premise: "p", beats: ["a"], why: "w", modelled_on: [], angle: "" },
+  { title: "Every Sukuna Villain, Ranked", angle: " Perspective — the villain does the judging ", premise: " Sukuna ranks them. ", beats: [" Mahito ", ""], why: "Rankings do well.", modelled_on: ["What If Gojo Joined The Avengers?", "Made up"] },
+  { title: "Every Sukuna Villain, Ranked", angle: "", premise: "again", beats: [], why: "", modelled_on: [] },
 ], brief, [{ title: "Could Gojo Survive Saw", url: "u1", channel: "Specular Horror" }], [{ title: "What If Yuji Was In The MCU?", url: "", channel: "Specular Anime" }]);
 t("every idea is checked before it's kept: off the channel's focus, public anywhere, planned, turned down, twice", [vetted.kept.map((k) => [k.title, k.premise, k.beats, k.modelledOn]), vetted.dropped.map((d) => d.why)], [
-  [["Every Sukuna Villain, Ranked", "Sukuna ranks them.", ["Mahito"], ["What If Gojo Joined The Avengers?"]]],
+  [["Every Sukuna Villain, Ranked", "Perspective — the villain does the judging. Sukuna ranks them.", ["Mahito"], ["What If Gojo Joined The Avengers?"]]],
   ["doesn't fit Specular Anime: not anime & manga characters", "repeats “Could Gojo Survive Saw” (Specular Horror)", "repeats “What If Yuji Was In The MCU?” (Specular Anime)", "already suggested or made", "already suggested or made"],
 ]);
 const req = storyRequest(brief, 6, ["Could Batman Survive Saw?"]);
 const sys = storySystem([brief, { ...brief, id: "survives", name: "Specular Survives", profile: channelProfile("Specular Survives", []) }]);
 t("Claude reads the channel's focus, its videos best first, what's planned and what's turned down — and every channel's focus", [
   req.includes("FOCUS: Anime & manga characters (its name)"), req.indexOf("2.1× What If Gojo") < req.indexOf("0.6× Could Sukuna"), req.includes("TOO NEW TO JUDGE:\n- What If Megumi Was In The Boys?"),
-  req.includes("- What If Yuji Was In The MCU?"), req.includes("- What If Denji Was In FNAF?"), req.endsWith("Write 6 new ideas for Specular Anime."),
+  req.includes("- What If Yuji Was In The MCU?"), req.includes("- What If Denji Was In FNAF?"), req.includes("Write 6 new ideas for Specular Anime: each on a different angle, none of them the plain crossover"),
   sys.includes("- Specular Survives: Survival tests"), sys.includes("You are not limited to any list"),
-], [true, true, true, true, true, true, true, true]);
+  sys.includes("THE BAR: FRESH, NOT BASIC"), sys.includes("Use the results for WHO, not for HOW"),
+], [true, true, true, true, true, true, true, true, true, true]);
 const aiCardIdea: LabIdea = { ...wIdea, key: "ai:7" };
 const wnWritten = writeNext({
   channels: ["Specular Anime", "Specular Comics"].map((channel) => ({ channel, titles: [] as string[], profile: channelProfile(channel, []) })),
   ideas: allIdeas, marks: [], neighbours: [], written: new Map([["Specular Anime", [aiCardIdea]]]),
 });
-t("Write next: Claude's idea beside the lore's, on its own channel only", [wnWritten.get("Specular Anime")!.map((c) => Boolean(c.idea.ai)).sort(), wnWritten.get("Specular Comics")!.some((c) => c.idea.ai)], [[false, true], false]);
+{
+  const twoWritten = writeNext({
+    channels: [{ channel: "Specular Anime", titles: [] as string[], profile: channelProfile("Specular Anime", []) }],
+    ideas: allIdeas, marks: [], neighbours: [],
+    written: new Map([["Specular Anime", [aiCardIdea, { ...aiCardIdea, key: "ai:8", title: "What If Gojo Had To Babysit Sukuna's Finger For A Week?", hero: null, world: null, power: null, target: null, score: 0.6 }]]]),
+  });
+  t("Write next: Claude's twisted ideas take both cards when there are two, even scored below the lore's plain ones", twoWritten.get("Specular Anime")!.map((c) => c.idea.key).sort(), ["ai:7", "ai:8"]);
+}
+t("Write next: with one of Claude's ideas, the lore's fills the other card, on its own channel only", [wnWritten.get("Specular Anime")!.map((c) => Boolean(c.idea.ai)).sort(), wnWritten.get("Specular Comics")!.some((c) => c.idea.ai)], [[false, true], false]);
 const claudeLabPage = renderStoryLab(shellFix, {
   scripts: 0, words: 0, matched: 0, ideas: [], blueprint: null, picked: { format: "insert", hero: "", world: "", power: "", target: "" }, check: null, contrast: null, results: [],
   coverage: { heroes: [], worlds: [], done: new Set() }, formats: [],

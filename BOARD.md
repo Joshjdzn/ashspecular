@@ -1554,7 +1554,19 @@ title shape the channel's audience would know. It reads:
 - what the other channels made lately;
 - every channel's focus, so it knows what belongs where.
 
-Each idea comes with a premise, the beats of how the video goes, why it suits
+**Fresh, not basic.** The plain crossover ("X in Y's world", "X with Y's
+power", "X vs Y") is raw material, not an idea. Every idea Claude writes has
+to carry a twist that changes the story's question, a different one each
+time: an inversion (the hero is the threat), the wrong person in the
+spotlight, a shift in scale, a rule or a cost on the power, time (a loop, a
+thousand years later), another point of view, the aftermath canon skips, a
+franchise's rules taken literally, an emotional core, an abstract opponent,
+or a genre shift. The twist has to show in the title. The channel's results
+decide *who* the story is about, never its shape, and Claude throws out any
+idea a fan could guess from the title alone. It thinks harder on each batch
+than it used to.
+
+Each idea comes with its twist (at the head of the premise), a premise, the beats of how the video goes, why it suits
 the channel, and which of the channel's own videos it builds on (with how
 they did). Before an idea is kept it's checked in code:
 
@@ -1569,8 +1581,9 @@ videos with its characters, world and power did, and how videos with the
 same title shape did ("every … villain ranked", "how does … actually work").
 It uses the same scale as every card.
 
-**Each channel shows one of each** when it can: the best idea, then the best
-of the other kind, marked *✨ Claude's idea*. ↻ Reroll and 🔖 Save work the
+**Claude's ideas come first.** Both of a channel's cards are Claude's when
+it has two waiting, marked *✨ Claude's idea*; the lore's plain combinations
+only fill a card Claude has nothing for. ↻ Reroll and 🔖 Save work the
 same way, and a saved one keeps its premise and beats in the idea bucket.
 When one of its titles is a format the lore builds, it gets that blueprint
 too. Otherwise the beats are the outline.

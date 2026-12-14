@@ -19,6 +19,14 @@ export interface Release {
 
 export const RELEASES: Release[] = [
   {
+    id: "2026-12-14-fresher-ideas",
+    title: "Write next: fresher, stranger ideas",
+    changes: [
+      { text: "Claude now writes every Write next idea around a twist (an inversion, the wrong person in the spotlight, a rule or a cost, a time jump, another point of view, an abstract opponent, a genre shift) instead of the plain crossover, and the twist shows in the title.", href: "/story-lab#writenext" },
+      { text: "Claude's ideas take both of a channel's cards when it has them; the lore's plain combinations only fill in. The old ideas were cleared (saved ones stay), and fresh ones arrive over the next hour or so.", href: "/story-lab#writenext" },
+    ],
+  },
+  {
     id: "2026-12-14-uploads-gone",
     title: "A video taken down stops counting as posted",
     changes: [
