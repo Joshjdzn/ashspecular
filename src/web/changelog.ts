@@ -19,6 +19,13 @@ export interface Release {
 
 export const RELEASES: Release[] = [
   {
+    id: "2026-12-16-channel-reset",
+    title: "Reset one channel, in the order you choose",
+    changes: [
+      { text: "Channel reset (Calendar → Channel reset…, or Reset schedule… on a channel's page) puts one channel's upcoming and overdue videos back on a clean run. Drag them into the order you want (↑ ↓ on a phone), pick the first day and how many days apart, and see every new date, VO due and how ready each one is before you press Reset. Undo for a day after.", href: "/calendar" },
+    ],
+  },
+  {
     id: "2026-12-14-fresher-ideas",
     title: "Write next: fresher, stranger ideas",
     changes: [

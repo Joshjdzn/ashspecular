@@ -1105,6 +1105,69 @@ header.page .checknow button { white-space: nowrap; }
 .rsapply p { margin: 0 0 10px; color: var(--ink2); }
 .rsconfirm { display: flex; gap: 8px; align-items: flex-start; margin: 0 0 12px; color: var(--ink); }
 .rsgo { background: var(--late); color: #111; }
+/* Channel reset: one channel's run, in an order you drag */
+.crfields { display: flex; flex-wrap: wrap; gap: 10px 18px; align-items: center; margin: 12px 0 8px; }
+.crfields label { display: inline-flex; align-items: center; gap: 8px; color: var(--ink2); font-size: 13.5px; font-weight: 600; }
+.crfields input[type=date], .crfields input[type=number] { background: var(--sunk); color: var(--ink); border: 1px solid var(--line); border-radius: 10px; padding: 6px 10px; font: inherit; color-scheme: dark; }
+.crfields input[type=number] { width: 64px; }
+.crfields small { color: var(--ink3); font-weight: 500; }
+.crcheck { font-weight: 500 !important; }
+.crrule { margin: 4px 0 10px !important; }
+.crsorts { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; color: var(--ink3); font-size: 12.5px; font-weight: 700; }
+.crsum { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 8px; margin: 4px 0 12px; }
+.crsum > div { background: var(--sunk); border-radius: 12px; padding: 10px 12px; border-top: 3px solid var(--ch); min-width: 0; }
+.crsum b { display: block; font-size: 17px; color: var(--ink); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.crsum small { color: var(--ink3); font-size: 11.5px; text-transform: uppercase; letter-spacing: .06em; font-weight: 700; }
+.crsum p { grid-column: 1 / -1; margin: 0; color: var(--ink2); font-size: 13px; }
+.crwarn { color: #FFB4A8; font-weight: 600; }
+.crstrip { margin-top: 4px; }
+.crdow, .crgrid { display: grid; grid-template-columns: repeat(7, minmax(0, 1fr)); gap: 3px; }
+.crdow span { text-align: center; font-size: 10.5px; font-weight: 700; color: var(--ink3); text-transform: uppercase; letter-spacing: .06em; padding-bottom: 3px; }
+.crgrid > div { background: var(--sunk); border-radius: 8px; min-height: 38px; padding: 3px 4px; display: flex; flex-wrap: wrap; align-content: flex-start; gap: 2px; min-width: 0; }
+.crgrid > div small { width: 100%; font-size: 10px; color: var(--ink3); line-height: 1.2; }
+.crgrid > div.past { opacity: .45; }
+.crgrid > div.today { box-shadow: inset 0 0 0 2px var(--salmon); }
+.crgrid > div.has { background: color-mix(in srgb, var(--ch, #8D9BF2) 22%, var(--sunk)); }
+.crgrid span.u { display: inline-flex; align-items: center; justify-content: center; min-width: 18px; height: 18px; padding: 0 4px; border-radius: 999px; background: var(--salmon); color: #101012; font-size: 11px; font-weight: 800; }
+.crgrid span.l { color: var(--ink3); font-weight: 800; }
+.crlist { list-style: none; margin: 0; padding: 0; display: grid; gap: 6px; }
+.crrow { display: grid; grid-template-columns: auto auto minmax(0, 1fr) auto auto; align-items: center; gap: 10px; padding: 9px 10px; border-radius: 12px; background: var(--sunk); border: 1px solid transparent; }
+.crrow.dragging { opacity: .5; border-color: var(--salmon); }
+.crrow.left { background: transparent; border: 1px dashed var(--line); }
+.crgrip { cursor: grab; color: var(--ink3); font-size: 18px; line-height: 1; user-select: none; }
+.crn { min-width: 22px; height: 22px; border-radius: 999px; background: var(--card); color: var(--ink); font-size: 12px; font-weight: 800; display: inline-flex; align-items: center; justify-content: center; }
+.crmain { min-width: 0; display: flex; flex-direction: column; gap: 3px; }
+.crmain > a { color: var(--ink); font-weight: 600; text-decoration: none; overflow-wrap: anywhere; }
+.crchips { display: flex; flex-wrap: wrap; gap: 4px; }
+.crchip { font-size: 11px; font-weight: 700; padding: 2px 8px; border-radius: 999px; background: var(--card); color: var(--ink2); white-space: nowrap; }
+.crchip.ok { background: #173226; color: #9FE8C2; }
+.crchip.warn { background: #3a311a; color: #F3E96C; }
+.crchip.late { background: #3a1f1c; color: #FFB4A8; }
+.crnote { color: var(--ink3); font-size: 11.5px; }
+.crnote b { color: var(--ink2); }
+.crdate { text-align: right; font-size: 13px; color: var(--ink2); white-space: nowrap; }
+.crdate s { color: var(--ink3); }
+.crdate b { color: var(--ink); }
+.crdate small { color: var(--ink3); font-size: 11px; }
+.crctl { display: flex; align-items: center; gap: 4px; }
+.crmove { width: 30px; height: 30px; border-radius: 9px; border: 1px solid var(--line); background: var(--card); color: var(--ink); font-size: 15px; cursor: pointer; padding: 0; }
+.crmove:hover { border-color: var(--salmon); }
+.crleave { display: inline-flex; align-items: center; gap: 4px; font-size: 12px; color: var(--ink3); margin-left: 4px; cursor: pointer; }
+body.crbusy .crlist, body.crbusy .crstrip { opacity: .6; transition: opacity .15s; }
+.crpick { position: relative; display: inline-block; }
+.crpick > summary { list-style: none; cursor: pointer; }
+.crpick > summary::-webkit-details-marker { display: none; }
+.crpick > div { position: absolute; right: 0; top: calc(100% + 6px); z-index: 30; background: var(--card); border: 1px solid var(--line); border-radius: 14px; padding: 6px; display: grid; min-width: 220px; max-height: 60vh; overflow: auto; box-shadow: 0 12px 30px rgba(0,0,0,.4); }
+.crpick > div a { display: flex; align-items: center; gap: 8px; padding: 7px 10px; border-radius: 9px; color: var(--ink); text-decoration: none; font-size: 13.5px; }
+.crpick > div a:hover { background: var(--sunk); }
+.crpick > div a i { width: 9px; height: 9px; border-radius: 50%; background: var(--ch); flex: none; }
+@media (max-width: 640px) {
+  .crsum { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .crrow { grid-template-columns: auto auto minmax(0, 1fr); }
+  .crdate { grid-column: 3; text-align: left; }
+  .crctl { grid-column: 1 / -1; justify-content: flex-end; }
+  .crpick > div { right: auto; left: 0; }
+}
 /* Even out uploads and deadlines (dayLoads): how many a day, a week a row */
 .evweek { display: grid; grid-template-columns: repeat(7, minmax(0, 1fr)); gap: 4px; }
 .evhead { margin-bottom: 4px; }

@@ -2663,6 +2663,33 @@ t("the page: each channel's focus (changeable), Claude's idea with its beats and
   claudeLabPage.includes("4 of 30 calls today"), [...claudeLabPage.matchAll(/<script>([\s\S]*?)<\/script>/g)].every((m) => { try { new Function(m[1]!); return true; } catch { return false; } }),
 ], [true, true, true, true, true, true, true, true, true]);
 
+section("Channel reset");
+{
+  const { planChannelReset, readyFirst, orderOf } = await import("../src/web/channelreset.js");
+  const vids = [
+    { id: 1, label: "A", air: "2026-12-10", ready: "vo" as const },
+    { id: 2, label: "B", air: "2026-12-14", ready: "cut" as const },
+    { id: 3, label: "C", air: "2026-12-20", ready: "script" as const },
+    { id: 4, label: "D", air: null, ready: "cut" as const },
+  ];
+  const base = { today: "2026-12-16", start: "2026-12-17", every: 4, left: new Set<number>(), readiness: true, lastUp: "2026-12-08" };
+  const p1 = planChannelReset({ ...base, videos: vids });
+  t("Channel reset: every N days from the start, in order; a video not ready by its turn waits and the run carries on from it", p1.rows.map((r) => [r.id, r.to, r.waited]), [
+    [1, "2026-12-21", 4], [2, "2026-12-25", 0], [3, "2026-12-29", 0], [4, "2027-01-02", 0],
+  ]);
+  const p2 = planChannelReset({ ...base, videos: readyFirst(vids) });
+  t("…Ready first fills the soonest days with what's ready (VO in, then VO to record, then no script)", [p2.rows.map((r) => r.id), p2.rows.map((r) => r.to), p2.gap], [
+    [2, 4, 1, 3], ["2026-12-18", "2026-12-22", "2026-12-26", "2026-12-30"], 10,
+  ]);
+  const p3 = planChannelReset({ ...base, videos: orderOf(vids, [4, 2, 1, 3]), left: new Set([1]), readiness: false });
+  t("…Rush takes each turn as it comes; a video left out stays put and nothing lands on its day; an order missing ids keeps the rest", [
+    p3.rows.map((r) => [r.id, r.to, r.left]), orderOf(vids, [3, 99]).map((v) => v.id), p3.moved,
+  ], [[[4, "2026-12-17", false], [2, "2026-12-21", false], [1, "2026-12-10", true], [3, "2026-12-25", false]], [3, 1, 2, 4], 3]);
+  const p4 = planChannelReset({ ...base, start: "2026-12-14", videos: [{ id: 9, label: "X", air: "2026-12-18", ready: "cut" }, { id: 8, label: "Y", air: "2026-12-22", ready: "cut" }], left: new Set(), readiness: false });
+  const p5 = planChannelReset({ ...base, videos: [{ id: 5, label: "L", air: "2026-12-17", ready: "cut" }, { id: 6, label: "M", air: "2026-12-01", ready: "cut" }], left: new Set([5]), readiness: false });
+  t("…a start before today starts today; a run day on a left-out video's day goes a day later", [p4.first, p5.rows[1]!.to, p5.rows[1]!.bumped], ["2026-12-16", "2026-12-18", 1]);
+}
+
 section("Login password");
 const tokenBefore = issueToken();
 setStoredPassword({ hash: await hashPassword("newpass123", "salt1"), salt: "salt1", generation: "g1", changedAt: new Date() });

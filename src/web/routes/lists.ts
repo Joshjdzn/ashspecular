@@ -7,6 +7,7 @@ import { SORTS, type SortDir, type SortKey, type SortState, renderCategory, rend
 import { channelCounts, listByCategory, listByChannel, listLate, listPaused, listRemoved, openByCategory, search } from "../../db/records.js";
 import { channelPauseButton, channelPausedTag } from "../page.js";
 import { esc } from "../html.js";
+import { canSetEvery } from "../targets.js";
 import { hasDatabase } from "../../config.js";
 import { pauseChannel, resumeChannel } from "../../db/channels.js";
 import { refererPath } from "../http.js";
@@ -112,7 +113,7 @@ export function registerLists(app: FastifyInstance): void {
     return reply.type("text/html").send(
       renderList(
         s, name, `Nothing filed under ${name} yet.`, list, listSort(request, reply),
-        known ? channelPauseButton(s, name) : "",
+        known ? `${canSetEvery(known) ? `<a class="clear secondary" href="/channel/${encodeURIComponent(name)}/reset" title="Put this channel's upcoming uploads back on a clean run, in the order you choose">Reset schedule…</a>` : ""}${channelPauseButton(s, name)}` : "",
         since
           ? `<div class="pausedlead">${channelPausedTag(s, name)}Production on ${esc(name)} is paused since ${esc(usDate(since))}: its work is off every deadline, the calendar and the bell${known?.recurring ? ", and no daily batches open" : ""}.</div>`
           : "",

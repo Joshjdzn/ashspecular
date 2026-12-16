@@ -54,6 +54,7 @@ import { registerUploads } from "./routes/uploads.js";
 import { registerNetwork } from "./routes/network.js";
 import { registerReset } from "./routes/reset.js";
 import { registerEvenOut } from "./routes/evenout.js";
+import { registerChannelReset } from "./routes/channelreset.js";
 import { registerNarration } from "./routes/narration.js";
 import { registerProduction } from "./routes/production.js";
 import { startNarrationJobs } from "../jobs/narration.js";
@@ -205,6 +206,7 @@ export async function buildApp(opts: { everyRoute?: boolean; onRoute?: (method: 
     registerNetwork(app);
     registerReset(app);
     registerEvenOut(app);
+    registerChannelReset(app);
     registerNarration(app);
     registerProduction(app);
   }

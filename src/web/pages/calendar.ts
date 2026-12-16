@@ -9,6 +9,7 @@ import { LABELS, type Shell, actions, channelColour, colourOf, displayTitle, gap
 import { ORG_TZ, dateIn, relativeDay, renderIn, usDate } from "../../parse/derive.js";
 import type { UploadGap } from "../gaps.js";
 import { esc, jsonForScript } from "../html.js";
+import { canSetEvery } from "../targets.js";
 
 // ── the content calendar ──────────────────────────────────────────────────
 
@@ -507,7 +508,7 @@ export function renderCalendar(
   return layout(
     "Calendar",
     shell,
-    `${pageHeader("Calendar", `${snapButton(mode, `${ym}-01`, lastOfMonth(ym))}<a class="clear secondary" href="/calendar/even" title="Line the upcoming uploads up with each channel's upload frequency, and even the days out">Even out uploads…</a><a class="clear secondary" href="/calendar/even-deadlines" title="Line every VO up six days before its upload, a few a day">Even out deadlines…</a><a class="clear secondary" href="/calendar/reset" title="A last resort when work is far behind: spread the overdue VOs over the next days">Future reset…</a>`)}
+    `${pageHeader("Calendar", `${snapButton(mode, `${ym}-01`, lastOfMonth(ym))}<a class="clear secondary" href="/calendar/even" title="Line the upcoming uploads up with each channel's upload frequency, and even the days out">Even out uploads…</a><a class="clear secondary" href="/calendar/even-deadlines" title="Line every VO up six days before its upload, a few a day">Even out deadlines…</a><a class="clear secondary" href="/calendar/reset" title="A last resort when work is far behind: spread the overdue VOs over the next days">Future reset…</a>${channelResetMenu()}`)}
     <div class="calbar">
       <a class="nav" href="/calendar/${shiftMonth(ym, -1)}${q}" aria-label="Previous month">←</a>
       <span class="month">${esc(monthName(ym))}</span>
@@ -808,4 +809,13 @@ function shiftDay(date: string, by: number): string {
   const d = new Date(`${date}T12:00:00Z`);
   d.setUTCDate(d.getUTCDate() + by);
   return d.toISOString().slice(0, 10);
+}
+
+/** Channel reset, one channel at a time: a menu of the channels it can plan. */
+function channelResetMenu(): string {
+  const list = CHANNELS.filter(canSetEvery);
+  if (!list.length) return "";
+  return `<details class="crpick"><summary class="clear secondary" title="Reset one channel's upcoming uploads, in the order you choose">Channel reset…</summary><div>${list
+    .map((c) => `<a href="/channel/${encodeURIComponent(c.name)}/reset" style="--ch:${channelColour(c.name)}"><i></i>${esc(c.name)}</a>`)
+    .join("")}</div></details>`;
 }

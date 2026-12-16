@@ -292,7 +292,7 @@ export async function restoreMoves(snaps: MoveSnapshot[]): Promise<void> {
  * is big enough that a restart shouldn't lose the way back.
  */
 /** Where a whole-calendar change keeps its Undo: Future reset, Even out uploads, Even out deadlines. */
-export type CalendarUndo = "calendar_reset_undo" | "calendar_even_undo" | "calendar_evendue_undo";
+export type CalendarUndo = "calendar_reset_undo" | "calendar_even_undo" | "calendar_evendue_undo" | `channel_reset_undo:${string}`;
 
 export async function saveResetUndo(snaps: MoveSnapshot[], text: string, key: CalendarUndo = "calendar_reset_undo"): Promise<void> {
   const value = JSON.stringify({ at: new Date().toISOString(), text, snaps });
@@ -329,6 +329,37 @@ export async function lastPostedDay(channel: string, asOf: string): Promise<stri
     `SELECT to_char(GREATEST(
        (SELECT max(air_date) FROM records WHERE channel = $1 AND batch_no IS NULL AND status <> 'removed'
            AND (air_date < $2::date OR (air_date = $2::date AND uploaded_at IS NOT NULL))),
+       (SELECT max((published_at AT TIME ZONE '${ORG_TZ}')::date) FROM uploads WHERE channel = $1 AND board AND (published_at AT TIME ZONE '${ORG_TZ}')::date <= $2::date)
+     ), 'YYYY-MM-DD') AS d`,
+    [channel, asOf],
+  );
+  return rows[0]?.d ?? null;
+}
+
+/**
+ * One channel's videos still to go up, for Channel reset: overdue ones and
+ * ones not on the calendar yet included; paused, removed, review rows and
+ * daily batches left out.
+ */
+export async function channelUpcoming(channel: string): Promise<StoredRecord[]> {
+  const { rows } = await pool.query<Row>(
+    `${SELECT} WHERE channel = $1 AND batch_no IS NULL AND paused_at IS NULL AND uploaded_at IS NULL
+       AND status IN ('open', 'done') AND kind <> 'review'
+     ORDER BY air_date ASC NULLS LAST, id ASC LIMIT 300`,
+    [channel],
+  );
+  return rows.map(hydrate);
+}
+
+/**
+ * A channel's last upload that actually went up: marked uploaded on the
+ * board, or on its YouTube channel. Unlike lastPostedDay, an overdue video's
+ * day doesn't count.
+ */
+export async function lastUploadDay(channel: string, asOf: string): Promise<string | null> {
+  const { rows } = await pool.query<{ d: string | null }>(
+    `SELECT to_char(GREATEST(
+       (SELECT max(air_date) FROM records WHERE channel = $1 AND batch_no IS NULL AND status <> 'removed' AND uploaded_at IS NOT NULL AND air_date <= $2::date),
        (SELECT max((published_at AT TIME ZONE '${ORG_TZ}')::date) FROM uploads WHERE channel = $1 AND board AND (published_at AT TIME ZONE '${ORG_TZ}')::date <= $2::date)
      ), 'YYYY-MM-DD') AS d`,
     [channel, asOf],

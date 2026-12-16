@@ -469,6 +469,30 @@ plots the day the work is due.
     through), where each channel's run now starts, and every move. Nothing
     changes until you tick the box and press the button; **Undo** is offered
     on the page for a day afterwards.
+- **Channel reset…** (beside Future reset, and **Reset schedule…** on a
+  channel's own page) is a future reset for **one channel**, with the order in
+  your hands. It lists every video the channel still has to put up: overdue
+  ones, upcoming ones, and ones not on the calendar yet.
+  - **Rearrange** by dragging a video, or with **↑ ↓** on a phone. **Ready
+    first** puts the videos with their VO in at the top, then the ones waiting
+    on a VO, then the ones with no script; **As they are now** goes back.
+  - **First upload** (the channel's frequency after its last upload that
+    actually went up, never before today) and **Every N days** (its
+    frequency, 1–30) set the run: each video goes up N days after the one
+    before.
+  - **Time to make it:** a video never goes up sooner than it can be ready:
+    2 days out with its VO in (to cut it), 5 waiting on its VO, 8 with no
+    script yet. One that can't make its turn waits, and the run carries on
+    from it. **Rush** turns that off.
+  - **Leave** keeps a video on its own day, out of the run; nothing else
+    lands on that day.
+  - Each row shows how far along it is (VO in, its narrator and where their
+    VO is, no script yet, overdue), its old and new day, and its new VO due.
+    Above, the run on a calendar strip, numbered, with how long it's been
+    since the last upload. The preview updates as you rearrange.
+  - Nothing changes until you tick the box and press **Reset**. Each video's
+    VO and script deadlines move with it (a VO that would be due before today
+    is due today), and **Undo** is offered on the page for a day afterwards.
 - **Even out deadlines…** (beside Even out uploads, and on Future reset) is
   its partner for VOs: every pending VO is due 6 days before its upload, no
   more than *VOs a day* (5 by default) and none on a day off. Best after

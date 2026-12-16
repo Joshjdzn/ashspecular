@@ -1394,6 +1394,35 @@ const { CHANNELS: CHANNELS_E2E } = await import("../src/catalog.js");
     await pool.query("UPDATE records SET status = 'removed' WHERE id = $1", [rec[0].id]);
     await pool.query("UPDATE youtube_channels SET youtube_id = NULL WHERE channel = $1", [ch]);
   }
+  // Channel reset: one channel's run, in an order you choose, with Undo.
+  {
+    const ch = "Specular Comics";
+    const mk = async (code: string, title: string, air: string | null) => Number((await pool.query(
+      "INSERT INTO records (kind, category, channel, code, title, air_date, status, parsed_by, confidence, source_message_id, raw_content) VALUES ('assignment', 'stories', $1, $2, $3, $4::date, 'open', 'test', 1, $5, '') RETURNING id",
+      [ch, code, title, air, `cr-${code}`],
+    )).rows[0].id);
+    const a = await mk("CR-1", "Reset Test One", shiftDate(today, -3));
+    const b = await mk("CR-2", "Reset Test Two", shiftDate(today, 2));
+    const c = await mk("CR-3", "Reset Test Three", null);
+    const enc = encodeURIComponent(ch);
+    const start = shiftDate(today, 3);
+    const page = await app.inject({ method: "GET", url: `/channel/${enc}/reset?start=${start}&every=4&rush=1&order=${c},${a},${b}`, headers: { cookie } });
+    const airOf = async (id: number) => (await pool.query("SELECT to_char(air_date, 'YYYY-MM-DD') AS d FROM records WHERE id = $1", [id])).rows[0]?.d ?? null;
+    const before = [await airOf(a), await airOf(b), await airOf(c)];
+    t("Channel reset: the preview lists the channel's videos, overdue and unscheduled included, in the order chosen, and changes nothing", [
+      page.statusCode, page.body.indexOf("Reset Test Three") < page.body.indexOf("Reset Test One"), page.body.includes("overdue"), page.body.includes("Reset Specular Comics"), before,
+    ], [200, true, true, true, [shiftDate(today, -3), shiftDate(today, 2), null]]);
+    const done = await post(`/channel/${enc}/reset`, { start, every: "4", rush: "1", order: `${c},${a},${b}`, left: "", confirm: "1" });
+    t("…Reset puts them on the run in that order, every 4 days from the start", [done.location?.includes("done="), await airOf(c), await airOf(a), await airOf(b)], [true, start, shiftDate(start, 4), shiftDate(start, 8)]);
+    const kept = await post(`/channel/${enc}/reset`, { start: shiftDate(today, 1), every: "2", rush: "1", order: `${a},${b},${c}`, left: String(b) });
+    t("…without the confirm nothing moves", [kept.location?.startsWith(`/channel/${enc}/reset?`), await airOf(a)], [true, shiftDate(start, 4)]);
+    await post(`/channel/${enc}/reset/undo`, {});
+    t("…and Undo puts every one back", [await airOf(a), await airOf(b), await airOf(c)], before);
+    const menu = await app.inject({ method: "GET", url: "/calendar", headers: { cookie } });
+    const chanPage = await app.inject({ method: "GET", url: `/channel/${enc}`, headers: { cookie } });
+    t("…offered from the Calendar and from the channel's page", [menu.body.includes(`/channel/${enc}/reset`), chanPage.body.includes(`/channel/${enc}/reset`)], [true, true]);
+    await pool.query("UPDATE records SET status = 'removed' WHERE id = ANY($1)", [[a, b, c]]);
+  }
   t("every page opens with the production queue", await crawl(), []);
 }
 
