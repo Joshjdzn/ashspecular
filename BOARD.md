@@ -548,6 +548,17 @@ once.
 - **It went up.** The video is marked uploaded (green on the calendar) and
   linked to the upload it matched. Matching goes by title first. If the title
   changed at upload, any unclaimed upload from that day stands in for it.
+  An upload from up to two weeks before the day counts too when its title is
+  all but the same (80% of the words), so a video posted early, or one whose
+  day was pushed later since, isn't called missed.
+- **Posted after all.** Every hour, any video the board still counts as not
+  up (overdue, pushed by a *Not posted*, or not due yet) whose channel has an
+  unclaimed upload with all but the same title is marked uploaded, with that
+  upload. Two videos with the same title: the one a *Not posted* pushed goes
+  first, then the one dated nearest the upload. If a *Not posted* push is
+  open on it, the channel's schedule goes back as it was, the same as **It was
+  posted**. If you've changed one of the videos it moved since, only the
+  video is marked uploaded and the rest stays as you have it.
 - **It didn't.** It's pushed to today, and the rest of that channel's schedule
   moves the same number of days with it, VO and script deadlines included
   (the same cascade as dragging it on the calendar). You

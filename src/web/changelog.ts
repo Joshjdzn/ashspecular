@@ -19,6 +19,14 @@ export interface Release {
 
 export const RELEASES: Release[] = [
   {
+    id: "2026-12-16-posted-after-all",
+    title: "Videos that went up aren't called not posted",
+    changes: [
+      { text: "The daily check now finds a video that went up days early (or whose day was pushed later) when the title is all but the same, instead of calling it not posted.", href: "/calendar?mode=posting" },
+      { text: "Every hour, a video the board still counts as not up whose channel has it up under all but the same title is marked uploaded by itself, and a Not posted push on it is put back as It was posted would.", href: "/calendar?mode=posting" },
+    ],
+  },
+  {
     id: "2026-12-16-channel-reset",
     title: "Reset one channel, in the order you choose",
     changes: [

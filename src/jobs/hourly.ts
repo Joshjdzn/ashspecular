@@ -9,13 +9,13 @@ import { moveWithRest } from "../web/moves.js";
 import { syncUploads } from "./youtube.js";
 import { announceBreakouts } from "./breakouts.js";
 import { sampleAvatars } from "./avatars.js";
-import { checkPosts, missedLine } from "./postcheck.js";
+import { checkPosts, missedLine, reconcilePosts } from "./postcheck.js";
 import { runNetworkRead } from "./network.js";
 import { syncAnalytics } from "./analytics.js";
 import { openMyDayBatches } from "./batches.js";
 import { config } from "../config.js";
 import { displayTitle } from "../web/page.js";
-import { getRecord as getRecordById } from "../db/records.js";
+import { getRecord as getRecordById, restoreMoves } from "../db/records.js";
 import { usDate } from "../parse/derive.js";
 import { forgetGaps } from "../web/shell.js";
 
@@ -25,6 +25,11 @@ export function startHourlyRead(): void {
     syncUploads()
       .then((r) => r.channels && console.log(`[uploads] ${why}: ${r.channels} channels, ${r.added} new, ${r.errors} failed`))
       .then(() => runNetworkRead())
+      .then(() => reconcilePosts(restoreMoves).catch((err) => (console.error("[posts] couldn't look for videos posted after all:", err), [])))
+      .then((found) => {
+        for (const f of found) console.log(`[posts] record ${f.recordId} was posted after all (${f.videoId})${f.restored ? ": its channel's schedule is back as it was" : ""}`);
+        if (found.length) forgetGaps();
+      })
       .then(() => runPostCheck())
       .then(() => announceBreakouts())
       .then((n) => n && console.log(`[uploads] announced ${n} breakout${n === 1 ? "" : "s"}`))

@@ -43,6 +43,10 @@ export interface MissedPost {
 
 /** How far back a day the check never got to is still judged. */
 export const CATCH_UP_DAYS = 14;
+/** How far back an upload can be and still be a video's, when its title is all but the same (posted early, or its day pushed since). */
+export const EARLY_DAYS = 14;
+/** All but the same title: most of its words shared, not just the lead's name and a verb. */
+export const SAME_TITLE = 0.8;
 
 export interface CheckResult {
   /** Yesterday: the day normally judged. */
@@ -111,14 +115,15 @@ async function judgeDay(channel: string, day: string): Promise<{ posted: Map<num
       ORDER BY id`,
     [channel, day],
   );
-  // Uploads that could be these: from the day before (posted early) to now, not already claimed.
+  // Uploads that could be these, not already claimed: from the day before to now, or from up to
+  // EARLY_DAYS before with all but the same title (posted early, or its day pushed later since).
   const { rows: ups } = await pool.query<{ video_id: string; title: string; day: string }>(
     `SELECT u.video_id, u.title, to_char(u.published_at AT TIME ZONE '${ORG_TZ}', 'YYYY-MM-DD') AS day
        FROM uploads u
       WHERE u.channel = $1 AND u.board AND u.published_at >= $2 AND u.url NOT LIKE '%/shorts/%'
         AND NOT EXISTS (SELECT 1 FROM records r WHERE r.posted_video_id = u.video_id)
       ORDER BY u.published_at`,
-    [channel, instantIn(shiftDate(day, -1), "00:00", ORG_TZ)],
+    [channel, instantIn(shiftDate(day, -EARLY_DAYS), "00:00", ORG_TZ)],
   );
   // The channel's other scheduled videos: an upload that's clearly one of them isn't a stand-in for these.
   const { rows: others } = await pool.query<{ title: string }>(
@@ -128,6 +133,7 @@ async function judgeDay(channel: string, day: string): Promise<{ posted: Map<num
   );
   const candidates: Uploaded[] = ups
     .filter((u) => {
+      if (u.day < shiftDate(day, -1)) return due.some((d) => titleOverlap(d.title ?? "", u.title) >= SAME_TITLE);
       const clear = due.some((d) => titleOverlap(d.title ?? "", u.title) >= 0.5);
       if (clear) return true;
       // Only an upload from the day itself (or later) can stand in for a retitled video.
@@ -309,3 +315,69 @@ export async function releasePost(videoId: string): Promise<void> {
     }
   }
 }
+
+/**
+ * Posted after all, found by itself, after each hourly read. A video the
+ * board still counts as not up (overdue, pushed by a "not posted", or not due
+ * yet) whose channel has an unclaimed upload from the last few weeks with all
+ * but the same title went up: it's marked uploaded, with that upload. If a
+ * "not posted" push is open on it, the channel's schedule goes back as it was
+ * (It was posted), unless one of the videos it moved has been changed since;
+ * then only the video is marked uploaded, and the rest left as you have it.
+ */
+export async function reconcilePosts(restore: (snaps: MoveSnapshot[]) => Promise<void>, today = dateIn(ORG_TZ)): Promise<Array<{ recordId: number; videoId: string; restored: boolean }>> {
+  const { rows: open } = await pool.query<{ id: string; channel: string; title: string; air: string; pushed: boolean }>(
+    `SELECT r.id, r.channel, r.title, to_char(r.air_date, 'YYYY-MM-DD') AS air,
+            EXISTS (SELECT 1 FROM missed_posts m WHERE m.record_id = r.id AND m.undone_at IS NULL) AS pushed
+       FROM records r
+      WHERE r.batch_no IS NULL AND r.kind = 'assignment' AND r.status IN ('open', 'done') AND r.uploaded_at IS NULL
+        AND r.title IS NOT NULL AND r.channel IS NOT NULL
+        AND r.air_date BETWEEN $1::date - $2::int AND $1::date + 60
+        AND EXISTS (SELECT 1 FROM youtube_channels y WHERE y.channel = r.channel)`,
+    [today, CATCH_UP_DAYS],
+  );
+  const out: Array<{ recordId: number; videoId: string; restored: boolean }> = [];
+  if (!open.length) return out;
+  const { rows: ups } = await pool.query<{ video_id: string; channel: string; title: string; day: string }>(
+    `SELECT u.video_id, u.channel, u.title, to_char(u.published_at AT TIME ZONE '${ORG_TZ}', 'YYYY-MM-DD') AS day FROM uploads u
+      WHERE u.channel = ANY($1) AND u.board AND u.gone_at IS NULL AND u.url NOT LIKE '%/shorts/%'
+        AND u.published_at >= $2 AND NOT EXISTS (SELECT 1 FROM records x WHERE x.posted_video_id = u.video_id)`,
+    [[...new Set(open.map((r) => r.channel))], instantIn(shiftDate(today, -(CATCH_UP_DAYS + EARLY_DAYS)), "00:00", ORG_TZ)],
+  );
+  // Every video with an upload of all but its title, best first: the closest title, then one a "not posted"
+  // pushed, then the one whose day is nearest the upload's (two videos can share a title). Each once.
+  const pairs = open
+    .flatMap((r) => ups.filter((u) => u.channel === r.channel).map((u) => ({ r, u, o: titleOverlap(r.title, u.title), near: Math.abs(Date.parse(r.air) - Date.parse(u.day)) })))
+    .filter((p) => p.o >= SAME_TITLE)
+    .sort((a, b) => b.o - a.o || Number(b.r.pushed) - Number(a.r.pushed) || a.near - b.near);
+  const claimed = new Set<string>();
+  const done = new Set<string>();
+  for (const { r, u } of pairs) {
+    if (claimed.has(u.video_id) || done.has(r.id)) continue;
+    done.add(r.id);
+    const id = Number(r.id);
+    claimed.add(u.video_id);
+    let restored = false;
+    const { rows: pushes } = await pool.query<{ id: string; at: Date; snapshot: MoveSnapshot[] }>(
+      "SELECT id, at, snapshot FROM missed_posts WHERE record_id = $1 AND undone_at IS NULL ORDER BY at DESC",
+      [id],
+    );
+    for (const m of pushes) {
+      const snaps = snapsOf(m.snapshot);
+      const { rows: touched } = await pool.query(
+        "SELECT 1 FROM records WHERE id = ANY($1::bigint[]) AND updated_at > $2::timestamptz + interval '1 minute' LIMIT 1",
+        [snaps.map((x) => x.id), m.at],
+      );
+      if (!touched.length) {
+        await restore(snaps);
+        restored = true;
+      }
+      await pool.query("UPDATE missed_posts SET undone_at = now() WHERE id = $1", [m.id]);
+    }
+    await setUploaded(id, true);
+    await pool.query("UPDATE records SET posted_video_id = $2 WHERE id = $1", [id, u.video_id]);
+    out.push({ recordId: id, videoId: u.video_id, restored });
+  }
+  return out;
+}
+

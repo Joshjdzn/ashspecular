@@ -231,6 +231,13 @@ t("every page opens with a little of everything in it", await crawl(), []);
   const first = await checkPosts(push, now);
   t("an old day the check never tried isn't judged after the fact: the channel stays put", [await airs(old), first.missed.length], [[day(-5), day(4), day(8)], 0]);
 
+  // Uploaded early: yesterday's video went up five days before its day, under the same title. It's posted, not missed.
+  const early = await make("Specular Studios", "se-1", "Could Iron Man Outsmart Dr. Doom?", day(-1));
+  await pool.query("INSERT INTO uploads (video_id, channel, title, published_at, url, format, board) VALUES ('earlyUpld01', 'Specular Studios', 'Could Iron Man Outsmart Dr Doom?', now() - interval '6 days', 'https://youtu.be/earlyUpld01', 'long', true)");
+  await link("Specular Studios", readToday);
+  const judgedEarly = await checkPosts(push, now);
+  t("a video that went up days before its day, under the same title, counts as posted", [judgedEarly.posted.some((p) => p.recordId === early && p.videoId === "earlyUpld01"), judgedEarly.missed.some((m) => m.recordId === early)], [true, false]);
+
   // A day it couldn't read the channel on is remembered, and caught up later.
   const sleep = await make("Specular Sleep", "ss-1", "Yesterday's Sleep Video", day(-1));
   await link("Specular Sleep", instantIn(day(-2), "12:00", ORG_TZ)!);
@@ -1422,6 +1429,32 @@ const { CHANNELS: CHANNELS_E2E } = await import("../src/catalog.js");
     const chanPage = await app.inject({ method: "GET", url: `/channel/${enc}`, headers: { cookie } });
     t("…offered from the Calendar and from the channel's page", [menu.body.includes(`/channel/${enc}/reset`), chanPage.body.includes(`/channel/${enc}/reset`)], [true, true]);
     await pool.query("UPDATE records SET status = 'removed' WHERE id = ANY($1)", [[a, b, c]]);
+  }
+  // Posted after all: a video the check called not posted (pushed, with its channel) whose channel has it up under the same title.
+  {
+    const { reconcilePosts } = await import("../src/jobs/postcheck.js");
+    const { restoreMoves, snapshotMoves } = await import("../src/db/records.js");
+    const ch = "Specular Verse";
+    await pool.query("INSERT INTO youtube_channels (channel, input) VALUES ($1, 'x') ON CONFLICT (channel) DO NOTHING", [ch]);
+    const mk = async (code: string, title: string, air: string) => Number((await pool.query(
+      "INSERT INTO records (kind, category, channel, code, title, air_date, status, parsed_by, confidence, source_message_id, raw_content) VALUES ('assignment', 'stories', $1, $2, $3, $4::date, 'open', 'test', 1, $5, '') RETURNING id",
+      [ch, code, title, air, `pa-${code}`],
+    )).rows[0].id);
+    const dn = await mk("PA-1", "Could The Death Note Kill Deadpool?", shiftDate(today, -2));
+    const later = await mk("PA-2", "Could Iron Man Outsmart Dr. Doom?", shiftDate(today, 2));
+    const snaps = await snapshotMoves([dn, later]);
+    // The check pushed it to today, and the channel's next video two days on with it.
+    await pool.query("UPDATE records SET air_date = $2::date WHERE id = $1", [dn, today]);
+    await pool.query("UPDATE records SET air_date = $2::date WHERE id = $1", [later, shiftDate(today, 4)]);
+    await pool.query("INSERT INTO missed_posts (record_id, channel, day, pushed_to, moved, snapshot) VALUES ($1, $2, $3::date - 2, $3::date, 1, $4)", [dn, ch, today, JSON.stringify(snaps)]);
+    await pool.query("INSERT INTO uploads (video_id, channel, title, published_at, url, format, board) VALUES ('postedAft01', $1, 'Could the Death Note Kill Deadpool?', now() - interval '4 days', 'https://youtu.be/postedAft01', 'long', true), ('postedAft02', $1, 'Could Iron Man Outsmart Thanos?', now() - interval '1 day', 'https://youtu.be/postedAft02', 'long', true)", [ch]);
+    const found = await reconcilePosts(restoreMoves, today);
+    const st = async (id: number) => (await pool.query("SELECT to_char(air_date, 'YYYY-MM-DD') AS d, uploaded_at IS NOT NULL AS up, posted_video_id AS v FROM records WHERE id = $1", [id])).rows[0];
+    t("Posted after all: a video called not posted that's up under the same title is marked uploaded, and its channel's schedule goes back; a different video with a similar title isn't taken for it", [
+      found.map((f) => [f.recordId === dn, f.videoId, f.restored]), await st(dn), await st(later),
+      (await pool.query("SELECT undone_at IS NOT NULL AS u FROM missed_posts WHERE record_id = $1", [dn])).rows[0]?.u,
+    ], [[[true, "postedAft01", true]], { d: shiftDate(today, -2), up: true, v: "postedAft01" }, { d: shiftDate(today, 2), up: false, v: null }, true]);
+    await pool.query("UPDATE records SET status = 'removed' WHERE id = ANY($1)", [[dn, later]]);
   }
   t("every page opens with the production queue", await crawl(), []);
 }
