@@ -73,7 +73,7 @@ import { channelGaps, uploadGaps } from "../src/web/gaps.js";
 import { type TitleRef, similarTitles, titleSimilarity } from "../src/web/titlecheck.js";
 import { titleResults } from "../src/web/pages/production.js";
 import { TURNAROUND_BOUNDS } from "../src/narration/rules.js";
-import { MARGIN_BOUNDS, QUEUE_FILTERS, QUEUE_PER_CHANNEL, type Slot, editJob, filtersOf, coverageCells, leadOf, marginOf, productionPlan, standing, videoState } from "../src/web/production.js";
+import { MARGIN_BOUNDS, QUEUE_FILTERS, QUEUE_PER_CHANNEL, type Slot, editJob, filtersOf, coverageCells, boardlessUploads, leadOf, marginOf, productionPlan, standing, videoState } from "../src/web/production.js";
 import { DEFAULT_ESTIMATES as ESTIMATE_MIN, setEstimates, typeEstimate, channelEstimate, taskCategoryEstimate, dayLoads, doAhead, forgottenWork, projectBatches, toItem, typeOf, voQueue, whatNext, readMinutes } from "../src/web/work.js";
 import { renderForgotten, renderMyDay, renderRecording, renderVoQueue } from "../src/web/pages/mywork.js";
 import { fmtMin } from "../src/web/page.js";
@@ -2662,6 +2662,24 @@ t("the page: each channel's focus (changeable), Claude's idea with its beats and
   claudeLabPage.includes("✨ Claude's idea"), claudeLabPage.includes("<li>Mahito</li>"), claudeLabPage.includes("builds on “Every Batman Villain, Ranked”"), claudeLabPage.includes("✨ 3 of Claude&#39;s ideas waiting") || claudeLabPage.includes("✨ 3 of Claude's ideas waiting"),
   claudeLabPage.includes("4 of 30 calls today"), [...claudeLabPage.matchAll(/<script>([\s\S]*?)<\/script>/g)].every((m) => { try { new Function(m[1]!); return true; } catch { return false; } }),
 ], [true, true, true, true, true, true, true, true, true]);
+
+section("Coverage: each video once");
+{
+  const ups = [
+    { videoId: "matched0001", title: "What If Goku Joined The Avengers?", day: "2026-12-09" },
+    { videoId: "early000002", title: "Could Batman Survive Saw?", day: "2026-12-12" },
+    { videoId: "sameday0003", title: "A Retitled One", day: "2026-12-15" },
+    { videoId: "alone000004", title: "Every Sukuna Villain, Ranked", day: "2026-12-14" },
+  ];
+  const uploaded = [
+    { day: "2026-12-10", title: "What If Goku Joined The Avengers?" },
+    { day: "2026-12-13", title: "Could Batman Survive Saw" },
+    { day: "2026-12-15", title: "Something Else Entirely" },
+  ];
+  t("an upload already shown as a video marked uploaded isn't shown again: matched to it, a day or so off with its title, or on its day; one with nothing on the board still is",
+    boardlessUploads(ups, uploaded, new Set(["matched0001"])).map((u) => u.videoId), ["alone000004"]);
+  t("…a matching title weeks apart is another video", boardlessUploads([{ videoId: "x", title: "Could Batman Survive Saw?", day: "2026-11-01" }], uploaded, new Set()).map((u) => u.videoId), ["x"]);
+}
 
 section("Channel reset");
 {

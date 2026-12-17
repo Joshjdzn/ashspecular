@@ -19,6 +19,13 @@ export interface Release {
 
 export const RELEASES: Release[] = [
   {
+    id: "2026-12-17-coverage-once",
+    title: "Coverage: no more two uploads in two days",
+    changes: [
+      { text: "A video posted a day before or after its scheduled day showed twice on Coverage, once on each day. Now it shows once, on its scheduled day.", href: "/#coverage" },
+    ],
+  },
+  {
     id: "2026-12-16-posted-after-all",
     title: "Videos that went up aren't called not posted",
     changes: [

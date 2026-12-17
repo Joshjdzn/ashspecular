@@ -31,6 +31,7 @@
 import { DEADLINE_TIME, ORG_TZ, VO_BUFFER_DAYS, instantIn, shiftDate, usDate } from "../parse/derive.js";
 import { daysBetween } from "./cadence.js";
 import { channelGaps } from "./gaps.js";
+import { titleOverlap } from "./postcheck.js";
 import { TURNAROUND_BOUNDS } from "../narration/rules.js";
 
 /** The margin: assign this many days before the latest safe day. One setting for the studio, set on the dashboard's queue. */
@@ -430,6 +431,26 @@ export interface CoverageCell {
   day: string;
   state: CellState | null;
   items: Array<{ id: number | null; label: string; state: CellState }>;
+}
+
+/** An upload this many days from a video marked uploaded, with its title, is that video (posted a day early, or late). */
+export const SAME_VIDEO_DAYS = 3;
+
+/**
+ * Uploads with nothing on the board for them, so each video is on the
+ * timeline once: not matched to a video on the board (by the upload itself),
+ * not on the day of a video marked uploaded, and not within a few days of
+ * one with its title (one marked uploaded by hand has no upload linked).
+ */
+export function boardlessUploads<U extends { videoId: string; title: string; day: string }>(
+  uploads: U[],
+  uploaded: Array<{ day: string; title: string }>,
+  claimed: Set<string>,
+): U[] {
+  const days = new Set(uploaded.map((r) => r.day));
+  return uploads.filter((u) =>
+    !claimed.has(u.videoId) && !days.has(u.day) &&
+    !uploaded.some((r) => Math.abs(daysBetween(r.day, u.day)) <= SAME_VIDEO_DAYS && titleOverlap(r.title, u.title) >= 0.5));
 }
 
 /** A channel's days from `from` to `to`, each with the most pressing thing on it. */

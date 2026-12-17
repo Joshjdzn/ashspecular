@@ -367,6 +367,12 @@ export async function lastUploadDay(channel: string, asOf: string): Promise<stri
   return rows[0]?.d ?? null;
 }
 
+/** Every upload the board has matched to one of its videos (the posting check, or It was posted). */
+export async function claimedUploads(): Promise<Set<string>> {
+  const { rows } = await pool.query<{ v: string }>("SELECT posted_video_id AS v FROM records WHERE posted_video_id IS NOT NULL");
+  return new Set(rows.map((r) => r.v));
+}
+
 /** Upload days from a day on of every channel but these: still to go up, not paused, not daily batches. */
 export async function upcomingAirDays(from: string, except: string[]): Promise<string[]> {
   const { rows } = await pool.query<{ d: string }>(

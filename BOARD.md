@@ -180,7 +180,9 @@ not started, at risk, empty uploads (dashed), and empty uploads already past
 their assign-by day (red). Each channel says how many days it has lined up
 and how it stands (Overdue, Assign now, Coming up, Healthy, or Quiet when
 there's nothing to count). Tap a day to open it. On a phone it scrolls
-sideways to today.
+sideways to today. Each video is shown once: a video marked uploaded sits on
+its scheduled day, and its YouTube upload isn't added again on the day it
+actually went up (matched to it, or within 3 days with its title).
 
 **Assign** opens a form filled in from the queue: channel, upload day and
 video #; add the title, and the script link, who it's assigned to and a note

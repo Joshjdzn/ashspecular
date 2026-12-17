@@ -6,7 +6,7 @@
  * dashboard and for My Day, so both rank assignments the same way.
  */
 import { ORG_TZ, dateIn, shiftDate } from "../parse/derive.js";
-import { type StoredRecord, boardTitles, calendarRange, usedCodes } from "../db/records.js";
+import { type StoredRecord, boardTitles, calendarRange, claimedUploads, usedCodes } from "../db/records.js";
 import { listUploads } from "../jobs/youtube.js";
 import { type TitleMatch, type TitleRef, similarTitles } from "./titlecheck.js";
 import { listChannelNarration, listNarrators } from "../db/narration.js";
@@ -21,7 +21,7 @@ import { CHANNELS } from "../catalog.js";
 import { gapInputs } from "./shell.js";
 import {
   type ChannelHealth, type CoverageCell, type CoverageVideo, type ProductionPlan, type RiskInput, type Slot,
-  coverageCells, productionPlan, videoState,
+  boardlessUploads, coverageCells, productionPlan, videoState,
 } from "./production.js";
 
 /** The production queue and the title check are about Stories: its channels, by name, as they're called now. */
@@ -54,7 +54,7 @@ export async function productionView(now: Date = new Date()): Promise<Production
   const today = dateIn(ORG_TZ, now);
   const from = shiftDate(today, -TIMELINE_BACK_DAYS);
   const to = shiftDate(today, TIMELINE_AHEAD_DAYS);
-  const [inputs, narration, narrators, margin, entries, codes, toEdit, editors] = await Promise.all([
+  const [inputs, narration, narrators, margin, entries, codes, toEdit, editors, claimed] = await Promise.all([
     gapInputs(),
     listChannelNarration().catch(() => new Map()),
     listNarrators().catch(() => []),
@@ -63,6 +63,7 @@ export async function productionView(now: Date = new Date()): Promise<Production
     usedCodes().catch(() => []),
     videosToEdit(shiftDate(today, -TIMELINE_BACK_DAYS)).catch((err) => (console.error("[production] reading videos to edit failed:", err), [])),
     knownEditors().catch(() => []),
+    claimedUploads().catch((err) => (console.error("[production] reading matched uploads failed:", err), new Set<string>())),
   ]);
   const byId = new Map(narrators.map((n) => [n.id, n]));
   // A turnaround that isn't set is assumed to be the longest any working narrator has (else the fallback): never shorter than what's known.
@@ -121,11 +122,11 @@ export async function productionView(now: Date = new Date()): Promise<Production
         }),
       };
     });
-    // Published on YouTube with nothing on the board for it.
-    const onBoard = new Set(mine.filter((r) => r.uploadedAt).map((r) => r.airDate));
-    for (const u of inputs.uploads.filter((x) => x.channel === c.channel)) {
-      const day = dayOf(u.publishedAt);
-      if (day >= from && day <= to && !onBoard.has(day)) videos.push({ id: null, day, label: u.title, state: "published" });
+    // Published on YouTube with nothing on the board for it: one already shown as a video marked uploaded isn't shown again.
+    const uploaded = records.filter((r) => r.channel === c.channel && r.uploadedAt && r.airDate).map((r) => ({ day: r.airDate!, title: r.title ?? "" }));
+    const ups = inputs.uploads.filter((x) => x.channel === c.channel).map((u) => ({ videoId: u.videoId, title: u.title, day: dayOf(u.publishedAt) }));
+    for (const u of boardlessUploads(ups, uploaded, claimed)) {
+      if (u.day >= from && u.day <= to) videos.push({ id: null, day: u.day, label: u.title, state: "published" });
     }
     return { channel: c, cells: coverageCells(from, to, videos, c.slots.filter((s: Slot) => s.date <= to)) };
   });
