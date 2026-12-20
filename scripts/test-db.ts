@@ -1456,6 +1456,22 @@ const { CHANNELS: CHANNELS_E2E } = await import("../src/catalog.js");
     ], [[[true, "postedAft01", true]], { d: shiftDate(today, -2), up: true, v: "postedAft01" }, { d: shiftDate(today, 2), up: false, v: null }, true]);
     await pool.query("UPDATE records SET status = 'removed' WHERE id = ANY($1)", [[dn, later]]);
   }
+  // Uploads → a channel: every video on the board for it, whatever it's at.
+  {
+    const ch = "Specular Comics";
+    const mk = async (code: string, title: string, air: string | null, extra = "") => Number((await pool.query(
+      `INSERT INTO records (kind, category, channel, code, title, air_date, status, parsed_by, confidence, source_message_id, raw_content${extra ? ", uploaded_at" : ""}) VALUES ('assignment', 'stories', $1, $2, $3, $4::date, 'open', 'test', 1, $5, ''${extra ? ", now()" : ""}) RETURNING id`,
+      [ch, code, title, air, `bv-${code}`],
+    )).rows[0].id);
+    const ids = [await mk("BV-1", "Board List Overdue One", shiftDate(today, -2)), await mk("BV-2", "Board List Coming Up", shiftDate(today, 5)), await mk("BV-3", "Board List Not Dated", null), await mk("BV-4", "Board List Went Up", shiftDate(today, -6), "up")];
+    const page = await app.inject({ method: "GET", url: "/uploads/channel/comics", headers: { cookie } });
+    const at = (t: string) => page.body.indexOf(t);
+    t("Uploads → a channel lists its videos on the board: overdue, then coming up, then not scheduled, then what went up, each by where it stands", [
+      page.statusCode, page.body.includes('id="boardvid"'), at("Board List Overdue One") < at("Board List Coming Up"), at("Board List Coming Up") < at("Board List Not Dated"), at("Board List Not Dated") < at("Board List Went Up"),
+      /data-g="uploaded">[\s\S]*?Board List Went Up/.test(page.body), Number(/data-g="notup">Not up yet <b>(\d+)<\/b>/.exec(page.body)?.[1] ?? 0) >= 3,
+    ], [200, true, true, true, true, true, true]);
+    await pool.query("UPDATE records SET status = 'removed' WHERE id = ANY($1)", [ids]);
+  }
   t("every page opens with the production queue", await crawl(), []);
 }
 

@@ -845,6 +845,23 @@ export async function listByChannel(channel: string, limit = 100): Promise<Store
   return rows.map(hydrate);
 }
 
+/**
+ * A channel's videos on the board, for its Uploads page: every one not up yet
+ * (scheduled, overdue, not dated, paused) and the ones up in the last
+ * `days`, each with the upload it was matched to. Not daily batches or
+ * review rows.
+ */
+export async function channelVideos(channel: string, days = 90): Promise<Array<StoredRecord & { postedVideoId: string | null }>> {
+  const { rows } = await pool.query<Row & { posted_video: string | null }>(
+    `SELECT ${COLUMNS}, posted_video_id AS posted_video FROM records
+      WHERE channel = $1 AND batch_no IS NULL AND kind <> 'review' AND status <> 'removed'
+        AND (uploaded_at IS NULL OR air_date >= CURRENT_DATE - $2::int OR uploaded_at > now() - make_interval(days => $2::int))
+      ORDER BY air_date ASC NULLS LAST, id ASC LIMIT 400`,
+    [channel, days],
+  );
+  return rows.map((r) => ({ ...hydrate(r), postedVideoId: r.posted_video ?? null }));
+}
+
 export async function listByCategory(category: string, limit = 100): Promise<StoredRecord[]> {
   const { rows } = await pool.query<Row>(
     `${SELECT} WHERE category = $1 AND status = 'open' AND ${LIVE} AND kind <> 'review' ORDER BY created_at DESC LIMIT $2`,

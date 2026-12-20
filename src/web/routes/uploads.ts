@@ -16,6 +16,8 @@ import { channelHealth, postingSlots, scoreShorts, typicalShort } from "../short
 import { listFocus } from "../../db/storylab.js";
 import { loadChannelColours, sampleAvatars } from "../../jobs/avatars.js";
 import { renderUploads } from "../pages/uploads.js";
+import { channelVideos } from "../../db/records.js";
+import { hasDatabase } from "../../config.js";
 import { scoreAll, typicalViews } from "../performance.js";
 import { refreshOwnPaces, requestCookies, shell } from "../shell.js";
 import type { FastifyInstance } from "fastify";
@@ -154,12 +156,14 @@ export function registerUploads(app: FastifyInstance): void {
       const now = new Date();
       const name = ch.name;
       await refreshOwnPaces();
-      const [s, links, everything, views] = await Promise.all([
+      const [s, links, everything, views, board] = await Promise.all([
         shell("uploads"),
         listChannelLinks(),
         listUploads(new Date(0)),
         // Long form: every video's curve. Shorts: four months — sixty to compare each with.
         loadVideoViews(new Date(target.kind === "daily" ? now.getTime() - 120 * 86_400_000 : 0), [name]),
+        // Its videos on the board, whatever they're at (not for a daily-batch channel: its work is the batch).
+        ch.recurring || !hasDatabase ? null : channelVideos(name).catch((err) => (console.error(`[uploads] ${name}: reading its videos on the board failed:`, err), null)),
       ]);
       const mine = everything.filter((u) => u.channel === name);
       const all = [...mine].sort((a, b) => b.publishedAt.getTime() - a.publishedAt.getTime());
@@ -208,7 +212,7 @@ export function registerUploads(app: FastifyInstance): void {
                   slots: postingSlots(views.filter((v) => now.getTime() - v.publishedAt.getTime() < 30 * 86_400_000), shortScores),
                 }
               : undefined,
-            focus: { channel: name, all, lab, series, next: series ? nextUp(series, now) : undefined },
+            focus: { channel: name, all, lab, series, next: series ? nextUp(series, now) : undefined, board: board ?? undefined },
           },
           now,
         ),

@@ -24,7 +24,7 @@ import { renderDashboard } from "../src/web/pages/dashboard.js";
 import { renderList, sortRecords } from "../src/web/pages/lists.js";
 import { renderRecurring } from "../src/web/pages/recurring.js";
 import { renderScriptBoard } from "../src/web/pages/scripts.js";
-import { renderUploads } from "../src/web/pages/uploads.js";
+import { boardStage, renderUploads } from "../src/web/pages/uploads.js";
 import { classifyUrl } from "../src/parse/rules.js";
 import { parseWhen } from "../src/parse/when.js";
 import { readFileSync, readdirSync } from "node:fs";
@@ -2679,6 +2679,16 @@ section("Coverage: each video once");
   t("an upload already shown as a video marked uploaded isn't shown again: matched to it, a day or so off with its title, or on its day; one with nothing on the board still is",
     boardlessUploads(ups, uploaded, new Set(["matched0001"])).map((u) => u.videoId), ["alone000004"]);
   t("…a matching title weeks apart is another video", boardlessUploads([{ videoId: "x", title: "Could Batman Survive Saw?", day: "2026-11-01" }], uploaded, new Set()).map((u) => u.videoId), ["x"]);
+}
+
+section("Uploads: a channel's videos on the board");
+{
+  const base = { id: 1, code: "MAN-1", title: "Some Title Nobody Has A Script For", airDate: "2026-12-25", status: "open", uploadedAt: null, pausedAt: null, noScriptAt: null, voOwner: "ash", voState: null, voNarrator: null } as never;
+  const st = (x: object) => boardStage({ ...(base as object), ...x } as never, "2026-12-20");
+  t("each video on the board is grouped by where it stands, and says what it's waiting on", [
+    st({ uploadedAt: new Date() }).group, st({ pausedAt: new Date() }).group, st({ airDate: "2026-12-18" }).group, st({ airDate: null }).group,
+    st({}).label, st({ status: "done" }).label, st({ airDate: "2026-12-18", status: "done" }).tone,
+  ], ["uploaded", "paused", "overdue", "unscheduled", "Waiting on its script", "VO in · to cut", "late"]);
 }
 
 section("Channel reset");

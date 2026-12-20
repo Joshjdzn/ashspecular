@@ -11,11 +11,14 @@ import { FORMAT_BY_ID } from "../stories/formats.js";
 import type { FeatureStat, IdeaAnalysis, IdeaCheck, IdeaVideo, Suggestion } from "../ideas.js";
 import type { LabIdea } from "../stories/lab.js";
 import type { NextUp, Series } from "../gaming/series.js";
-import { ORG_TZ, relativeDay, shiftDate, shortsDay, usDate } from "../../parse/derive.js";
+import { ORG_TZ, dateIn, relativeDay, shiftDate, shortsDay, usDate } from "../../parse/derive.js";
 import { type Performance, compactViews, formatMultiple } from "../performance.js";
 import { type Shell, channelColour, channelPauseButton, channelPausedTag, layout, liftText, pageHeader, timeAgo, uploadScriptMark } from "../page.js";
 import { UPLOAD_CATEGORIES, UPLOAD_TARGETS, describeTarget, everyFor, formatFor, isOwnPace } from "../targets.js";
 import { esc, safeUrl } from "../html.js";
+import type { StoredRecord } from "../../db/records.js";
+import { VO_STATE_LABEL } from "../../narration/rules.js";
+import { scriptFor } from "../scriptindex.js";
 
 // ── uploads: the daily view (Bits, Reading) ───────────────────────────────
 
@@ -456,6 +459,93 @@ export interface ChannelFocus {
   /** Gaming only: every series on the channel, and the next episode of each worth making. */
   series?: Series[];
   next?: NextUp[];
+  /** The channel's videos on the board: everything not up yet, and what went up lately, each with its matched upload. */
+  board?: Array<StoredRecord & { postedVideoId: string | null }>;
+}
+
+/** Where a video on the board stands, for the channel's list: which group, and what to say about it. */
+export type BoardGroup = "overdue" | "upcoming" | "unscheduled" | "paused" | "uploaded";
+
+export function boardStage(r: StoredRecord, today: string): { group: BoardGroup; label: string; tone: "ok" | "late" | "warn" | "wait" | "" } {
+  if (r.uploadedAt) return { group: "uploaded", label: "Uploaded", tone: "ok" };
+  if (r.pausedAt) return { group: "paused", label: "Paused", tone: "" };
+  const group: BoardGroup = !r.airDate ? "unscheduled" : r.airDate < today ? "overdue" : "upcoming";
+  if (r.status === "done" || r.voState === "approved") return { group, label: "VO in · to cut", tone: group === "overdue" ? "late" : "ok" };
+  if (r.noScriptAt || !scriptFor({ id: r.id, code: r.code, title: r.title })) return { group, label: "Waiting on its script", tone: group === "overdue" ? "late" : "warn" };
+  if (r.voOwner === "narrator") {
+    const who = r.voNarrator ? `${r.voNarrator}: ` : "";
+    return { group, label: `${who}${VO_STATE_LABEL[r.voState ?? "unassigned"]}`, tone: group === "overdue" ? "late" : "wait" };
+  }
+  return { group, label: "Script in · VO to record", tone: group === "overdue" ? "late" : "wait" };
+}
+
+const BOARD_TABS: Array<{ id: BoardGroup | "all" | "notup"; label: string }> = [
+  { id: "all", label: "All" },
+  { id: "notup", label: "Not up yet" },
+  { id: "overdue", label: "Overdue" },
+  { id: "upcoming", label: "Coming up" },
+  { id: "unscheduled", label: "Not scheduled" },
+  { id: "uploaded", label: "Uploaded" },
+  { id: "paused", label: "Paused" },
+];
+
+/**
+ * Every video the board has for the channel, whatever it's at: overdue, coming
+ * up (soonest first), not scheduled yet, paused, and what went up lately
+ * (newest first). Filter by where they stand; each opens its page.
+ */
+function boardVideosPanel(f: ChannelFocus, today: string): string {
+  const list = f.board ?? [];
+  const byVideo = new Map(f.all.map((u) => [u.videoId, u]));
+  const staged = list.map((r) => ({ r, st: boardStage(r, today) }));
+  const order: BoardGroup[] = ["overdue", "upcoming", "unscheduled", "paused", "uploaded"];
+  staged.sort((a, b) => order.indexOf(a.st.group) - order.indexOf(b.st.group)
+    || (a.st.group === "uploaded" ? (b.r.airDate ?? "").localeCompare(a.r.airDate ?? "") : (a.r.airDate ?? "9999").localeCompare(b.r.airDate ?? "9999"))
+    || a.r.id - b.r.id);
+  const count = (id: string) => id === "all" ? staged.length : id === "notup" ? staged.filter((x) => x.st.group !== "uploaded").length : staged.filter((x) => x.st.group === id).length;
+  const tabs = BOARD_TABS.filter((t) => t.id === "all" || count(t.id))
+    .map((t) => `<button type="button" class="tab${t.id === "notup" ? " on" : ""}" data-g="${t.id}">${esc(t.label)} <b>${count(t.id)}</b></button>`)
+    .join("");
+  const rows = staged.map(({ r, st }) => {
+    const up = r.postedVideoId ? byVideo.get(r.postedVideoId) : undefined;
+    const when = r.airDate ? `${esc(usDate(r.airDate))} · ${esc(relativeDay(r.airDate))}` : "not scheduled";
+    const vo = st.group !== "uploaded" && r.voDue && r.status === "open" ? `VO due ${esc(usDate(new Intl.DateTimeFormat("en-CA", { timeZone: ORG_TZ }).format(r.voDue)))}` : "";
+    return `<div class="bvrow g-${st.group}" data-g="${st.group}">
+      <span class="bvd">${when}</span>
+      <a class="bvt" href="/r/${r.id}">${r.code ? `<b>${esc(r.code)}</b> · ` : ""}${esc(r.title ?? "Untitled")}</a>
+      <span class="bvs ${st.tone}">${st.group === "overdue" ? "Overdue · " : ""}${esc(st.label)}</span>
+      <span class="bvx">${vo}${up ? `<a href="${esc(safeUrl(up.url))}" target="_blank" rel="noreferrer">${up.views !== null ? `${esc(compactViews(up.views))} views · ` : ""}YouTube ↗</a>` : ""}</span>
+    </div>`;
+  }).join("");
+  const n = staged.length;
+  return `<div class="panel boardvid" id="boardvid">
+    <div class="uphead">
+      <h2>Videos on the board <span class="sub">${n} · everything not up yet, and what went up in the last 90 days</span></h2>
+      <div class="tabs bvtabs" role="group" aria-label="Show">${tabs}</div>
+    </div>
+    <div class="bvlist" id="bvlist" data-show="notup">${rows || `<p class="hint">Nothing on the board for this channel yet.</p>`}</div>
+    <p class="hint bvnone">Nothing here.</p>
+    <script>
+    (function () {
+      var box = document.getElementById("boardvid"), list = document.getElementById("bvlist"), key = "bv_filter";
+      function show(g) {
+        list.setAttribute("data-show", g);
+        var any = false;
+        list.querySelectorAll(".bvrow").forEach(function (r) {
+          var k = r.getAttribute("data-g"), on = g === "all" || g === k || (g === "notup" && k !== "uploaded");
+          r.hidden = !on; any = any || on;
+        });
+        box.classList.toggle("empty", !any);
+        box.querySelectorAll(".bvtabs button").forEach(function (b) { b.classList.toggle("on", b.getAttribute("data-g") === g); });
+        try { localStorage.setItem(key, g); } catch (e) {}
+      }
+      box.querySelectorAll(".bvtabs button").forEach(function (b) { b.addEventListener("click", function () { show(b.getAttribute("data-g")); }); });
+      var saved = null;
+      try { saved = localStorage.getItem(key); } catch (e) {}
+      show(saved && box.querySelector('.bvtabs button[data-g="' + saved + '"]') ? saved : "notup");
+    })();
+    </script>
+  </div>`;
 }
 
 /** A channel's own Uploads page. */
@@ -1168,6 +1258,7 @@ export function renderUploads(
         : ""
     }
     ${focus && linked.length ? outlierPanel(focus, perf, data.shorts?.scores ?? null, typical.get(focus.channel) ?? null) : ""}
+    ${focus?.board ? boardVideosPanel(focus, dateIn(ORG_TZ, now)) : ""}
     ${focus && linked.length ? everyVideoPanel(focus, perf, data.shorts?.scores ?? null, now) : ""}
     ${focus?.lab ? channelLabPanel(focus) : ""}
     ${focus?.next ? gamingNextPanel(focus, now) : ""}

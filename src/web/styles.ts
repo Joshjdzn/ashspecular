@@ -1724,6 +1724,38 @@ a.chlink:hover { text-decoration: underline; text-decoration-color: var(--ink3);
 .evmore { margin-top: 12px; }
 .everyvid .tabs button { border: 0; background: transparent; cursor: pointer; font: inherit; font-size: 12.5px; }
 .everyvid .tabs button.on { background: var(--yellow); color: #101012; }
+/* Uploads → a channel: its videos on the board, whatever they're at */
+.boardvid .tabs { flex-wrap: wrap; border-radius: 16px; }
+.boardvid .tabs button { border: 0; background: transparent; cursor: pointer; font: inherit; font-size: 12.5px; }
+.boardvid .tabs button b { color: var(--ink3); font-weight: 700; margin-left: 3px; }
+.boardvid .tabs button.on { background: var(--yellow); color: #101012; }
+.boardvid .tabs button.on b { color: #101012; }
+.bvlist { display: flex; flex-direction: column; margin-top: 6px; }
+.bvrow { display: grid; grid-template-columns: 150px minmax(0, 1fr) auto auto; gap: 12px; align-items: center; padding: 8px; border-top: 1px solid #26262C; font-size: 13px; }
+.bvrow[hidden] { display: none; }
+.bvrow:hover { background: var(--sunk); border-radius: 10px; }
+.bvd { color: var(--ink3); font-size: 12px; white-space: nowrap; }
+.bvrow.g-overdue .bvd { color: #FF9C94; }
+.bvt { color: var(--ink); font-weight: 600; text-decoration: none; min-width: 0; overflow-wrap: anywhere; }
+.bvt b { color: var(--ink2); font-weight: 700; }
+.bvt:hover { text-decoration: underline; }
+.bvs { font-size: 11.5px; font-weight: 700; padding: 3px 9px; border-radius: 999px; background: var(--card); color: var(--ink2); white-space: nowrap; }
+.bvs.ok { background: #173226; color: #9FE8C2; }
+.bvs.late { background: #3a1f1c; color: #FFB4A8; }
+.bvs.warn { background: #3a311a; color: #F3E96C; }
+.bvs.wait { background: #22263d; color: #B5BEF7; }
+.bvx { font-size: 12px; color: var(--ink3); white-space: nowrap; text-align: right; display: inline-flex; gap: 10px; justify-content: flex-end; }
+.bvx a { color: var(--ink2); }
+.bvnone { display: none; }
+.boardvid.empty .bvnone { display: block; }
+@media (max-width: 640px) {
+  .bvrow { grid-template-columns: minmax(0, 1fr) auto; row-gap: 4px; }
+  .bvt { grid-column: 1 / -1; grid-row: 1; }
+  .bvd { grid-column: 1; grid-row: 2; }
+  .bvs { grid-column: 2; grid-row: 2; }
+  .bvx { grid-column: 1 / -1; grid-row: 3; justify-content: flex-start; }
+  .bvx:empty { display: none; }
+}
 .chlab .isugg a { display: flex; flex-direction: column; gap: 3px; padding: 11px 13px; background: var(--sunk); border-radius: 12px; }
 .chlab .isugg a:hover { background: #26262C; }
 .chlab .isugg b { font-family: var(--display); font-size: 15px; letter-spacing: -0.02em; }

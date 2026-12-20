@@ -19,6 +19,13 @@ export interface Release {
 
 export const RELEASES: Release[] = [
   {
+    id: "2026-12-20-uploads-board-list",
+    title: "Uploads: every video in production, per channel",
+    changes: [
+      { text: "Open a channel on Uploads (Specular Manga, say) and Videos on the board lists every video the board has for it: overdue, coming up, not scheduled, paused and uploaded, each with where it stands (VO in, waiting on its script, its narrator's progress). Filter by any of them.", href: "/uploads" },
+    ],
+  },
+  {
     id: "2026-12-17-coverage-once",
     title: "Coverage: no more two uploads in two days",
     changes: [

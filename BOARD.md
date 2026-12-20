@@ -1267,6 +1267,15 @@ other channel in the category a click away along the top:
   the ten before, the spread of every scored video (½× or less up to 4× or
   more), its best and weakest, and — long form — which day of the week does
   best.
+- **Videos on the board**: every video the board has for the channel,
+  whatever it's at — overdue first, then coming up (soonest first), not
+  scheduled yet, paused, and what went up in the last 90 days (newest first).
+  Each says where it stands: *Uploaded*, *VO in · to cut*, *Script in · VO to
+  record*, its narrator and where their VO is, or *Waiting on its script*,
+  with its VO due and, once up, its views and a YouTube link. Filter with
+  **All · Not up yet · Overdue · Coming up · Not scheduled · Uploaded ·
+  Paused** (Not up yet to start; the page remembers your choice). Tap a title
+  for its page. Not on daily-batch channels.
 - **Every video** it has, newest first: how it did against the channel's
   usual at the same age, its views and its tier (🚀 viral, 🔥 breakout, 🫤
   soft, 📉 flop or under). Sort by newest, most viewed, best or weakest;
