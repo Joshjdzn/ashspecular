@@ -1472,6 +1472,16 @@ const { CHANNELS: CHANNELS_E2E } = await import("../src/catalog.js");
     ], [200, true, true, true, true, true, true]);
     await pool.query("UPDATE records SET status = 'removed' WHERE id = ANY($1)", [ids]);
   }
+  // Every video on all of a category's channels, each with its channel, and a Channels menu.
+  {
+    await pool.query("INSERT INTO uploads (video_id, channel, title, published_at, url, format, board) VALUES ('allVidsMan1', 'Specular Manga', 'All Videos Manga One', now() - interval '3 days', 'https://youtu.be/allVidsMan1', 'long', true), ('allVidsAni1', 'Specular Anime', 'All Videos Anime One', now() - interval '400 days', 'https://youtu.be/allVidsAni1', 'long', true) ON CONFLICT DO NOTHING");
+    const all = await app.inject({ method: "GET", url: "/uploads/all?cat=stories", headers: { cookie } });
+    const cat = await app.inject({ method: "GET", url: "/uploads?cat=stories", headers: { cookie } });
+    t("Every Stories video: all channels' uploads, old ones too, newest first, each with its channel, and a menu to leave channels out", [
+      all.statusCode, all.body.indexOf("All Videos Manga One") > 0 && all.body.indexOf("All Videos Manga One") < all.body.indexOf("All Videos Anime One"),
+      all.body.includes('id="evchans"'), all.body.includes('<i></i>Manga</span>'), cat.body.includes('href="/uploads/all?cat=stories"'),
+    ], [200, true, true, true, true]);
+  }
   t("every page opens with the production queue", await crawl(), []);
 }
 

@@ -1722,6 +1722,23 @@ a.chlink:hover { text-decoration: underline; text-decoration-color: var(--ink3);
 .evtier { font-size: 12px; color: var(--ink2); white-space: nowrap; }
 .evrow.up .evtier { color: #F8E27A; } .evrow.down .evtier { color: #FF9C94; }
 .evmore { margin-top: 12px; }
+/* Every video, all of a category's channels: each row's channel, and the Channels menu */
+.everyvid.many .evrow { grid-template-columns: 58px minmax(0, 1fr) 240px 88px 110px; }
+.evc { display: inline-flex; align-items: center; gap: 5px; margin-right: 8px; color: var(--ink2); font-weight: 700; }
+.evc i { width: 8px; height: 8px; border-radius: 50%; background: var(--c); flex: none; }
+.evchans { position: relative; }
+.evchans > summary { list-style: none; cursor: pointer; display: inline-flex; align-items: center; gap: 6px; font-size: 12.5px; background: var(--sunk); border-radius: 999px; padding: 6px 12px; }
+.evchans > summary::-webkit-details-marker { display: none; }
+.evchans > summary b { color: var(--ink3); }
+.evchans[open] > summary { background: var(--yellow); color: #101012; }
+.evchans[open] > summary b { color: #101012; }
+.evchans > div { position: absolute; right: 0; top: calc(100% + 6px); z-index: 30; background: var(--card); border: 1px solid var(--line); border-radius: 14px; padding: 8px; min-width: 230px; max-height: 60vh; overflow: auto; box-shadow: 0 12px 30px rgba(0,0,0,.4); display: grid; gap: 2px; }
+.evchans label { display: flex; align-items: center; gap: 8px; padding: 6px 8px; border-radius: 9px; cursor: pointer; font-size: 13.5px; color: var(--ink); }
+.evchans label:hover { background: var(--sunk); }
+.evchans label i { width: 9px; height: 9px; border-radius: 50%; background: var(--c); flex: none; }
+.evchans label small { margin-left: auto; color: var(--ink3); font-variant-numeric: tabular-nums; }
+.evchall { display: flex; gap: 6px; padding: 2px 4px 6px; border-bottom: 1px solid var(--line); margin-bottom: 4px; }
+.evchall button { border: 1px solid var(--line); background: var(--sunk); color: var(--ink); border-radius: 999px; padding: 4px 12px; font: inherit; font-size: 12px; font-weight: 700; cursor: pointer; }
 .everyvid .tabs button { border: 0; background: transparent; cursor: pointer; font: inherit; font-size: 12.5px; }
 .everyvid .tabs button.on { background: var(--yellow); color: #101012; }
 /* Uploads → a channel: its videos on the board, whatever they're at */
@@ -1796,6 +1813,8 @@ a.chlink:hover { text-decoration: underline; text-decoration-color: var(--ink3);
   .evrow .evt { grid-column: 2 / 4; }
   .evrow .evd { grid-column: 2; grid-row: 2; }
   .evrow .evv { grid-column: 3; grid-row: 2; }
+  .everyvid.many .evrow { grid-template-columns: 50px minmax(0, 1fr) auto; }
+  .evchans > div { right: auto; left: 0; }
   .evrow .evm { grid-row: span 2; }
   .evrow .evtier { display: none; }
   .srow { grid-template-columns: minmax(0, 1fr) auto; row-gap: 6px; }

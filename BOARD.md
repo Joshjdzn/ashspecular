@@ -1256,6 +1256,14 @@ as not up again. If it comes back public, it's back where it was.
 | **Gaming** | long form only | each channel's own usual gap (the median over 90 days) | the same lanes, gaps red when over the channel's usual, and its [series](#gaming--series-and-each-channels-own-pace) |
 | **Bits, Reading** | **Shorts only** | each channel's daily number (the Recurring page's `units`) | a heatmap: a row per channel, a square per day, shaded by how much of that day's number went up |
 
+**Every video, all channels.** On a category's Uploads page, *every stories
+video, all channels →* (under the category switch) opens every upload on all
+of that category's channels, old ones too, newest first, each with its
+channel. Sort and filter it as on a channel's own page. **Channels ▾**
+unticks channels you don't want to see (All / None at the top, each with how
+many videos it has), and this browser remembers your choice. Tap a video to
+watch it on YouTube.
+
 **Each channel on its own.** Click any channel's name — in the lanes, the
 heatmap or the table — for its own page (`/uploads/channel/…`), with every
 other channel in the category a click away along the top:

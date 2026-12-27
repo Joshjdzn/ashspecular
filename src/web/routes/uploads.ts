@@ -15,7 +15,7 @@ import { cadenceFor, dailyFor } from "../cadence.js";
 import { channelHealth, postingSlots, scoreShorts, typicalShort } from "../shorts-perf.js";
 import { listFocus } from "../../db/storylab.js";
 import { loadChannelColours, sampleAvatars } from "../../jobs/avatars.js";
-import { renderUploads } from "../pages/uploads.js";
+import { renderEveryVideo, renderUploads } from "../pages/uploads.js";
 import { channelVideos } from "../../db/records.js";
 import { hasDatabase } from "../../config.js";
 import { scoreAll, typicalViews } from "../performance.js";
@@ -137,6 +137,31 @@ export function registerUploads(app: FastifyInstance): void {
   app.get<{ Querystring: UploadsQuery }>("/uploads", async (request, reply) => {
     const shellHtml = await uploadsPage(request.query);
     return reply.type("text/html").send(shellHtml);
+  });
+
+  /**
+   * Every video on every channel of a category, newest first, scored the way
+   * each channel's own page scores them; the page's Channels menu leaves
+   * channels out.
+   */
+  app.get<{ Querystring: { cat?: string } }>("/uploads/all", async (request, reply) => {
+    const category = (UPLOAD_CATEGORIES.find((c) => c.id === request.query.cat)?.id ?? "stories") as CategoryId;
+    const target = UPLOAD_TARGETS[category];
+    const channels = channelsIn(category);
+    const now = new Date();
+    const [s, everything, views] = await Promise.all([
+      shell("uploads"),
+      listUploads(new Date(0)),
+      // Long form: every video's curve. Shorts: four months — sixty to compare each with.
+      loadVideoViews(new Date(target.kind === "daily" ? now.getTime() - 120 * 86_400_000 : 0), channels),
+    ]);
+    const inCat = new Set(channels);
+    return reply.type("text/html").send(renderEveryVideo(s, {
+      category, channels,
+      uploads: everything.filter((u) => inCat.has(u.channel)),
+      perf: scoreAll(views, now),
+      shorts: target.kind === "daily" ? scoreShorts(views, now) : null,
+    }));
   });
 
   /**

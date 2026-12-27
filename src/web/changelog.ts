@@ -19,6 +19,13 @@ export interface Release {
 
 export const RELEASES: Release[] = [
   {
+    id: "2026-12-27-every-video-all",
+    title: "Uploads: every video on every channel",
+    changes: [
+      { text: "On Uploads, every stories video, all channels opens every upload on all of a category's channels, with each one's channel. Sort by newest, most viewed, best or weakest, and untick channels in the Channels menu (it remembers).", href: "/uploads/all?cat=stories" },
+    ],
+  },
+  {
     id: "2026-12-20-uploads-board-list",
     title: "Uploads: every video in production, per channel",
     changes: [
