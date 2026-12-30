@@ -54,7 +54,7 @@ export function attentionLine(v: ProductionView): string {
   const q = v.plan.queue;
   const due = q.filter((x): x is Slot => x.kind === "slot" && (x.health === "overdue" || x.health === "now"));
   const risky = q.filter((x): x is Risk => x.kind === "risk" && (x.health === "overdue" || x.health === "now"));
-  const edits = q.filter((x): x is EditJob => x.kind === "edit");
+  const edits = q.filter((x): x is EditJob => x.kind === "edit" && (x.voIn || x.health === "overdue" || x.health === "now"));
   const names = (xs: QueueItem[]) => [...new Set(xs.map((x) => short(x.channel)))].join(", ");
   const parts = [
     due.length ? `<b>${due.length} script${due.length === 1 ? "" : "s"} to assign now</b> (${esc(names(due))})` : "",
@@ -108,7 +108,7 @@ function queueRow(x: QueueItem, editors: string[]): string {
   if (x.kind === "edit") {
     return `<div class="pqrow pqvideo h-${x.health}" ${f} style="--ch:${channelColour(x.channel)}"><div class="pqvin">
         <i class="pqbar"></i>
-        <span class="pqwhat"><b>${esc(short(x.channel))}</b> <a class="pqtitle" href="/r/${x.id}">${esc(x.title)}</a><small><span class="pqissue ok">VO in</span> uploads ${esc(dayName(x.airDate))}</small></span>
+        <span class="pqwhat"><b>${esc(short(x.channel))}</b> <a class="pqtitle" href="/r/${x.id}">${esc(x.title)}</a><small>${x.voIn ? `<span class="pqissue ok">VO in</span>` : `<span class="pqissue">VO not in yet</span>`} uploads ${esc(dayName(x.airDate))}</small></span>
         <span class="pqwhen"><b>${esc(standing(x))}</b><small>by ${esc(dayName(x.by))}</small></span>
         ${assignVideoForm(x.id, editors, "/#queue")}
       </div><details class="pqwhyd" data-keep="q-ew-${x.id}"><summary>Why now?</summary>${whyList(x.reasons)}</details></div>`;

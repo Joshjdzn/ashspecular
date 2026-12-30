@@ -129,17 +129,22 @@ margin. Paused and resting channels (quiet for a month) aren't counted, and
 neither is a day cleared from *Nothing assigned*.
 
 **Filters** above the queue show one kind at a time, with a count on each:
-**Assign script** (empty uploads), **Assign video** (VO in, needs an editor),
+**Assign script** (empty uploads), **Assign video** (needs an editor),
 **Needs a narrator**, **No script** and **Narrator VO late**. Picking one shows
 all of that kind (Show all opens); **All** goes back. Your choice is
 remembered in this browser.
 
-**Assign video.** Once a video's VO is in (you approve a narrator's VO, or mark
-your own done), it needs an editor: it joins the queue and My Day's To assign
-with an **Editor** box (the editors you've used before are offered) and
-**Assign video**. It's due straight away (the editor's time is the VO buffer)
-and overdue a day after the VO was due. Once given out it leaves both. Only
-VOs finished since this went live ask; older ones were handed out in Discord.
+**Assign video (give to an editor).** Every Stories video needs an editor
+**6 days before its upload** (the VO buffer: the editor's time to cut it).
+Like a script to assign, it comes up your margin before that day and counts
+down: *give it out by Sun 10/4*, then *give it out now · 2 days left*, *give
+it out today*, then *N days overdue*. It's there whether or not the VO is in
+yet (*VO not in yet*: line the editor up so they can start the day it lands);
+one whose VO is in (you approve a narrator's VO, or mark your own done) asks
+straight away. It's in the queue, and in My Day's To assign once it's due or
+its VO is in, with an **Editor** box (the editors you've used before are
+offered). Once given out it leaves both. A VO finished before editors were
+tracked doesn't ask: those were handed out in Discord.
 
 **Check a title** is the search bar at the top of the queue. Type a title
 you're thinking of and it checks it against every Stories upload and every

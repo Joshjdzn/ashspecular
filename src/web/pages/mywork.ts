@@ -585,7 +585,7 @@ function assignSection(items: QueueItem[], narrators: Narrator[], editors: strin
   const row = (q: QueueItem) => {
     if (q.kind === "edit") {
       return `<div class="pqrow fassign h-${q.health}" style="--ch:${channelColour(q.channel)}"><div class="fassignin"><i class="pqbar"></i>
-        <span class="pqwhat"><b>Assign video:</b> <a href="/r/${q.id}">${esc(q.title)}</a><small>${esc(q.channel)} · VO in · uploads ${esc(dayName(q.airDate))} · ${esc(standing(q))}</small></span>
+        <span class="pqwhat"><b>Give to an editor:</b> <a href="/r/${q.id}">${esc(q.title)}</a><small>${esc(q.channel)} · ${q.voIn ? "VO in" : "VO not in yet"} · uploads ${esc(dayName(q.airDate))} · ${esc(standing(q))}</small></span>
         <span class="fassignact">${assignVideoForm(q.id, editors, back)}</span></div>${why(q.reasons, keyOf(q))}</div>`;
     }
     if (q.kind === "slot") {

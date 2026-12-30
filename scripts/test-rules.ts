@@ -2279,7 +2279,11 @@ section("Production plan: which upload needs a video first, and why");
   t("where it stands, in a few words", [standing(st.queue[0]!), standing(st.channels[1]!.first!), standing(st.channels[2]!.first!), standing(rk.queue[1]!)], ["6 days overdue", "assign now · 1 day left", "assign by Sat 10/24", "sort now · 2 days left"]);
   const ej = editJob({ id: 5, channel: "Specular Anime", title: "Done VO", code: null, airDate: "2026-10-08", voDay: "2026-10-02" }, "2026-09-30");
   const ejLate = editJob({ id: 6, channel: "Specular Anime", title: "Late edit", code: null, airDate: "2026-10-04", voDay: "2026-09-28" }, "2026-09-30");
-  t("Assign video: a video whose VO is in goes to an editor now, at the latest a day after its VO was due", [[ej.by, ej.buffer, ej.health, standing(ej)], [ejLate.by, ejLate.health, standing(ejLate)]], [["2026-10-03", 3, "now", "give it out now · 3 days left"], ["2026-09-29", "overdue", "1 day overdue"]]);
+  t("Assign video: an editor's due 6 days before the upload; one whose VO is in can go now", [[ej.by, ej.buffer, ej.health, standing(ej)], [ejLate.by, ejLate.health, standing(ejLate)]], [["2026-10-02", 2, "now", "give it out now · 2 days left"], ["2026-09-28", "overdue", "2 days overdue"]]);
+  const notIn = (air: string) => editJob({ id: 7, channel: "Specular Anime", title: "Not In", code: null, airDate: air, voDay: null, voIn: false }, "2026-09-30", 2);
+  t("…one whose VO isn't in yet comes up on the same 6-day clock: coming up, then now, today, then overdue", [
+    [notIn("2026-10-10").health, standing(notIn("2026-10-10")), notIn("2026-10-20").health], [notIn("2026-10-08").health, standing(notIn("2026-10-08"))], standing(notIn("2026-10-06")), standing(notIn("2026-10-05")), notIn("2026-10-08").voIn,
+  ], [["soon", "give it out by Sun 10/4", "ok"], ["now", "give it out now · 2 days left"], "give it out today", "1 day overdue", false]);
   const withEdits = pp({ channels: [ch("Specular Anime", 4, ["2026-10-30"])], edits: [{ id: 5, channel: "Specular Anime", title: "Done VO", code: null, airDate: "2026-10-08", voDay: "2026-10-02" }] });
   t("…it joins the queue on the same clock, and each item says which filters it's under", [withEdits.queue[0]!.kind, withEdits.queue.map((q) => filtersOf(q).join("+")), filtersOf(rk.queue[0]!), QUEUE_FILTERS.map((f) => f.label)], [
     "edit", ["video", "script", "script", "script"], ["late"], ["Assign script", "Assign video", "Needs a narrator", "No script", "Narrator VO late"],

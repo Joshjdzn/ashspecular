@@ -19,6 +19,13 @@ export interface Release {
 
 export const RELEASES: Release[] = [
   {
+    id: "2026-12-30-editor-schedule",
+    title: "My Day: give to an editor, on the 6-day schedule",
+    changes: [
+      { text: "Every Stories video now asks for an editor 6 days before its upload, counting down like scripts and narrators (give it out by…, 2 days left, today, overdue), even before its VO is in, so you can line editors up ahead. It's in My Day's To assign once it's due, and straight away when the VO is in.", href: "/my-day#assign" },
+    ],
+  },
+  {
     id: "2026-12-27-every-video-all",
     title: "Uploads: every video on every channel",
     changes: [

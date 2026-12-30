@@ -67,7 +67,7 @@ async function toAssignNow(now: Date): Promise<{ slots: Slot[]; due: QueueItem[]
   const v = await productionView(now).catch((err) => (console.error("[production] plan failed:", err), null));
   const queue = v?.plan.queue ?? [];
   const slots = queue.filter((q): q is Slot => q.kind === "slot");
-  const due = queue.filter((q) => (q.kind === "slot" ? assignDue(q) : q.kind === "edit" ? true : q.issues.includes("Needs a narrator") && (q.health === "overdue" || q.health === "now")));
+  const due = queue.filter((q) => (q.kind === "slot" ? assignDue(q) : q.kind === "edit" ? q.voIn || q.health === "overdue" || q.health === "now" : q.issues.includes("Needs a narrator") && (q.health === "overdue" || q.health === "now")));
   return { slots, due, editors: v?.editors ?? [] };
 }
 

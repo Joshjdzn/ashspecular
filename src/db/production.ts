@@ -57,23 +57,26 @@ export async function assignFromBoard(a: BoardAssignment, by = "board"): Promise
 }
 
 /**
- * Videos whose VO is in and that need an editor: done (the VO recorded, or a
- * narrator's approved), not uploaded, not paused, with nobody editing them
- * yet. Only VOs finished since editors were tracked (migration 060): older
- * ones were handed out in Discord.
+ * Videos that need an editor, on the 6-day schedule: not uploaded, not
+ * paused, with nobody editing them yet, from `since` to `until`. One whose VO
+ * is in (done: recorded, or a narrator's approved) only if it was finished
+ * since editors were tracked (migration 060): older ones were handed out in
+ * Discord. One whose VO isn't in yet, so its editor can be lined up ahead.
  */
-export async function videosToEdit(since: string): Promise<Array<{ id: number; channel: string; title: string; code: string | null; airDate: string; voDue: Date | null }>> {
+export async function videosToEdit(since: string, until: string): Promise<Array<{ id: number; channel: string; title: string; code: string | null; airDate: string; voDue: Date | null; voIn: boolean }>> {
   const { rows } = await pool.query(
-    `SELECT r.id, r.channel, COALESCE(r.title, r.code, 'Untitled') AS title, r.code, to_char(r.air_date, 'YYYY-MM-DD') AS air, r.vo_due
+    `SELECT r.id, r.channel, COALESCE(r.title, r.code, 'Untitled') AS title, r.code, to_char(r.air_date, 'YYYY-MM-DD') AS air, r.vo_due,
+            (r.status = 'done') AS vo_in
        FROM records r
-      WHERE r.status = 'done' AND r.uploaded_at IS NULL AND r.paused_at IS NULL AND r.batch_no IS NULL AND r.kind <> 'review'
+      WHERE r.status IN ('done', 'open') AND r.uploaded_at IS NULL AND r.paused_at IS NULL AND r.batch_no IS NULL AND r.kind <> 'review'
         AND r.channel IS NOT NULL AND r.air_date >= $1::date
-        AND r.done_at >= COALESCE((SELECT value::timestamptz FROM app_settings WHERE key = 'edit_tracking_since'), now())
+        AND (r.status = 'open' AND r.air_date <= $2::date
+             OR r.status = 'done' AND r.done_at >= COALESCE((SELECT value::timestamptz FROM app_settings WHERE key = 'edit_tracking_since'), now()))
         AND NOT EXISTS (SELECT 1 FROM edit_assignments e WHERE e.record_id = r.id)
       ORDER BY r.air_date, r.id`,
-    [since],
+    [since, until],
   );
-  return rows.map((r) => ({ id: Number(r.id), channel: String(r.channel), title: String(r.title), code: r.code ?? null, airDate: String(r.air), voDue: r.vo_due ?? null }));
+  return rows.map((r) => ({ id: Number(r.id), channel: String(r.channel), title: String(r.title), code: r.code ?? null, airDate: String(r.air), voDue: r.vo_due ?? null, voIn: Boolean(r.vo_in) }));
 }
 
 /** Give a video to an editor (Assign video). Again replaces who has it. */

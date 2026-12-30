@@ -1346,6 +1346,22 @@ const { CHANNELS: CHANNELS_E2E } = await import("../src/catalog.js");
   const gave = await post(`/assign-video/${thanos}`, { editor: "Rohan", back: "/my-day#assign" });
   const mdVo2 = await app.inject({ method: "GET", url: "/my-day", headers: { cookie } });
   t("…given to an editor, it leaves both, and the editor is offered next time", [gave.location, mdVo2.body.includes(`action="/assign-video/${thanos}"`), (await productionView())!.editors], ["/my-day#assign", false, ["Rohan"]]);
+  // The 6-day schedule: a video whose VO isn't in yet asks for an editor once its editor-by day (6 days before the upload) is near; one far off doesn't yet.
+  {
+    const mk = async (code: string, air: string) => Number((await pool.query(
+      "INSERT INTO records (kind, category, channel, code, title, air_date, status, parsed_by, confidence, source_message_id, raw_content) VALUES ('assignment', 'stories', 'Specular Anime', $1, $2, $3::date, 'open', 'test', 1, $4, '') RETURNING id",
+      [code, `Editor Schedule ${code}`, air, `ed-${code}`],
+    )).rows[0].id);
+    const soon = await mk("ED-1", shiftDate(today, 7));
+    const far = await mk("ED-2", shiftDate(today, 30));
+    const md = await app.inject({ method: "GET", url: "/my-day", headers: { cookie } });
+    const q = (await productionView())!.plan.queue;
+    const job = q.find((x) => x.kind === "edit" && x.id === soon);
+    t("Give to an editor: a video with its VO not in yet comes up on the 6-day schedule (by its upload − 6 days, counting down), in the queue and My Day; one a month off isn't due yet", [
+      job?.kind === "edit" ? [job.by, job.voIn, job.health] : null, md.body.includes(`action="/assign-video/${soon}"`), md.body.includes("VO not in yet"), md.body.includes(`action="/assign-video/${far}"`),
+    ], [[shiftDate(today, 1), false, "now"], true, true, false]);
+    await pool.query("UPDATE records SET status = 'removed' WHERE id = ANY($1)", [[soon, far]]);
+  }
   await pool.query("UPDATE records SET done_at = '2000-01-01' WHERE id = $1", [thanos]);
   await pool.query("DELETE FROM edit_assignments WHERE record_id = $1", [thanos]);
   t("…a VO finished before editors were tracked never asks (it went out in Discord)", (await productionView())!.plan.queue.some((q) => q.kind === "edit" && q.id === thanos), false);

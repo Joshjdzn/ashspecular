@@ -143,6 +143,8 @@ export interface EditInput {
   airDate: string;
   /** The day its VO was due (ET), else null. */
   voDay: string | null;
+  /** Its VO is in (recorded, or a narrator's approved): it can go to an editor now. Left out: it is. */
+  voIn?: boolean;
 }
 
 export interface EditJob {
@@ -152,10 +154,12 @@ export interface EditJob {
   title: string;
   code: string | null;
   airDate: string;
-  /** The editor's time is the VO buffer: from the VO's due day to the upload. The latest it can wait is a day into that. */
+  /** The day an editor's due: the VO buffer (6 days) before the upload, the editor's time. */
   by: string;
   buffer: number;
   health: Health;
+  /** Its VO is in: it can go now. Not in yet: line the editor up, ready for it. */
+  voIn: boolean;
   reasons: string[];
 }
 
@@ -300,21 +304,27 @@ export function riskOf(r: RiskInput, today: string, margin: number, turnaround: 
 }
 
 /**
- * A video whose VO is in: it goes to an editor straight away (the sooner,
- * the more of the buffer they get), and at the latest a day after its VO was
- * due, or the edit eats into the upload.
+ * A video to give an editor, on the 6-day schedule: an editor is due the VO
+ * buffer (VO_BUFFER_DAYS) before its upload, so they have those days to cut
+ * it. It comes up the margin before that, like a script to assign, whether
+ * or not its VO is in yet (line the editor up so they're ready when it
+ * lands); one whose VO is in can go now.
  */
-export function editJob(e: EditInput, today: string): EditJob {
+export function editJob(e: EditInput, today: string, margin = 2): EditJob {
+  const voIn = e.voIn ?? true;
   const voDay = e.voDay ?? shiftDate(e.airDate, -VO_BUFFER_DAYS);
-  const by = shiftDate(voDay, 1);
+  const by = shiftDate(e.airDate, -VO_BUFFER_DAYS);
   const buffer = daysBetween(today, by);
-  const health: Health = buffer < 0 ? "overdue" : "now";
+  const health = healthOf(today, by, shiftDate(by, -margin), margin);
   const editDays = daysBetween(today, e.airDate);
   const reasons = [
-    `Its VO is in. ${e.title} goes up ${dayName(e.airDate)} on ${e.channel}, so an editor has ${days(Math.max(0, editDays))} if it goes to one today.`,
-    buffer < 0 ? `It should have gone to an editor by ${dayName(by)}, ${days(-buffer)} ago: every day it waits comes off their time.` : `Give it out by ${dayName(by)} at the latest; the sooner, the more time they get.`,
+    voIn
+      ? `Its VO is in. ${e.title} goes up ${dayName(e.airDate)} on ${e.channel}, so an editor has ${days(Math.max(0, editDays))} if it goes to one today.`
+      : `${e.title} goes up ${dayName(e.airDate)} on ${e.channel}; its VO is due ${dayName(voDay)}. Line an editor up now so they can start the day it lands.`,
+    `An editor's due ${days(VO_BUFFER_DAYS)} before the upload, by ${dayName(by)}, so they have that long to cut it.`,
+    buffer < 0 ? `That was ${days(-buffer)} ago: every day it waits comes off their time.` : buffer === 0 ? "That's today." : `That's in ${days(buffer)}${voIn ? "; the sooner, the more time they get" : ""}.`,
   ];
-  return { kind: "edit", id: e.id, channel: e.channel, title: e.title, code: e.code, airDate: e.airDate, by, buffer, health, reasons };
+  return { kind: "edit", id: e.id, channel: e.channel, title: e.title, code: e.code, airDate: e.airDate, by, buffer, health, voIn, reasons };
 }
 
 /**
@@ -342,7 +352,7 @@ export function productionPlan(o: {
   });
   const turnaround = new Map(o.channels.map((c) => [c.channel, leadOf(c).narrator]));
   const risks = (o.risks ?? []).map((r) => riskOf(r, o.today, margin, turnaround.get(r.channel) ?? 0)).filter((r): r is Risk => r !== null);
-  const edits = (o.edits ?? []).map((e) => editJob(e, o.today));
+  const edits = (o.edits ?? []).map((e) => editJob(e, o.today, margin));
   for (const r of [...risks, ...edits]) {
     const h = health.find((c) => c.channel === r.channel);
     if (h) h.health = worse(h.health, r.health);
@@ -367,10 +377,10 @@ export const assignDue = (s: Slot) => s.health === "overdue" || s.health === "no
 
 /** One line on where it stands: "2 days overdue", "assign today", "assign by Mon 12/8". */
 export function standing(x: QueueItem): string {
-  if (x.kind === "edit") return x.buffer < 0 ? `${days(-x.buffer)} overdue` : x.buffer === 0 ? "give it out today" : `give it out now · ${days(x.buffer)} left`;
-  const verb = x.kind === "slot" ? "assign" : "sort";
+  const verb = x.kind === "slot" ? "assign" : x.kind === "edit" ? "give it out" : "sort";
   if (x.buffer < 0) return `${days(-x.buffer)} overdue`;
   if (x.health === "now") return x.buffer === 0 ? `${verb} today` : `${verb} now · ${days(x.buffer)} left`;
+  if (x.kind === "edit" && x.voIn) return `${verb} now · ${days(x.buffer)} left`;
   return `${verb} by ${dayName(x.kind === "slot" ? x.recommended : x.by)}`;
 }
 

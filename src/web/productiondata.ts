@@ -61,7 +61,7 @@ export async function productionView(now: Date = new Date()): Promise<Production
     getAssignMargin().catch((err) => { console.error("[production] reading the margin failed:", err); return undefined; }),
     calendarRange(from, shiftDate(today, RISK_AHEAD_DAYS), "posting", ORG_TZ, { batches: false }).catch((err) => { console.error("[production] reading the schedule failed:", err); return []; }),
     usedCodes().catch(() => []),
-    videosToEdit(shiftDate(today, -TIMELINE_BACK_DAYS)).catch((err) => (console.error("[production] reading videos to edit failed:", err), [])),
+    videosToEdit(shiftDate(today, -TIMELINE_BACK_DAYS), shiftDate(today, RISK_AHEAD_DAYS)).catch((err) => (console.error("[production] reading videos to edit failed:", err), [])),
     knownEditors().catch(() => []),
     claimedUploads().catch((err) => (console.error("[production] reading matched uploads failed:", err), new Set<string>())),
   ]);
