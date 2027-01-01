@@ -6,7 +6,7 @@
 import { loadPolicies } from "../../db/people.js";
 import { editingDeadlines } from "../../production/policy.js";
 import type { FastifyInstance } from "fastify";
-import { CHANNELS } from "../../catalog.js";
+import { CATEGORY_IDS, CHANNELS } from "../../catalog.js";
 import { hasDatabase } from "../../config.js";
 import {
   acceptInvitation, createInvitation, createPasswordReset, getAccount, invitationByToken, listAccounts, listInvitations, listSessions,
@@ -23,10 +23,18 @@ import { renderInvite, renderReset, renderSecurity } from "../pages/security.js"
 import { shell } from "../shell.js";
 
 const TOKEN = /^[A-Za-z0-9_-]{20,80}$/;
-const channelsFrom = (v: unknown): string[] | null => {
-  const list = (Array.isArray(v) ? v : v === undefined ? [] : [v]).map((x) => String(x)).filter((x) => CHANNELS.some((c) => c.name === x));
-  return list.length ? list : null;
-};
+/**
+ * Access scope from the form (S02-F03): "All channels" → null; "Selected" →
+ * exactly the ticked channels and departments, where ticking nothing means no
+ * channels — never silently "all".
+ */
+const listOf = (v: unknown) => (Array.isArray(v) ? v : v === undefined ? [] : [v]).map((x) => String(x));
+export function scopeFrom(b: Record<string, unknown>): { channels: string[] | null; departments: string[] | null } {
+  if (formText(b.scope) !== "selected") return { channels: null, departments: null };
+  const channels = listOf(b.channels).filter((x) => CHANNELS.some((c) => c.name === x));
+  const departments = listOf(b.departments).filter((x) => (CATEGORY_IDS as string[]).includes(x));
+  return { channels, departments: departments.length ? departments : null };
+}
 
 export function registerSecurity(app: FastifyInstance): void {
   app.get<{ Querystring: { msg?: string; err?: string } }>("/settings/security", async (request, reply) => {
@@ -67,7 +75,7 @@ export function registerSecurity(app: FastifyInstance): void {
           if (v === "grant") grants.push(p);
           else if (v === "deny") denies.push(p);
         }
-        await updateAccount(a.id, { displayName: formText(b.displayName).slice(0, 120) || a.displayName, email: email || null, role, grants, denies, channels: channelsFrom(b.channels) });
+        await updateAccount(a.id, { displayName: formText(b.displayName).slice(0, 120) || a.displayName, email: email || null, role, grants, denies, ...scopeFrom(b) });
       }
     } catch (err) {
       return reply.redirect(back("", err instanceof Error && err.message.includes("duplicate") ? "That email is already used by another account." : err instanceof Error ? err.message : "Couldn't save."));
@@ -122,7 +130,7 @@ export function registerSecurity(app: FastifyInstance): void {
     if (!name) return reply.redirect(back("", "Give them a name."));
     if (email && !/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(email)) return reply.redirect(back("", "That email doesn't look right."));
     try {
-      const token = await createInvitation({ email: email || null, displayName: name, role, channels: channelsFrom(b.channels), personId: null, createdBy: request.principal?.accountId ?? null });
+      const token = await createInvitation({ email: email || null, displayName: name, role, ...scopeFrom(b), personId: null, createdBy: request.principal?.accountId ?? null });
       showLinkOnce(reply, request, "invite", token);
     } catch (err) {
       return reply.redirect(back("", err instanceof Error ? err.message : "Couldn't make the invitation."));

@@ -4,6 +4,7 @@
  * sign-in activity. Plus the public invitation/reset pages and the personal
  * account page.
  */
+import { CATEGORIES } from "../../catalog.js";
 import type { Account } from "../../db/accounts.js";
 import { ROLES, PERMISSIONS, OWNER_ONLY } from "../../auth/permissions.js";
 import type { AuditRow } from "../../db/audit.js";
@@ -50,7 +51,7 @@ function accountRow(a: Account, d: SecurityData): string {
         <label>Name <input name="displayName" value="${esc(a.displayName)}" maxlength="120"></label>
         <label>Email <input name="email" type="email" value="${esc(a.email ?? "")}" maxlength="200" autocomplete="off"></label>
         <label>Role ${roleSelect("role", a.role)}</label>
-        <fieldset class="chips"><legend>Channels (none ticked = all)</legend>${d.channels.map((c) => `<label><input type="checkbox" name="channels" value="${esc(c)}"${a.channels?.includes(c) ? " checked" : ""}> ${esc(c)}</label>`).join("")}</fieldset>
+        ${scopeFields(d.channels, a.channels, a.departments)}
         <details><summary>Adjust permissions</summary>
           <p class="hint">Adds to or removes from the role. Security, data recovery and ecosystem connections stay the owner's.</p>
           <div class="permgrid">${PERMISSIONS.filter((p) => !OWNER_ONLY.has(p)).map((p) => `<label><select name="perm:${p}" aria-label="${p}"><option value="">role default${role?.permissions.includes(p) ? " (yes)" : " (no)"}</option><option value="grant"${a.grants.includes(p) ? " selected" : ""}>allow</option><option value="deny"${a.denies.includes(p) ? " selected" : ""}>deny</option></select> ${esc(p)}</label>`).join("")}</div>
@@ -86,7 +87,7 @@ export function renderSecurity(shell: Shell, d: SecurityData): string {
       <label>Name <input name="displayName" maxlength="120" required></label>
       <label>Email <input name="email" type="email" maxlength="200"></label>
       <label>Role ${roleSelect("role", "editor")}</label>
-      <fieldset class="chips"><legend>Channels (none ticked = all)</legend>${d.channels.map((c) => `<label><input type="checkbox" name="channels" value="${esc(c)}"> ${esc(c)}</label>`).join("")}</fieldset>
+      ${scopeFields(d.channels, null, null)}
       <button class="btn">Create invitation link</button>
     </form>
     ${openInvites.length ? `<h3>Open invitations</h3><ul class="plain">${openInvites.map((i) => `<li>${esc(i.displayName)} <span class="sub">${esc(i.email ?? "")} · ${esc(ROLES.find((r) => r.id === i.role)?.label ?? i.role)} · expires ${when(i.expiresAt)}</span>
@@ -122,4 +123,14 @@ export function renderReset(valid: boolean, error = "", token = "", done = false
       <label class="sr" for="rs-pw2">Password again</label><input id="rs-pw2" name="again" type="password" placeholder="Again" minlength="12" required autocomplete="new-password">
       <button type="submit">Set password</button>
     </form></div>`);
+}
+
+/** Access scope (S02-F03): all channels, or exactly the ticked channels and departments (nothing ticked = no channels). */
+function scopeFields(all: string[], channels: string[] | null, departments: string[] | null): string {
+  const selected = channels !== null || departments !== null;
+  return `<fieldset class="chips"><legend>Channel access</legend>
+    <label><input type="radio" name="scope" value="all"${selected ? "" : " checked"}> All channels</label>
+    <label><input type="radio" name="scope" value="selected"${selected ? " checked" : ""}> Only what's ticked below (nothing ticked = no channels)</label></fieldset>
+    <fieldset class="chips"><legend>Departments</legend>${CATEGORIES.map((c) => `<label><input type="checkbox" name="departments" value="${esc(c.id)}"${departments?.includes(c.id) ? " checked" : ""}> ${esc(c.label)}</label>`).join("")}</fieldset>
+    <fieldset class="chips"><legend>Channels</legend>${all.map((c) => `<label><input type="checkbox" name="channels" value="${esc(c)}"${channels?.includes(c) ? " checked" : ""}> ${esc(c)}</label>`).join("")}</fieldset>`;
 }

@@ -13,6 +13,7 @@ import { formId, formText, safeDate } from "../http.js";
 import { findConflicts, workload } from "../people.js";
 import { renderPeople, renderPolicies, renderShorts } from "../pages/people.js";
 import { shell } from "../shell.js";
+import { channelScope, seesChannel } from "../../auth/scope.js";
 import { SHORT_STATES, reserve } from "../shorts.js";
 
 const channelNames = () => CHANNELS.map((c) => c.name);
@@ -25,14 +26,18 @@ export function registerPeople(app: FastifyInstance): void {
     const [{ people, directory }, windows, items, off] = hasDatabase
       ? await Promise.all([loadPeople(), loadWindows(shiftDate(today, -1)), loadWork(today), ownerDaysOff(today)])
       : [{ people: [], directory: [] }, [], [], new Set<string>()];
-    const visible = request.principal?.channels ? items.filter((i) => request.principal!.channels!.includes(i.channel ?? "")) : items;
+    const scope = channelScope(request.principal);
+    const visible = items.filter((i) => seesChannel(scope, i.channel));
+    // A channel-limited manager sees only the people with work on their channels, and only those people's windows.
+    const shownPeople = scope.kind === "all" ? people : people.filter((p) => visible.some((i) => i.who === p.who));
+    const shownWindows = scope.kind === "all" ? windows : windows.filter((w) => shownPeople.some((p) => p.who === w.who));
     const upcoming = visible.filter((i) => i.due >= today);
     return reply.type("text/html").send(renderPeople(s, {
       today,
-      loads: workload(people, visible, windows, today, shiftDate(today, 7), shiftDate(today, 14)),
-      conflicts: findConflicts(upcoming, windows, off),
-      windows,
-      directory,
+      loads: workload(shownPeople, visible, shownWindows, today, shiftDate(today, 7), shiftDate(today, 14)),
+      conflicts: findConflicts(upcoming, shownWindows, scope.kind === "all" ? off : new Set<string>()),
+      windows: shownWindows,
+      directory: scope.kind === "all" ? directory : [],
       canManage: request.principal?.permissions.has("people.manage") ?? true,
       msg: request.query.msg ? formText(request.query.msg) : undefined,
     }));
@@ -78,6 +83,7 @@ export function registerPeople(app: FastifyInstance): void {
     const channel = formText(b.channel);
     const state = formText(b.state);
     const ok = channelNames().includes(channel) && (!request.principal?.channels || request.principal.channels.includes(channel)) && (SHORT_STATES as readonly string[]).includes(state);
+    if (channelNames().includes(channel) && request.principal?.channels && !request.principal.channels.includes(channel)) return reply.code(403).send("That channel isn't one you have access to.");
     if (!ok) return reply.redirect(to("/production/shorts", "Choose a channel and a state."));
     await addShort({ channel, title: formText(b.title).slice(0, 200), state });
     return reply.redirect(`/production/shorts?channel=${encodeURIComponent(channel)}&msg=${encodeURIComponent("Short added.")}`);

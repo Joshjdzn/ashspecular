@@ -14,18 +14,18 @@ import { BOARD_COLUMNS, MILESTONES, SCRIPT_REVIEW_STAGES, columnOf, type Milesto
 import type { ChannelHealth } from "../production.js";
 
 export type ControlView = "timeline" | "kanban" | "coverage" | "bottlenecks";
-export interface ControlFilters { view: ControlView; channel: string; category: string; assignee: string; from: string; to: string; column: string }
+export interface ControlFilters { view: ControlView; channel: string; category: string; assignee: string; from: string; to: string; column: string; /** A channel-limited account: only these in the channel filter. */ only?: string[] | null }
 
 const dayN = (d: string) => Date.parse(`${d}T12:00:00Z`) / 86_400_000;
 const md = (d: string) => usDate(d).replace(/\/\d{4}$/, "");
 
 function filterBar(f: ControlFilters): string {
-  const q = (v: ControlView) => `/production/control?${new URLSearchParams({ ...f, view: v }).toString()}`;
+  const q = (v: ControlView) => { const { only: _only, ...rest } = f; return `/production/control?${new URLSearchParams({ ...rest, view: v }).toString()}`; };
   return `<nav class="viewtabs" aria-label="Views">${(["timeline", "kanban", "coverage", "bottlenecks"] as ControlView[]).map((v) => `<a href="${esc(q(v))}"${f.view === v ? ' aria-current="page"' : ""}>${v[0]!.toUpperCase()}${v.slice(1)}</a>`).join("")}</nav>
   <form class="filters" method="get" action="/production/control">
     <input type="hidden" name="view" value="${esc(f.view)}">
     <select name="category" aria-label="Category" data-autosubmit><option value="">All categories</option>${CATEGORIES.map((c) => `<option value="${c.id}"${c.id === f.category ? " selected" : ""}>${esc(c.label)}</option>`).join("")}</select>
-    <select name="channel" aria-label="Channel" data-autosubmit><option value="">All channels</option>${CHANNELS.filter((c) => !f.category || c.category === f.category).map((c) => `<option${c.name === f.channel ? " selected" : ""}>${esc(c.name)}</option>`).join("")}</select>
+    <select name="channel" aria-label="Channel" data-autosubmit><option value="">All channels</option>${CHANNELS.filter((c) => (!f.category || c.category === f.category) && (!f.only || f.only.includes(c.name))).map((c) => `<option${c.name === f.channel ? " selected" : ""}>${esc(c.name)}</option>`).join("")}</select>
     <select name="column" aria-label="Stage" data-autosubmit><option value="">Any stage</option>${BOARD_COLUMNS.map((c) => `<option value="${c.id}"${c.id === f.column ? " selected" : ""}>${esc(c.label)}</option>`).join("")}</select>
     <input name="assignee" value="${esc(f.assignee)}" placeholder="Person" aria-label="Assignee" size="10">
     <label class="sub">from <input type="date" name="from" value="${esc(f.from)}"></label><label class="sub">to <input type="date" name="to" value="${esc(f.to)}"></label>

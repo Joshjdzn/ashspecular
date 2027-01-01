@@ -1,0 +1,138 @@
+/**
+ * Sprint 02 database tests: authorization (S02-F01..F03, F12) and the other
+ * Sprint 02 safety fixes, on the isolated *_test database.
+ */
+import { writeFile } from "node:fs/promises";
+import type { Ctx } from "./test-db-sprint.js";
+
+export async function s02DbTests(ctx: Ctx): Promise<void> {
+  await authorizationMatrix(ctx);
+}
+
+const PUBLIC_GET = ["/login", "/healthz", "/readyz", "/calendar.ics", "/manifest.webmanifest", "/icon-192.png", "/icon-512.png", "/apple-touch-icon.png", "/invite/:token", "/reset/:token"];
+
+/**
+ * Every GET route × every role preset (plus channel-limited, department-limited
+ * and empty-scope managers): a route the policy refuses must answer 403, and
+ * one it allows must not. Then direct attacks a channel-limited manager could
+ * try against another channel, and the audit-undo permission split.
+ */
+async function authorizationMatrix({ t, pool, app, routes, fill, today, shiftDate }: Ctx): Promise<void> {
+  const acc = await import("../src/db/accounts.js");
+  const { permissionFor, principalFor } = await import("../src/auth/permissions.js");
+  const { scopedRoute } = await import("../src/auth/scope.js");
+  const mk = async (email: string, role: string, channels: string[] | null, departments: string[] | null = null) => {
+    const { rows } = await pool.query("INSERT INTO accounts (email, display_name, role, status, channels, departments) VALUES ($1, $2, $3, 'active', $4, $5) RETURNING id", [email, `${role} (synthetic matrix)`, role, channels, departments]);
+    const id = Number(rows[0].id);
+    return { id, cookie: `${acc.SESSION_COOKIE}=${await acc.createSession(id)}`, principal: principalFor({ id, displayName: role, role, isOwner: false, grants: [], denies: [], channels, departments, personId: null }) };
+  };
+  // A record and a Short on each side of the channel line.
+  const rec = async (channel: string, title: string) => Number((await pool.query(
+    "INSERT INTO records (kind, category, channel, title, air_date, status, parsed_by, confidence, source_message_id, raw_content) VALUES ('assignment', 'stories', $1, $2, $3::date, 'open', 'test', 1, $4, '') RETURNING id",
+    [channel, title, shiftDate(today, 8), `authz-${title}`],
+  )).rows[0].id);
+  const mine = await rec("Specular Anime", "Matrix Mine");
+  const theirs = await rec("Specular Manga", "Matrix Theirs");
+  const shortTheirs = Number((await pool.query("INSERT INTO short_items (channel, title, state) VALUES ('Specular Gaming Bits', 'Matrix Short', 'ready') RETURNING id")).rows[0].id);
+
+  const roles = ["administrator", "department_manager", "production_manager", "finance_manager", "editor", "narrator", "viewer"];
+  const cast: Array<{ label: string; id: number; cookie: string; principal: ReturnType<typeof principalFor> }> = [];
+  for (const r of roles) cast.push({ label: r, ...(await mk(`${r}@matrix.example.com`, r, null)) });
+  cast.push({ label: "production_manager · Specular Anime only", ...(await mk("scoped@matrix.example.com", "production_manager", ["Specular Anime"])) });
+  cast.push({ label: "production_manager · no channels", ...(await mk("empty@matrix.example.com", "production_manager", [])) });
+  cast.push({ label: "department_manager · Gaming department", ...(await mk("dept@matrix.example.com", "department_manager", [], ["gaming"])) });
+
+  const paths = [...new Set(routes.filter(([m, u]) => m === "GET" && !PUBLIC_GET.includes(u)).map(([, u]) => u))].sort();
+  const policy = (p: (typeof cast)[number]["principal"], path: string) => {
+    const need = permissionFor("GET", path);
+    if (need !== "self" && !p.permissions.has(need)) return false;
+    if (p.channels !== null) {
+      const route = scopedRoute("GET", path);
+      if (!route) return false;
+      // Entity routes are filled with a Specular Anime record: only an account that covers that channel may open it.
+      if (route.entity) return p.channels.includes("Specular Anime");
+    }
+    return true;
+  };
+  const wrong: string[] = [];
+  const matrix: string[] = [`| Route | ${cast.map((c) => c.label).join(" | ")} |`, `|---|${cast.map(() => ":-:").join("|")}|`];
+  for (const u of paths) {
+    const url = fill(u).replace(/\/1(\/|$)/, (m) => (u.includes("/production/video/") || u.startsWith("/r/") ? m.replace("1", String(mine)) : m));
+    const cells: string[] = [];
+    for (const c of cast) {
+      const res = await app.inject({ method: "GET", url, headers: { cookie: c.cookie } });
+      const allowed = policy(c.principal, url.split("?")[0]!);
+      const refused = res.statusCode === 403;
+      if (allowed === refused) wrong.push(`${c.label} ${u}: policy ${allowed ? "allows" : "refuses"}, got ${res.statusCode}`);
+      cells.push(refused ? "403" : allowed ? "✓" : String(res.statusCode));
+    }
+    matrix.push(`| \`${u}\` | ${cells.join(" | ")} |`);
+  }
+  t(`authorization matrix: ${paths.length} GET routes × ${cast.length} accounts match the policy (refused = 403, allowed ≠ 403)`, wrong.slice(0, 8), []);
+  if (process.env.AUTH_MATRIX_OUT) await writeFile(process.env.AUTH_MATRIX_OUT, `${matrix.join("\n")}\n`);
+
+  // Direct attacks by a manager limited to Specular Anime, against a Specular Manga record.
+  const scoped = cast.find((c) => c.label.includes("Anime only"))!;
+  const post = (url: string, body: Record<string, string>, cookie = scoped.cookie) => app.inject({ method: "POST", url, headers: { cookie, "content-type": "application/x-www-form-urlencoded" }, payload: new URLSearchParams(body).toString() });
+  const attacks = [
+    await app.inject({ method: "GET", url: `/production/video/${theirs}`, headers: { cookie: scoped.cookie } }),
+    await app.inject({ method: "GET", url: `/r/${theirs}`, headers: { cookie: scoped.cookie } }),
+    await post(`/assign-video/${theirs}`, { editor: "Someone" }),
+    await post(`/r/${theirs}/air`, { date: shiftDate(today, 20) }),
+    await post(`/r/${theirs}/done`, {}),
+    await post(`/production/video/${theirs}/stage`, { milestone: "qa", state: "done" }),
+    await post(`/production/shorts/${shortTheirs}/state`, { state: "posted" }),
+    await post("/production/shorts", { channel: "Specular Gaming Bits", title: "x", state: "ready" }),
+    await app.inject({ method: "GET", url: "/calendar/" + today.slice(0, 7), headers: { cookie: scoped.cookie } }),
+    await post(`/days-off/${shiftDate(today, 3)}`, { on: "1" }),
+    await app.inject({ method: "GET", url: "/", headers: { cookie: scoped.cookie } }),
+    await app.inject({ method: "GET", url: "/executive", headers: { cookie: scoped.cookie } }),
+    await app.inject({ method: "GET", url: "/finance/reports.csv?kind=pnl", headers: { cookie: scoped.cookie } }),
+    await app.inject({ method: "GET", url: "/network/export.csv", headers: { cookie: scoped.cookie } }),
+  ];
+  const codes = attacks.map((r) => r.statusCode);
+  t("a channel-limited manager can't read or change another channel: video, record, assign, move, mark done, stage, Shorts, calendar, dashboard, executive, export", codes.map((c) => (c === 403 ? "refused" : String(c))), codes.map(() => "refused"));
+  const stillTheirs = (await pool.query("SELECT status, air_date::text AS air FROM records WHERE id = $1", [theirs])).rows[0];
+  const shortState = (await pool.query("SELECT state FROM short_items WHERE id = $1", [shortTheirs])).rows[0].state;
+  const editorSet = (await pool.query("SELECT 1 FROM edit_assignments WHERE record_id = $1", [theirs])).rows.length;
+  t("…and nothing changed on the other channel", [stillTheirs.status, stillTheirs.air, shortState, editorSet], ["open", shiftDate(today, 8), "ready", 0]);
+  const ok = await app.inject({ method: "GET", url: `/production/video/${mine}`, headers: { cookie: scoped.cookie } });
+  const control = await app.inject({ method: "GET", url: "/production/control", headers: { cookie: scoped.cookie } });
+  const coverage = await app.inject({ method: "GET", url: "/production/control?view=coverage", headers: { cookie: scoped.cookie } });
+  t("…while their own channel works, Production Control lists only it, and the studio-wide coverage plan isn't computed for them", [ok.statusCode, control.body.includes("Matrix Mine"), control.body.includes("Matrix Theirs"), coverage.body.includes("Specular Manga")], [200, true, false, false]);
+  const nav = control.body.match(/<nav[^>]*class="[^"]*navgroup[\s\S]*?<\/nav>/)?.[0] ?? control.body;
+  t("…and their sidebar carries no studio-wide counts or pages they can't open", [nav.includes('href="/calendar"'), nav.includes('href="/executive"'), /class="navcount"/.test(nav)], [false, false, false]);
+
+  // Empty scope means none (S02-F03), and a department grant covers its channels.
+  const empty = cast.find((c) => c.label.includes("no channels"))!;
+  const emptyVideo = await app.inject({ method: "GET", url: `/production/video/${mine}`, headers: { cookie: empty.cookie } });
+  const emptyControl = await app.inject({ method: "GET", url: "/production/control", headers: { cookie: empty.cookie } });
+  t("empty channel scope means no channels, not all: every video refused, Production Control empty", [emptyVideo.statusCode, emptyControl.body.includes("Matrix Mine")], [403, false]);
+  const dept = cast.find((c) => c.label.includes("Gaming"))!;
+  const { CHANNELS } = await import("../src/catalog.js");
+  t("a department grant covers that department's channels only", [dept.principal.channels?.length === CHANNELS.filter((c) => c.category === "gaming").length && dept.principal.channels.every((ch) => CHANNELS.find((c) => c.name === ch)?.category === "gaming"), (await app.inject({ method: "GET", url: `/production/video/${mine}`, headers: { cookie: dept.cookie } })).statusCode], [true, 403]);
+  const { scopeFrom } = await import("../src/web/routes/security.js");
+  t("the account form: All channels → null; Selected with nothing ticked → no channels (never all)", [scopeFrom({ scope: "all", channels: "Specular Anime" }), scopeFrom({ scope: "selected" })], [{ channels: null, departments: null }, { channels: [], departments: null }]);
+
+  // Audit Undo needs the area's own permission (S02-F02).
+  const { voidEntry } = await import("../src/db/finvoid.js");
+  const exp = Number((await pool.query("INSERT INTO fin_expenses (date, amount_cents, payee) VALUES ($1, 1234, 'Matrix Payee (synthetic)') RETURNING id", [today])).rows[0].id);
+  await voidEntry("expense", exp, "test");
+  const voidAudit = Number((await pool.query("SELECT id FROM audit_events WHERE action = 'finance.expense.voided' ORDER BY id DESC LIMIT 1")).rows[0].id);
+  const dm = cast.find((c) => c.label === "department_manager")!;
+  const page = await app.inject({ method: "GET", url: "/audit", headers: { cookie: dm.cookie } });
+  const tried = await post(`/audit/${voidAudit}/undo`, {}, dm.cookie);
+  const stillVoid = (await pool.query("SELECT count(*)::int AS n FROM fin_expenses WHERE id = $1", [exp])).rows[0].n;
+  t("audit: a department manager sees the trail but not finance details, has no Undo for a finance void, and a direct POST is refused", [page.statusCode, page.body.includes("Matrix Payee"), page.body.includes(`/audit/${voidAudit}/undo`), tried.statusCode, stillVoid], [200, false, false, 403, 0]);
+  const ownerCookie = `${acc.SESSION_COOKIE}=${await acc.createSession((await acc.ensureOwner()).id)}`;
+  const first = await post(`/audit/${voidAudit}/undo`, {}, ownerCookie);
+  const second = await post(`/audit/${voidAudit}/undo`, {}, ownerCookie);
+  const restored = (await pool.query("SELECT count(*)::int AS n FROM fin_expenses WHERE id = $1", [exp])).rows[0].n;
+  t("…the owner's Undo restores it once; a second Undo says it's already done and restores nothing twice", [decodeURIComponent(String(first.headers.location)).includes("Undone"), decodeURIComponent(String(second.headers.location)).includes("Already undone"), restored], [true, true, 1]);
+  const admin = cast.find((c) => c.label === "administrator")!;
+  const run = await post("/automation/finance-bills/run", {}, admin.cookie);
+  t("automation: an administrator can't run the finance job by hand without finance.edit", run.statusCode, 403);
+
+  for (const c of cast) await pool.query("UPDATE accounts SET status = 'deactivated' WHERE id = $1", [c.id]);
+  await pool.query("UPDATE records SET status = 'removed' WHERE id = ANY($1)", [[mine, theirs]]);
+}

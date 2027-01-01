@@ -33,7 +33,8 @@ import { startHourlyRead } from "../jobs/hourly.js";
 import { COOKIE_NAME, checkPassword, clearLoginFailures, cookieOptions, issueToken, loginWait, noteLoginFailure, verifyToken } from "./auth.js";
 import { formText, localPath, originIsThisBoard, wantsJson } from "./http.js";
 import { SESSION_COOKIE, createSession, ensureOwner, principalOf, revokeSession, sessionAccount, signInWithPassword } from "../db/accounts.js";
-import { allowed, canSeeChannel, homeFor, principalFor, type Principal } from "../auth/permissions.js";
+import { allowed, homeFor, principalFor, type Principal } from "../auth/permissions.js";
+import { scopeRefusal } from "../auth/scope.js";
 import { actingAs } from "../context.js";
 import { randomUUID } from "node:crypto";
 import { renderError, renderLogin } from "./page.js";
@@ -286,19 +287,19 @@ export async function buildApp(opts: { everyRoute?: boolean; onRoute?: (method: 
     }
     request.principal = who.principal;
     request.sessionId = who.sessionId;
-    // Record-level: someone limited to some channels can't open another channel's video by its id.
-    const recordId = /^\/r\/(\d+)(\/|$)/.exec(path)?.[1];
-    if (recordId && who.principal.channels !== null && hasDatabase) {
-      const { rows } = await pool.query("SELECT channel FROM records WHERE id = $1", [Number(recordId)]);
-      if (rows[0] && !canSeeChannel(who.principal, rows[0].channel ?? null)) {
-        console.warn(`[auth] refused record ${recordId} (channel) for account ${who.principal.accountId}`);
-        return reply.code(403).type("text/html").send(renderError(403, "That video is on a channel you don't have access to.", homeFor(who.principal)));
-      }
-    }
     if (!allowed(who.principal, request.method, path)) {
       console.warn(`[auth] refused ${request.method} ${path} for account ${who.principal.accountId ?? "owner"} (${who.principal.role})`);
       if (wantsJson(request)) return reply.code(403).send({ ok: false, error: "You don't have access to this." });
       return reply.code(403).type("text/html").send(renderError(403, "You don't have access to this page. Ask the owner if you need it.", homeFor(who.principal)));
+    }
+    // Data scope (auth/scope.ts): a channel-limited account only reaches scope-aware routes, and only its channels' entities.
+    if (who.principal.channels !== null) {
+      const why = hasDatabase ? await scopeRefusal(pool, who.principal, request.method, path) : "No database.";
+      if (why) {
+        console.warn(`[auth] refused ${request.method} ${path} (channel scope) for account ${who.principal.accountId}`);
+        if (wantsJson(request)) return reply.code(403).send({ ok: false, error: why });
+        return reply.code(403).type("text/html").send(renderError(403, why, homeFor(who.principal)));
+      }
     }
   });
   // The rest of the request runs as that person, for the audit trail.

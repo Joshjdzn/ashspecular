@@ -25,10 +25,10 @@ export function registerProductionControl(app: FastifyInstance): void {
       column: BOARD_COLUMNS.some((c) => c.id === q.column) ? String(q.column) : "",
     };
     const [list, view] = hasDatabase
-      ? await Promise.all([loadLifecycle({ from, to, channel: f.channel || undefined, category: f.category || undefined, assignee: f.assignee || undefined, channels: request.principal?.channels ?? null }), f.view === "coverage" ? productionView() : Promise.resolve(null)])
+      ? await Promise.all([loadLifecycle({ from, to, channel: f.channel || undefined, category: f.category || undefined, assignee: f.assignee || undefined, channels: request.principal?.channels ?? null }), f.view === "coverage" && request.principal?.channels == null ? productionView() : Promise.resolve(null)])
       : [[], null];
     const channels = (view?.plan.channels ?? []).filter((c) => !request.principal?.channels || request.principal.channels.includes(c.channel));
-    return reply.type("text/html").send(renderControl(await shell("control"), list, f, channels));
+    return reply.type("text/html").send(renderControl(await shell("control"), list, { ...f, only: request.principal?.channels ?? null }, channels));
   });
 
   app.get<{ Params: { id: string }; Querystring: { saved?: string } }>("/production/video/:id", async (request, reply) => {

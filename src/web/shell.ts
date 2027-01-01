@@ -8,6 +8,7 @@
  * channel's pace for ten); forgetGaps() and forgetPaces() drop them when
  * something they depend on changes.
  */
+import { currentPrincipal } from "../auth/permissions.js";
 import { reviewCount } from "../db/publications.js";
 import { jobStatuses } from "../jobs/runner.js";
 import { AsyncLocalStorage } from "node:async_hooks";
@@ -134,6 +135,11 @@ export async function loadWork(now = new Date(), day?: { today: string; since: D
 }
 
 export async function shell(active: string): Promise<Shell> {
+  // A channel-limited account never gets the studio-wide counts, gaps or work (S02-F01): they aren't computed for it.
+  const p = currentPrincipal();
+  if (p && p.channels !== null) {
+    return { active, gaps: [], pausedChannels: {}, counts: {} as Shell["counts"], nav: {} as Shell["nav"], lastIntake: null, removed: 0, paused: 0, daysOff: [], railHide: cookieList("rail_hide"), scripts: false };
+  }
   await refreshScriptIndex().catch((err) => console.error("[scripts] index failed:", err));
   const work = hasDatabase ? await loadWork().catch((err) => (console.error("[my day] couldn't load the work for the sidebar:", err), null)) : null;
   const [counts, reviews, grouped, at, month, removed, batchesOpen, behind, paused, daysOff, gaps, chPaused] = await Promise.all([

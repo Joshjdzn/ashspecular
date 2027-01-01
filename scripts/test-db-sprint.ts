@@ -32,6 +32,8 @@ export async function sprintDbTests(ctx: Ctx): Promise<void> {
   await ecosystemBridge(ctx);
   await peopleShortsPolicies(ctx);
   await longFormLifecycle(ctx);
+  const { s02DbTests } = await import("./test-db-s02.js");
+  await s02DbTests(ctx);
 }
 
 async function releaseSafety({ t, pool }: Ctx): Promise<void> {

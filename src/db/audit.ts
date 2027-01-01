@@ -123,7 +123,7 @@ export async function listAudit(f: AuditFilter = {}): Promise<AuditRow[]> {
   }
   const limit = Math.max(1, Math.min(200, f.limit ?? 50));
   const { rows } = await pool.query(
-    `SELECT a.*, (SELECT r.id FROM audit_events r WHERE r.reverses_id = a.id ORDER BY r.id LIMIT 1) AS reversed_by
+    `SELECT a.*, (SELECT r.id FROM audit_events r WHERE r.reverses_id = a.id AND r.result = 'ok' ORDER BY r.id LIMIT 1) AS reversed_by
        FROM audit_events a ${where.length ? `WHERE ${where.join(" AND ")}` : ""} ORDER BY a.id DESC LIMIT ${limit}`,
     args,
   );

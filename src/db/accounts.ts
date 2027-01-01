@@ -28,6 +28,8 @@ export interface Account {
   grants: string[];
   denies: string[];
   channels: string[] | null;
+  /** Departments (categories) whose channels are added to the scope. */
+  departments: string[] | null;
   status: "pending" | "active" | "suspended" | "deactivated";
   isOwner: boolean;
   personId: number | null;
@@ -39,12 +41,12 @@ export interface Account {
 
 const toAccount = (r: Record<string, unknown>): Account => ({
   id: Number(r.id), email: (r.email as string | null) ?? null, displayName: String(r.display_name), role: String(r.role),
-  grants: (r.grants as string[]) ?? [], denies: (r.denies as string[]) ?? [], channels: (r.channels as string[] | null) ?? null,
+  grants: (r.grants as string[]) ?? [], denies: (r.denies as string[]) ?? [], channels: (r.channels as string[] | null) ?? null, departments: (r.departments as string[] | null) ?? null,
   status: r.status as Account["status"], isOwner: Boolean(r.is_owner), personId: r.person_id === null ? null : Number(r.person_id),
   hasPassword: Boolean(r.password_hash), lastLoginAt: (r.last_login_at as Date | null) ?? null, createdAt: r.created_at as Date, lockedUntil: (r.locked_until as Date | null) ?? null,
 });
 
-export const principalOf = (a: Account): Principal => principalFor({ id: a.id, displayName: a.displayName, role: a.role, isOwner: a.isOwner, grants: a.grants, denies: a.denies, channels: a.channels, personId: a.personId });
+export const principalOf = (a: Account): Principal => principalFor({ id: a.id, displayName: a.displayName, role: a.role, isOwner: a.isOwner, grants: a.grants, denies: a.denies, channels: a.channels, departments: a.departments, personId: a.personId });
 
 export function passwordProblem(pw: string): string | null {
   if (pw.length < MIN_PASSWORD) return `Use at least ${MIN_PASSWORD} characters.`;
@@ -171,6 +173,7 @@ export interface AccountChange {
   grants?: string[];
   denies?: string[];
   channels?: string[] | null;
+  departments?: string[] | null;
   status?: Account["status"];
   personId?: number | null;
 }
@@ -180,16 +183,16 @@ export async function updateAccount(id: number, change: AccountChange): Promise<
     const { rows } = await c.query("SELECT * FROM accounts WHERE id = $1 FOR UPDATE", [id]);
     if (!rows[0]) return null;
     const before = toAccount(rows[0]);
-    if (before.isOwner && (change.role || change.status || change.grants || change.denies || change.channels !== undefined)) throw new Error("The owner account's access can't be changed or suspended.");
+    if (before.isOwner && (change.role || change.status || change.grants || change.denies || change.channels !== undefined || change.departments !== undefined)) throw new Error("The owner account's access can't be changed or suspended.");
     if (change.role && !roleOf(change.role)) throw new Error("Unknown role.");
     const grants = change.grants?.filter((g) => !OWNER_ONLY.has(g as never));
     const next = { ...before, ...change, ...(grants ? { grants } : {}) };
     await c.query(
-      "UPDATE accounts SET display_name = $2, email = $3, role = $4, grants = $5, denies = $6, channels = $7, status = $8, person_id = $9 WHERE id = $1",
-      [id, next.displayName.slice(0, 120), next.email ? next.email.trim().toLowerCase().slice(0, 200) : null, next.role, next.grants, next.denies, next.channels, next.status, next.personId],
+      "UPDATE accounts SET display_name = $2, email = $3, role = $4, grants = $5, denies = $6, channels = $7, status = $8, person_id = $9, departments = $10 WHERE id = $1",
+      [id, next.displayName.slice(0, 120), next.email ? next.email.trim().toLowerCase().slice(0, 200) : null, next.role, next.grants, next.denies, next.channels, next.status, next.personId, next.departments],
     );
     if (change.status && change.status !== "active") await c.query("UPDATE sessions SET revoked_at = now() WHERE account_id = $1 AND revoked_at IS NULL", [id]);
-    const pick = (a: Account) => ({ displayName: a.displayName, email: a.email, role: a.role, grants: a.grants, denies: a.denies, channels: a.channels, status: a.status, personId: a.personId });
+    const pick = (a: Account) => ({ displayName: a.displayName, email: a.email, role: a.role, grants: a.grants, denies: a.denies, channels: a.channels, departments: a.departments, status: a.status, personId: a.personId });
     await audit({ action: "account.updated", entityType: "account", entityId: id, before: pick(before), after: pick(next as Account) }, c);
     return next as Account;
   });
@@ -197,14 +200,14 @@ export async function updateAccount(id: number, change: AccountChange): Promise<
 
 // ── invitations and resets ─────────────────────────────────────────────────
 
-export async function createInvitation(input: { email: string | null; displayName: string; role: string; channels: string[] | null; personId: number | null; createdBy: number | null }): Promise<string> {
+export async function createInvitation(input: { email: string | null; displayName: string; role: string; channels: string[] | null; departments?: string[] | null; personId: number | null; createdBy: number | null }): Promise<string> {
   if (!roleOf(input.role) || input.role === "owner") throw new Error("Choose a role other than owner.");
   const token = newToken();
   await inTransaction(async (c) => {
     const { rows } = await c.query(
-      `INSERT INTO invitations (token_hash, email, display_name, role, channels, person_id, created_by, expires_at)
-       VALUES ($1, $2, $3, $4, $5, $6, $7, now() + make_interval(days => $8)) RETURNING id`,
-      [tokenHash(token), input.email?.trim().toLowerCase().slice(0, 200) || null, input.displayName.slice(0, 120), input.role, input.channels, input.personId, input.createdBy, INVITE_DAYS],
+      `INSERT INTO invitations (token_hash, email, display_name, role, channels, person_id, created_by, expires_at, departments)
+       VALUES ($1, $2, $3, $4, $5, $6, $7, now() + make_interval(days => $8), $9) RETURNING id`,
+      [tokenHash(token), input.email?.trim().toLowerCase().slice(0, 200) || null, input.displayName.slice(0, 120), input.role, input.channels, input.personId, input.createdBy, INVITE_DAYS, input.departments ?? null],
     );
     await audit({ action: "invitation.created", entityType: "invitation", entityId: Number(rows[0].id), after: { role: input.role, email: input.email ? "set" : null, channels: input.channels } }, c);
   });
@@ -226,9 +229,9 @@ export async function acceptInvitation(token: string, input: { email: string; di
     const { rows: full } = await c.query("SELECT * FROM invitations WHERE id = $1 AND accepted_at IS NULL FOR UPDATE", [inv.id]);
     if (!full[0]) return null;
     const { rows } = await c.query(
-      `INSERT INTO accounts (email, display_name, role, channels, status, person_id, password_hash, password_salt, password_changed_at, created_by)
-       VALUES ($1, $2, $3, $4, 'pending', $5, $6, $7, now(), $8) RETURNING *`,
-      [(inv.email ?? input.email).trim().toLowerCase().slice(0, 200), input.displayName.slice(0, 120) || inv.displayName, inv.role, full[0].channels, full[0].person_id, hash, salt, full[0].created_by],
+      `INSERT INTO accounts (email, display_name, role, channels, status, person_id, password_hash, password_salt, password_changed_at, created_by, departments)
+       VALUES ($1, $2, $3, $4, 'pending', $5, $6, $7, now(), $8, $9) RETURNING *`,
+      [(inv.email ?? input.email).trim().toLowerCase().slice(0, 200), input.displayName.slice(0, 120) || inv.displayName, inv.role, full[0].channels, full[0].person_id, hash, salt, full[0].created_by, full[0].departments ?? null],
     );
     await c.query("UPDATE invitations SET accepted_at = now(), account_id = $2 WHERE id = $1", [inv.id, rows[0].id]);
     await audit({ action: "invitation.accepted", entityType: "account", entityId: Number(rows[0].id), after: { role: inv.role, status: "pending" }, actor: { type: "human", id: Number(rows[0].id), label: input.displayName.slice(0, 60) } }, c);

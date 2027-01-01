@@ -16,6 +16,7 @@
  * carried by category so a glance tells you which side of the business a row
  * belongs to.
  */
+import { scopedRoute } from "../auth/scope.js";
 import { BEHAVIOUR_SCRIPT, SCRIPT_OPEN } from "./csp.js";
 import { CATEGORIES, CHANNELS, channelInk } from "../catalog.js";
 import { CSS } from "./styles.js";
@@ -238,7 +239,7 @@ export const NAV: Array<{ id: string; label: string; items: NavItem[] }> = [
 /** The destinations this person may open, for the menu and the command palette. */
 export function navFor(s: Shell, p: Principal | null): Array<{ group: string; item: NavItem }> {
   const off = new Set(s.railHide ?? []);
-  return NAV.flatMap((g) => g.items.filter((i) => !off.has(i.key) && (!i.when || i.when(s)) && (p ? p.permissions.has(i.perm) : true)).map((item) => ({ group: g.label, item })));
+  return NAV.flatMap((g) => g.items.filter((i) => !off.has(i.key) && (!i.when || i.when(s)) && (p ? p.permissions.has(i.perm) && (p.channels === null || scopedRoute("GET", i.href.split("?")[0]!) !== null) : true)).map((item) => ({ group: g.label, item })));
 }
 
 const MOB_ICONS: Record<string, string> = {
@@ -296,7 +297,7 @@ function sidebar(s: Shell): string {
   <nav class="mobbar" aria-label="Quick navigation">
     <a href="${home?.item.href ?? "/"}"${s.active === home?.item.key ? ' aria-current="page"' : ""}>${MOB_ICONS.home}<span>Home</span></a>
     ${studio ? `<a href="/production/control"${s.active === "control" ? ' aria-current="page"' : ""}>${MOB_ICONS.prod}<span>Production</span></a>
-    <a href="/calendar"${s.active === "calendar" ? ' aria-current="page"' : ""}>${MOB_ICONS.cal}<span>Calendar</span></a>
+    ${!p || p.channels === null ? `<a href="/calendar"${s.active === "calendar" ? ' aria-current="page"' : ""}>${MOB_ICONS.cal}<span>Calendar</span></a>` : ""}
     <button type="button" data-action="palette">${MOB_ICONS.search}<span>Search</span></button>` : ""}
     <button type="button" data-action="open-nav" aria-controls="rail">${MOB_ICONS.menu}<span>Menu</span></button>
   </nav>

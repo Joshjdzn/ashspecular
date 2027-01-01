@@ -14,6 +14,7 @@
  */
 
 import { currentContext } from "../context.js";
+import { expandScope } from "./scope.js";
 
 export const PERMISSIONS = [
   "production.view", "production.edit", "production.schedule", "publications.review",
@@ -63,18 +64,18 @@ export interface Principal {
   isOwner: boolean;
   role: string;
   permissions: Set<Permission>;
-  /** Production channels this person may see; null = all. */
+  /** Production channels this person may see: null = all, [] = none (S02-F03). */
   channels: string[] | null;
   /** The people.id this account is, for "my assignments". */
   personId: number | null;
 }
 
-export function principalFor(a: { id: number | null; displayName: string; role: string; isOwner: boolean; grants: string[]; denies: string[]; channels: string[] | null; personId: number | null }): Principal {
+export function principalFor(a: { id: number | null; displayName: string; role: string; isOwner: boolean; grants: string[]; denies: string[]; channels: string[] | null; departments?: string[] | null; personId: number | null }): Principal {
   if (a.isOwner) return { accountId: a.id, label: a.displayName, isOwner: true, role: "owner", permissions: new Set(PERMISSIONS), channels: null, personId: a.personId };
   const base = new Set<Permission>(roleOf(a.role)?.permissions ?? []);
   for (const g of a.grants) if ((PERMISSIONS as readonly string[]).includes(g) && !OWNER_ONLY.has(g as Permission)) base.add(g as Permission);
   for (const d of a.denies) base.delete(d as Permission);
-  return { accountId: a.id, label: a.displayName, isOwner: false, role: a.role, permissions: base, channels: a.channels && a.channels.length ? a.channels : null, personId: a.personId };
+  return { accountId: a.id, label: a.displayName, isOwner: false, role: a.role, permissions: base, channels: expandScope(a.channels, a.departments ?? null), personId: a.personId };
 }
 
 /** Never granted to anyone but the owner, whatever the role or grants. */
@@ -138,7 +139,8 @@ export function allowed(p: Principal, method: string, path: string): boolean {
 
 /** Where a person lands after signing in: their first permitted place. */
 export function homeFor(p: Principal): string {
-  if (p.permissions.has("production.view")) return "/";
+  // A channel-limited account can't open the studio-wide dashboard: Production Control is filtered to its channels.
+  if (p.permissions.has("production.view")) return p.channels === null ? "/" : "/production/control";
   if (p.permissions.has("finance.view")) return "/finance";
   if (p.permissions.has("assignments.own")) return "/me";
   return "/account";
