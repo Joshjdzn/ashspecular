@@ -1054,14 +1054,15 @@ export function renderLogin(error = "", note = "", next = ""): string {
 }
 
 /** A page that failed or isn't there, said plainly with the way back. Nothing internal is shown. */
-export function renderError(status: number, message = ""): string {
+/** `home`: where the way-back link goes (the person's own first page; a contractor can't open the dashboard). */
+export function renderError(status: number, message = "", home?: string): string {
   const missing = status === 404;
   return layout(
     missing ? "Not found" : "Something went wrong",
     null,
     `<div class="empty" style="padding:40px 22px;line-height:1.7">
       <strong style="color:var(--text)">${missing ? "That page isn't here." : message ? esc(message) : "Something went wrong on the board."}</strong><br>
-      ${missing || message ? "" : "It's been logged. Try again, or "}<a href="/">Back to the dashboard</a>
+      ${missing || message ? "" : "It's been logged. Try again, or "}${(() => { const p = currentPrincipal(); home ??= p ? homeFor(p) : "/"; return `<a href="${esc(home)}">${home === "/" ? "Back to the dashboard" : home === "/me" ? "Back to your assignments" : "Back to the board"}</a>`; })()}
     </div>`,
   );
 }

@@ -292,13 +292,13 @@ export async function buildApp(opts: { everyRoute?: boolean; onRoute?: (method: 
       const { rows } = await pool.query("SELECT channel FROM records WHERE id = $1", [Number(recordId)]);
       if (rows[0] && !canSeeChannel(who.principal, rows[0].channel ?? null)) {
         console.warn(`[auth] refused record ${recordId} (channel) for account ${who.principal.accountId}`);
-        return reply.code(403).type("text/html").send(renderError(403, "That video is on a channel you don't have access to."));
+        return reply.code(403).type("text/html").send(renderError(403, "That video is on a channel you don't have access to.", homeFor(who.principal)));
       }
     }
     if (!allowed(who.principal, request.method, path)) {
       console.warn(`[auth] refused ${request.method} ${path} for account ${who.principal.accountId ?? "owner"} (${who.principal.role})`);
       if (wantsJson(request)) return reply.code(403).send({ ok: false, error: "You don't have access to this." });
-      return reply.code(403).type("text/html").send(renderError(403, "You don't have access to this page. Ask the owner if you need it."));
+      return reply.code(403).type("text/html").send(renderError(403, "You don't have access to this page. Ask the owner if you need it.", homeFor(who.principal)));
     }
   });
   // The rest of the request runs as that person, for the audit trail.

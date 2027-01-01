@@ -280,6 +280,8 @@ async function accountsAndPermissions({ t, pool, app, routes, fill }: Ctx): Prom
     if (r.statusCode !== 403) contractorOpen.push(u);
   }
   t("…across every GET route on the board, a contractor reaches only /me and /account", contractorOpen.sort(), ["/account", "/me"]);
+  const refused = await get("/finance", conC);
+  t("…and the refusal's way back goes to their own assignments, not the dashboard", [refused.statusCode, refused.body.includes('href="/me">Back to your assignments')], [403, true]);
   // The production manager: production yes, finance and security no.
   const mgr = await Promise.all(["/queue", "/finance", "/settings/security", "/settings", "/publications"].map((u) => get(u, mgrC)));
   t("a production manager opens production pages but not finance, settings or security", mgr.map((r) => r.statusCode), [200, 403, 403, 403, 200]);
