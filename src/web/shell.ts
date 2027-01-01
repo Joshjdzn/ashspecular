@@ -8,6 +8,8 @@
  * channel's pace for ten); forgetGaps() and forgetPaces() drop them when
  * something they depend on changes.
  */
+import { reviewCount } from "../db/publications.js";
+import { jobStatuses } from "../jobs/runner.js";
 import { AsyncLocalStorage } from "node:async_hooks";
 import { CHANNELS, isLongFormRecurring } from "../catalog.js";
 import { type CalendarMode, type GapNotice, type Notice, type StoredRecord, calendarRange, categoryCounts, channelAirDays, doneToday, getRecord as getRecordById, lastIntake, listDaysOff, listNotices, listReviews, openBatchCount, openByCategory, openWork, pausedCount, removedCount, revisionKeys } from "../db/records.js";
@@ -171,6 +173,8 @@ export async function shell(active: string): Promise<Shell> {
       // Competitor alerts from the last week not seen yet.
       competitors: hasDatabase ? (await unseenAlerts().catch(() => 0)) || undefined : undefined,
       tasksUrgent: work ? work.tasks.filter((t) => t.priority === "urgent" || (t.due && t.due.getTime() < Date.now())).length : undefined,
+      publications: hasDatabase ? (await reviewCount().catch(() => 0)) || undefined : undefined,
+      jobFailures: hasDatabase ? (await jobStatuses().catch(() => [])).filter((j) => j.failures >= j.alertAfter).length || undefined : undefined,
     },
     lastIntake: at,
     removed,

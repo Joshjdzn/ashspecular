@@ -35,6 +35,7 @@ import { formText, localPath, originIsThisBoard, wantsJson } from "./http.js";
 import { SESSION_COOKIE, createSession, ensureOwner, principalOf, revokeSession, sessionAccount, signInWithPassword } from "../db/accounts.js";
 import { allowed, canSeeChannel, homeFor, principalFor, type Principal } from "../auth/permissions.js";
 import { actingAs } from "../context.js";
+import { randomUUID } from "node:crypto";
 import { renderError, renderLogin } from "./page.js";
 import { applyNonce, newNonce, policy } from "./csp.js";
 import { RELEASES } from "./changelog.js";
@@ -64,6 +65,9 @@ import { registerNarration } from "./routes/narration.js";
 import { registerProduction } from "./routes/production.js";
 import { registerPublications } from "./routes/publications.js";
 import { registerSecurity } from "./routes/security.js";
+import { registerExecutive } from "./routes/executive.js";
+import { registerOperations } from "./routes/operations.js";
+import { registerProductionControl } from "./routes/productioncontrol.js";
 import { startNarrationJobs } from "../jobs/narration.js";
 import { scheduleJob } from "../jobs/runner.js";
 import { dueBillsPreview, postDueBills } from "../db/finance.js";
@@ -295,7 +299,7 @@ export async function buildApp(opts: { everyRoute?: boolean; onRoute?: (method: 
   app.addHook("onRequest", (request, _reply, done) => {
     const p = request.principal;
     if (!p) return done();
-    actingAs({ type: "human", id: p.accountId, label: p.label }, `web ${request.method} ${request.url.split("?")[0]}`, done);
+    actingAs({ type: "human", id: p.accountId, label: p.label }, `web ${request.method} ${request.url.split("?")[0]}`, done, randomUUID(), p);
   });
 
   app.get("/healthz", async () => ({ ok: true }));
@@ -324,6 +328,9 @@ export async function buildApp(opts: { everyRoute?: boolean; onRoute?: (method: 
     registerNarration(app);
     registerProduction(app);
     registerPublications(app);
+    registerExecutive(app);
+    registerOperations(app);
+    registerProductionControl(app);
   }
 
   app.get<{ Querystring: { out?: string; next?: string } }>("/login", async (request, reply) =>

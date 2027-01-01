@@ -20,6 +20,8 @@ export interface ActingContext {
   actor: Actor;
   correlationId: string;
   source: string;
+  /** The signed-in person's permissions (auth/permissions.ts Principal), for pages that adapt to them. */
+  principal?: unknown;
 }
 
 const store = new AsyncLocalStorage<ActingContext>();
@@ -30,8 +32,8 @@ export function currentContext(): ActingContext {
   return store.getStore() ?? { actor: SYSTEM, correlationId: "", source: "" };
 }
 
-export function actingAs<T>(actor: Actor, source: string, work: () => T, correlationId: string = randomUUID()): T {
-  return store.run({ actor, source, correlationId }, work);
+export function actingAs<T>(actor: Actor, source: string, work: () => T, correlationId: string = randomUUID(), principal?: unknown): T {
+  return store.run({ actor, source, correlationId, principal }, work);
 }
 
 /** For hooks that can't wrap the rest of the request in a callback. */

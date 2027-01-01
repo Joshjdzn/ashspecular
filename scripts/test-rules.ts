@@ -1101,7 +1101,7 @@ t("the dashboard's scripts still compile", [...offDash.matchAll(/<script[^>]*>([
 
 // ── settings ──────────────────────────────────────────────────────────────
 section("Settings — hide anything on the sidebar");
-const railOf = (html: string) => html.slice(html.indexOf("<aside>"), html.indexOf("</aside>"));
+const railOf = (html: string) => html.slice(html.indexOf("<aside"), html.indexOf("</aside>"));
 const slim = railOf(renderList({ ...shellFix, removed: 2, paused: 1, railHide: ["queue", "cat-gaming", "live", "search", "removed"] }, "Queue", "", []));
 t("a switched-off page leaves the sidebar", slim.includes('href="/queue"'), false);
 t("…a category too", [slim.includes("/category/gaming"), slim.includes("/category/stories")], [false, true]);
@@ -3382,6 +3382,22 @@ section("One voiceover status model (F13)");
   t("a submitted VO is not an approved deliverable", [voApproved("submitted"), voApproved("approved"), voApproved("owner-recorded")], [false, true, true]);
   t("editor assignment: the current rule lets a submitted VO go to an editor; a channel on the 'approved' policy waits", [readyForEditing("submitted"), readyForEditing("submitted", "approved"), readyForEditing("revisions"), readyForEditing("owner-recorded", "approved")], [true, false, false, true]);
   t("the SQL rule says the same, and refuses an unsafe alias", [readyForEditingSql("r"), readyForEditingSql("r", "approved"), (() => { try { readyForEditingSql("r; drop"); return "ran"; } catch { return "refused"; } })()], ["(r.status = 'done' OR vo_state(r.id) IN ('submitted', 'approved'))", "(r.status = 'done' OR vo_state(r.id) IN ('approved'))", "refused"]);
+}
+
+
+section("Production lifecycle — honest history (no fabricated stages)");
+{
+  const { lifecycle, columnOf } = await import("../src/web/lifecycle.js");
+  const base = { status: "open", voOwner: "owner", voState: null, hasScript: false, noScript: false, editor: null, uploaded: false, postedVideoId: null, verified: false, tracked: [] };
+  const old = lifecycle({ ...base, status: "done", uploaded: true, verified: true, editor: "Echo", hasScript: true });
+  const st = (v: typeof old, id: string) => { const m = v.find((x) => x.def.id === id)!; return `${m.state}/${m.provenance}`; };
+  t("an old published video: published and verified are known, the edit assignment is known, earlier steps inferred", [st(old, "published"), st(old, "publication_verified"), st(old, "edit_assigned"), st(old, "script_approved")], ["done/known", "done/known", "done/known", "done/inferred"]);
+  t("…steps never tracked and not implied stay 'not tracked' (thumbnail delivered isn't claimed)", [st(old, "thumb_delivered"), st(old, "completed")], ["not-tracked/unknown", "not-tracked/unknown"]);
+  const fresh = lifecycle({ ...base, voOwner: "narrator", voState: "submitted", hasScript: true });
+  t("a narrator's submitted VO: assigned and submitted known, review active, approval not done", [st(fresh, "vo_submitted"), st(fresh, "vo_review"), st(fresh, "vo_approved")], ["done/known", "active/known", "not-tracked/unknown"]);
+  const tracked = lifecycle({ ...base, hasScript: true, tracked: [{ milestone: "thumb_assigned", state: "active", assignee: "Tina", dueAt: null, doneAt: null }, { milestone: "edit_in_progress", state: "active", assignee: null, dueAt: null, doneAt: null }] });
+  t("parallel work: a thumbnail can be active while the edit is, and each says what it waits on", [st(tracked, "thumb_assigned"), tracked.find((v) => v.def.id === "edit_in_progress")!.waitingOn], ["active/tracked", ["edit_assigned"]]);
+  t("board columns follow the lifecycle", [columnOf(old, { uploaded: true, hasScript: true, noScript: false }), columnOf(fresh, { uploaded: false, hasScript: true, noScript: false }), columnOf(lifecycle({ ...base, noScript: true }), { uploaded: false, hasScript: false, noScript: true })], ["published", "voiceover", "needs-script"]);
 }
 
 section("Release safety — migrations, environments, the start policy");

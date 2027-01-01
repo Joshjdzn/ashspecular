@@ -13,6 +13,8 @@
  * the check runs in the request hook, before the handler.
  */
 
+import { currentContext } from "../context.js";
+
 export const PERMISSIONS = [
   "production.view", "production.edit", "production.schedule", "publications.review",
   "narration.manage", "uploads.view", "analytics.view", "storylab.use", "ideas.use", "competitors.view",
@@ -140,4 +142,9 @@ export function homeFor(p: Principal): string {
   if (p.permissions.has("finance.view")) return "/finance";
   if (p.permissions.has("assignments.own")) return "/me";
   return "/account";
+}
+
+/** The signed-in person for the current request, if any (set by the server's request hook). */
+export function currentPrincipal(): Principal | null {
+  return (currentContext().principal as Principal | undefined) ?? null;
 }

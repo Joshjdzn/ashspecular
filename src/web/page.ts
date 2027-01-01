@@ -27,7 +27,9 @@ import type { Release } from "./changelog.js";
 import type { StoredScript } from "../db/scripts.js";
 import { corpus, learnsFrom, splitScript } from "./stories/corpus.js";
 import { dayOf } from "./cadence.js";
-import { esc, safeHref, safeUrl } from "./html.js";
+import { esc, jsonForScript, safeHref, safeUrl } from "./html.js";
+import { currentPrincipal, homeFor, type Permission, type Principal } from "../auth/permissions.js";
+import { cookieNames } from "./navprefs.js";
 import { everyFor } from "./targets.js";
 import { scriptFor } from "./scriptindex.js";
 import { VO_STATE_LABEL } from "../narration/rules.js";
@@ -57,7 +59,7 @@ export interface Shell {
   /** Channels with production paused, and the day each was paused (YYYY-MM-DD). */
   pausedChannels?: Record<string, string>;
   counts: Record<string, number>;
-  nav: { reviews: number; queue: number; recurring: number; calendar: number; behind?: number | null; vo?: number; narration?: number; forgotten?: number; tasks?: number; tasksUrgent?: number; financeAlerts?: number; ideas?: number; competitors?: number };
+  nav: { reviews: number; queue: number; recurring: number; calendar: number; behind?: number | null; vo?: number; narration?: number; forgotten?: number; tasks?: number; tasksUrgent?: number; financeAlerts?: number; ideas?: number; competitors?: number; publications?: number; jobFailures?: number };
   lastIntake: Date | null;
   /** How many records are removed; the rail links to them when there are any. */
   removed?: number;
@@ -167,102 +169,136 @@ export const RAIL_ITEMS: Array<{ key: string; label: string; group: "Pages" | "C
 
 const GEAR_ICON = `<svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="10" cy="10" r="2.6"/><path d="M10 2.6v2M10 15.4v2M17.4 10h-2M4.6 10h-2M15.2 4.8l-1.4 1.4M6.2 13.8l-1.4 1.4M15.2 15.2l-1.4-1.4M6.2 6.2 4.8 4.8"/></svg>`;
 
+/** One destination in the workspaces navigation. */
+interface NavItem {
+  key: string;
+  label: string;
+  href: string;
+  perm: Permission;
+  badge?: (s: Shell) => string;
+  /** Shown only when this is true (e.g. Scripts when the scriptwriter's board is set). */
+  when?: (s: Shell) => boolean;
+}
+
+const count = (n: number | null | undefined) => (n === null || n === undefined ? "" : `<span class="n">${n}</span>`);
+const flag = (n: number | undefined, title: string) => (n ? `<span class="sideflag" title="${esc(title)}">${n}</span>` : "");
+
+/**
+ * The workspaces: every existing page, grouped by what it's for. Only pages
+ * that exist are listed (no empty promises), each only to people whose
+ * permissions open it — the server refuses the rest anyway (auth/permissions.ts).
+ */
+export const NAV: Array<{ id: string; label: string; items: NavItem[] }> = [
+  { id: "command", label: "Command Centre", items: [
+    { key: "executive", label: "Executive Overview", href: "/executive", perm: "production.view" },
+    { key: "myday", label: "My Day", href: "/my-day", perm: "production.view" },
+    { key: "dashboard", label: "Dashboard", href: "/", perm: "production.view" },
+    { key: "me", label: "My assignments", href: "/me", perm: "assignments.own" },
+  ] },
+  { id: "production", label: "Production", items: [
+    { key: "control", label: "Production Control", href: "/production/control", perm: "production.view" },
+    { key: "calendar", label: "Calendar", href: "/calendar", perm: "production.view", badge: (s) => `${s.gaps?.length ? `<span class="gapbadge" title="${s.gaps.length} expected upload${s.gaps.length === 1 ? "" : "s"} in the next 8 days with nothing assigned">${s.gaps.length}</span>` : ""}${count(s.nav.calendar)}` },
+    { key: "queue", label: "Queue", href: "/queue", perm: "production.view", badge: (s) => count(s.nav.queue) },
+    { key: "vo", label: "VO Queue", href: "/vo", perm: "production.view", badge: (s) => count(s.nav.vo ?? null) },
+    { key: "narration", label: "Narration", href: "/narration", perm: "narration.manage", badge: (s) => flag(s.nav.narration, `${s.nav.narration} narration thing(s) need you`) },
+    { key: "reviews", label: "Revisions", href: "/revisions", perm: "revisions.use", badge: (s) => count(s.nav.reviews) },
+    { key: "recurring", label: "Recurring", href: "/recurring", perm: "production.view", badge: (s) => count(s.nav.recurring) },
+    { key: "scripts", label: "Scripts", href: "/scripts", perm: "scripts.use", when: (s) => Boolean(s.scripts) },
+    { key: "publications", label: "Publications", href: "/publications", perm: "publications.review", badge: (s) => flag(s.nav.publications, `${s.nav.publications} upload match(es) to review`) },
+    { key: "tasks", label: "Tasks", href: "/tasks", perm: "tasks.use", badge: (s) => `${flag(s.nav.tasksUrgent, `${s.nav.tasksUrgent} urgent or late`)}${count(s.nav.tasks || null)}` },
+    { key: "forgotten", label: "Forgotten", href: "/forgotten", perm: "production.view", badge: (s) => flag(s.nav.forgotten, `${s.nav.forgotten} slipping through the cracks`) },
+  ] },
+  { id: "intelligence", label: "Intelligence", items: [
+    { key: "uploads", label: "Uploads", href: "/uploads", perm: "uploads.view", badge: (s) => count(s.nav.behind ?? null) },
+    { key: "network", label: "Network Overview", href: "/network", perm: "analytics.view" },
+    { key: "storylab", label: "Story Lab", href: "/story-lab", perm: "storylab.use" },
+    { key: "ideas", label: "Idea Feed", href: "/ideas", perm: "ideas.use", badge: (s) => count(s.nav.ideas ?? null) },
+    { key: "competitors", label: "Competitors", href: "/competitors", perm: "competitors.view", badge: (s) => count(s.nav.competitors ?? null) },
+  ] },
+  { id: "people", label: "People", items: [
+    { key: "people", label: "Team & workload", href: "/people", perm: "people.view" },
+  ] },
+  { id: "finance", label: "Finance", items: [
+    { key: "finance", label: "Finance", href: "/finance", perm: "finance.view", badge: (s) => flag(s.nav.financeAlerts, `${s.nav.financeAlerts} sustainability alert(s)`) },
+  ] },
+  { id: "operations", label: "Operations", items: [
+    { key: "automation", label: "Automation Centre", href: "/automation", perm: "automation.manage", badge: (s) => flag(s.nav.jobFailures, `${s.nav.jobFailures} automation(s) failing`) },
+    { key: "integrations", label: "Integrations", href: "/integrations", perm: "integrations.manage" },
+    { key: "audit", label: "Audit history", href: "/audit", perm: "audit.view" },
+  ] },
+];
+
+/** The destinations this person may open, for the menu and the command palette. */
+export function navFor(s: Shell, p: Principal | null): Array<{ group: string; item: NavItem }> {
+  const off = new Set(s.railHide ?? []);
+  return NAV.flatMap((g) => g.items.filter((i) => !off.has(i.key) && (!i.when || i.when(s)) && (p ? p.permissions.has(i.perm) : true)).map((item) => ({ group: g.label, item })));
+}
+
+const MOB_ICONS: Record<string, string> = {
+  home: `<svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 9.5 10 4l7 5.5V16a1 1 0 0 1-1 1h-3.5v-4.5h-5V17H4a1 1 0 0 1-1-1z"/></svg>`,
+  prod: `<svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" aria-hidden="true"><path d="M4 5h12M4 10h8M4 15h10"/></svg>`,
+  cal: `<svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" aria-hidden="true"><rect x="3" y="4.5" width="14" height="12" rx="2.5"/><path d="M3 8.5h14M7 3v3M13 3v3"/></svg>`,
+  search: `<svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" aria-hidden="true"><circle cx="9" cy="9" r="5"/><path d="m13 13 4 4"/></svg>`,
+  menu: `<svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" aria-hidden="true"><path d="M3.5 6h13M3.5 10h13M3.5 14h13"/></svg>`,
+};
+
 function sidebar(s: Shell): string {
   const off = new Set(s.railHide ?? []);
-  const item = (href: string, label: string, n: number | null, key: string) =>
-    off.has(key)
-      ? ""
-      : `<a class="${s.active === key ? "on" : ""}" href="${href}">${esc(label)}${
-          n === null ? "" : `<span class="n">${n}</span>`
-        }</a>`;
-
-  const cats = CATEGORIES.filter((c) => !off.has(`cat-${c.id}`))
-    .map(
-      (c) => `<a class="cat" style="--c:${c.color}" href="/category/${c.id}">
-      <span class="dot"></span>${esc(c.label)}<span class="n">${s.counts[c.id] ?? 0}</span>
-    </a>`,
-    )
-    .join("");
-
+  const p = currentPrincipal();
+  const visible = navFor(s, p);
+  const pins = new Set(cookieNames("nav_pins"));
+  const link = (i: NavItem) => `<div class="navrow"><a class="${s.active === i.key ? "on" : ""}" href="${i.href}"${s.active === i.key ? ' aria-current="page"' : ""}>${esc(i.label)}${i.badge ? i.badge(s) : ""}</a><button type="button" class="pinbtn" data-pin="${i.key}" aria-pressed="${pins.has(i.key)}" title="${pins.has(i.key) ? "Unpin" : "Pin to the top"}" aria-label="${pins.has(i.key) ? "Unpin" : "Pin"} ${esc(i.label)}">${pins.has(i.key) ? "★" : "☆"}</button></div>`;
+  const pinned = visible.filter((v) => pins.has(v.item.key));
+  const groups = NAV.map((g) => {
+    const mine = visible.filter((v) => v.group === g.label);
+    if (!mine.length) return "";
+    const openNow = mine.some((v) => v.item.key === s.active) || g.id === "command" || g.id === "production";
+    return `<details class="navgroup" data-keep="nav-${g.id}"${openNow ? " open" : ""}><summary>${esc(g.label)}</summary>${mine.map((v) => link(v.item)).join("")}</details>`;
+  }).join("");
+  const studio = p ? p.permissions.has("production.view") : true;
+  const cats = studio ? CATEGORIES.filter((c) => !off.has(`cat-${c.id}`))
+    .map((c) => `<a class="cat" style="--c:${c.color}" href="/category/${c.id}"><span class="dot"></span>${esc(c.label)}<span class="n">${s.counts[c.id] ?? 0}</span></a>`)
+    .join("") : "";
   // "Live" is only honest if it says when, so it says when.
   const ago = s.lastIntake ? timeAgo(s.lastIntake) : "nothing yet";
+  const palette = visible.map((v) => ({ l: v.item.label, g: v.group, h: v.item.href }));
+  if (!p || p.permissions.has("settings.manage")) palette.push({ l: "Settings", g: "Settings", h: "/settings" });
+  if (!p || p.permissions.has("security.manage")) palette.push({ l: "Security", g: "Settings", h: "/settings/security" }, { l: "Ecosystem Bridge", g: "Settings", h: "/settings/ecosystem" }, { l: "Data & recovery", g: "Settings", h: "/settings/data" });
+  palette.push({ l: "Your account", g: "Settings", h: "/account" });
+  const home = visible.find((v) => v.item.key === "executive") ?? visible.find((v) => v.item.key === "myday") ?? visible[0];
 
-  return `<aside><div class="inner">
-    <a class="mark" href="/">Specular</a>
-    ${
-      off.has("search")
-        ? ""
-        : `<form class="search" method="get" action="/search" role="search">
-      <input type="search" name="q" placeholder="Search…" value="${esc(s.query ?? "")}"
-        aria-label="Search everything">
-    </form>`
-    }
-    <nav>
-      ${item("/", "Dashboard", null, "dashboard")}
-      ${item("/network", "Network Overview", null, "network")}
-      ${item("/my-day", "My Day", null, "myday")}
-      ${
-        off.has("tasks")
-          ? ""
-          : `<a class="${s.active === "tasks" ? "on" : ""}" href="/tasks">Tasks${
-              s.nav.tasksUrgent ? `<span class="sideflag" title="${s.nav.tasksUrgent} urgent or late">${s.nav.tasksUrgent}</span>` : ""
-            }${s.nav.tasks ? `<span class="n">${s.nav.tasks}</span>` : ""}</a>`
-      }
-      ${item("/vo", "VO Queue", s.nav.vo ?? null, "vo")}
-      ${
-        off.has("narration")
-          ? ""
-          : `<a class="${s.active === "narration" ? "on" : ""}" href="/narration">Narration${
-              s.nav.narration ? `<span class="sideflag" title="${s.nav.narration} narration thing${s.nav.narration === 1 ? "" : "s"} need${s.nav.narration === 1 ? "s" : ""} you: a submitted VO to review, a late one, or one due soon with no narrator">${s.nav.narration}</span>` : ""
-            }</a>`
-      }
-      ${
-        off.has("forgotten")
-          ? ""
-          : `<a class="${s.active === "forgotten" ? "on" : ""}" href="/forgotten">Forgotten${
-              s.nav.forgotten ? `<span class="sideflag" title="${s.nav.forgotten} thing${s.nav.forgotten === 1 ? "" : "s"} slipping through the cracks">${s.nav.forgotten}</span>` : ""
-            }</a>`
-      }
-      ${
-        off.has("calendar")
-          ? ""
-          : `<a class="${s.active === "calendar" ? "on" : ""}" href="/calendar">Calendar${
-              s.gaps?.length ? `<span class="gapbadge" title="${s.gaps.length} expected upload${s.gaps.length === 1 ? "" : "s"} in the next 8 days with nothing assigned">${s.gaps.length}</span>` : ""
-            }<span class="n">${s.nav.calendar}</span></a>`
-      }
-      ${item("/revisions", "Revisions", s.nav.reviews, "reviews")}
-      ${item("/queue", "Queue", s.nav.queue, "queue")}
-      ${item("/recurring", "Recurring", s.nav.recurring, "recurring")}
-      ${s.scripts ? item("/scripts", "Scripts", null, "scripts") : ""}
-      ${item("/uploads", "Uploads", s.nav.behind ?? null, "uploads")}
-      ${item("/story-lab", "Story Lab", null, "storylab")}
-      ${item("/ideas", "Idea Feed", s.nav.ideas ?? null, "ideas")}
-      ${item("/competitors", "Competitors", s.nav.competitors ?? null, "competitors")}
-      ${
-        off.has("finance")
-          ? ""
-          : `<a class="${s.active === "finance" ? "on" : ""}" href="/finance">Finance${
-              s.nav.financeAlerts ? `<span class="sideflag" title="${s.nav.financeAlerts} sustainability alert${s.nav.financeAlerts === 1 ? "" : "s"}">${s.nav.financeAlerts}</span>` : ""
-            }</a>`
-      }
+  return `<aside id="rail" aria-label="Navigation"><div class="inner">
+    <div class="railtop"><a class="mark" href="${p ? homeFor(p) : "/"}">Specular <small>HQ</small></a>
+      <button type="button" class="railclose" data-action="close-nav" aria-label="Close the menu">×</button></div>
+    ${off.has("search") || !studio ? "" : `<form class="search" method="get" action="/search" role="search">
+      <input type="search" name="q" placeholder="Search…   ⌘K" value="${esc(s.query ?? "")}" aria-label="Search everything" aria-keyshortcuts="Control+K Meta+K">
+    </form>`}
+    <nav aria-label="Workspaces">
+      ${pinned.length ? `<div class="navgroup pinned"><div class="navlabel">Pinned</div>${pinned.map((v) => link(v.item)).join("")}</div>` : ""}
+      ${groups}
     </nav>
-    ${cats ? `<h3>Categories</h3>\n    <div class="cats">${cats}</div>` : ""}
-    ${off.has("live") ? "" : `<div class="live"><span class="pulse"></span>#intake · ${esc(ago)}</div>`}
-    ${
-      (s.paused || Object.keys(s.pausedChannels ?? {}).length) && !off.has("paused")
-        ? `<a class="removed-link paused-link${s.active === "paused" ? " on" : ""}" href="/paused">Paused · ${s.paused ?? 0}${
-            Object.keys(s.pausedChannels ?? {}).length ? ` · ${Object.keys(s.pausedChannels ?? {}).length} channel${Object.keys(s.pausedChannels ?? {}).length === 1 ? "" : "s"}` : ""
-          }</a>`
-        : ""
-    }
-    ${
-      s.removed && !off.has("removed")
-        ? `<a class="removed-link${s.active === "removed" ? " on" : ""}" href="/removed">Removed · ${s.removed}</a>`
-        : ""
-    }
-    ${off.has("whatsnew") ? "" : `<a class="removed-link${s.active === "whatsnew" ? " on" : ""}" href="/whats-new">What's new</a>`}
-    <a class="settings-link${s.active === "settings" ? " on" : ""}" href="/settings">${GEAR_ICON}Settings</a>
-  </div></aside>`;
+    ${cats ? `<details class="navgroup" data-keep="nav-cats"><summary>Categories</summary><div class="cats">${cats}</div></details>` : ""}
+    ${off.has("live") || !studio ? "" : `<div class="live"><span class="pulse"></span>#intake · ${esc(ago)}</div>`}
+    ${studio && (s.paused || Object.keys(s.pausedChannels ?? {}).length) && !off.has("paused")
+      ? `<a class="removed-link paused-link${s.active === "paused" ? " on" : ""}" href="/paused">Paused · ${s.paused ?? 0}${Object.keys(s.pausedChannels ?? {}).length ? ` · ${Object.keys(s.pausedChannels ?? {}).length} channel${Object.keys(s.pausedChannels ?? {}).length === 1 ? "" : "s"}` : ""}</a>` : ""}
+    ${studio && s.removed && !off.has("removed") ? `<a class="removed-link${s.active === "removed" ? " on" : ""}" href="/removed">Removed · ${s.removed}</a>` : ""}
+    ${off.has("whatsnew") || !studio ? "" : `<a class="removed-link${s.active === "whatsnew" ? " on" : ""}" href="/whats-new">What's new</a>`}
+    ${!p || p.permissions.has("settings.manage") ? `<a class="settings-link${s.active === "settings" ? " on" : ""}" href="/settings">${GEAR_ICON}Settings</a>` : ""}
+    <div class="whoami"><a href="/account">${esc(p?.label ?? "Owner")}</a><form method="post" action="/logout"><button class="linkbtn">Sign out</button></form></div>
+  </div></aside>
+  <nav class="mobbar" aria-label="Quick navigation">
+    <a href="${home?.item.href ?? "/"}"${s.active === home?.item.key ? ' aria-current="page"' : ""}>${MOB_ICONS.home}<span>Home</span></a>
+    ${studio ? `<a href="/production/control"${s.active === "control" ? ' aria-current="page"' : ""}>${MOB_ICONS.prod}<span>Production</span></a>
+    <a href="/calendar"${s.active === "calendar" ? ' aria-current="page"' : ""}>${MOB_ICONS.cal}<span>Calendar</span></a>
+    <button type="button" data-action="palette">${MOB_ICONS.search}<span>Search</span></button>` : ""}
+    <button type="button" data-action="open-nav" aria-controls="rail">${MOB_ICONS.menu}<span>Menu</span></button>
+  </nav>
+  <div class="navscrim" data-action="close-nav" hidden></div>
+  <dialog class="palette" id="palette" aria-label="Go to">
+    <form method="get" action="/search" class="palform"><input type="search" name="q" id="palq" placeholder="Go to a page, or search…" autocomplete="off" aria-label="Go to a page, or search" aria-controls="palres"></form>
+    <ul id="palres" role="listbox"></ul>
+    <script type="application/json" id="paldata">${jsonForScript(palette)}</script>
+  </dialog>`;
 }
 
 export function timeAgo(at: Date): string {
