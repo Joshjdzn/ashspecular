@@ -3,6 +3,7 @@
  * against its channel's usual, Shorts' daily view, ideas from what worked,
  * Gaming's series, and one channel on its own page.
  */
+import { SCRIPT_OPEN } from "../csp.js";
 import { voApproved, voStage } from "../../narration/status.js";
 import { CATEGORIES, CHANNELS, type CategoryId, contrastRatio } from "../../catalog.js";
 import { type ChannelCadence, type DailyCadence, type PaceState, STORIES_EVERY_DAYS, dayOf, daysBetween } from "../cadence.js";
@@ -352,7 +353,7 @@ function ideasPanel(
     ? `<form method="get" action="/uploads" class="ichan">
         <input type="hidden" name="cat" value="${category}">
         <label>Ideas for
-          <select name="ch" onchange="this.form.submit()">
+          <select name="ch" data-autosubmit>
             <option value="">all ${esc(catLabel)} channels</option>
             ${channels.map((c) => `<option value="${esc(c)}"${c === channel ? " selected" : ""}>${esc(c)}</option>`).join("")}
           </select>
@@ -528,7 +529,7 @@ function boardVideosPanel(f: ChannelFocus, today: string): string {
     </div>
     <div class="bvlist" id="bvlist" data-show="notup">${rows || `<p class="hint">Nothing on the board for this channel yet.</p>`}</div>
     <p class="hint bvnone">Nothing here.</p>
-    <script>
+    ${SCRIPT_OPEN}
     (function () {
       var box = document.getElementById("boardvid"), list = document.getElementById("bvlist"), key = "bv_filter";
       function show(g) {
@@ -728,7 +729,7 @@ function videoListPanel(all: Upload[], perf: Map<string, Performance>, shorts: M
     <div class="evlist" id="evlist">${rows || `<p class="hint">No uploads read yet.</p>`}</div>
     <p class="hint evnone" id="evnone" hidden>No videos on the channels picked.</p>
     ${n > SHOW ? `<button type="button" class="clear secondary evmore" id="evmore">Show all</button>` : ""}
-    <script>
+    ${SCRIPT_OPEN}
     (function () {
       var list = document.getElementById("evlist"), more = document.getElementById("evmore"), chans = document.getElementById("evchans");
       var rows = Array.prototype.slice.call(list.querySelectorAll(".evrow"));
@@ -1336,7 +1337,7 @@ export function renderUploads(
     ${data.ideas ? ideasPanel(category, data.ideas, data.idea ?? null, data.channels, data.ideaChannel ?? null, data.hooks) : ""}
     ${latest && !focus ? `<div class="panel"><h2>Latest uploads</h2><div class="ulatest-list">${latest}</div></div>` : ""}
     ${links}
-    <script>
+    ${SCRIPT_OPEN}
     // Hover any upload, gap, day or Short for what it is — on every chart.
     document.querySelectorAll(".uptip").forEach(function (tip) {
       var box = tip.parentElement;

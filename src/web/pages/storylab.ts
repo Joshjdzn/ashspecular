@@ -3,6 +3,7 @@
  * Claude's), the blueprint builder, the dice, the script library and the
  * draft checker.
  */
+import { SCRIPT_OPEN } from "../csp.js";
 import type { AiIdeaRow } from "../../db/storylab.js";
 import type { Blueprint, PlannedPart } from "../stories/blueprint.js";
 import { CHANNELS } from "../../catalog.js";
@@ -240,7 +241,7 @@ function writeNextPanel(
         : "✨ Add a Claude key in <a href='/settings#key-anthropic'>Settings → Connections &amp; API keys</a> and Claude writes ideas for each channel from its own videos, beyond the lore's heroes, worlds and formats."
     }</p>
     <div class="wnlist">${list.map(section).join("")}</div>
-    <script>
+    ${SCRIPT_OPEN}
     (function () {
       // Reroll, save and unsave without losing your place: the new section swaps in.
       document.getElementById("writenext").addEventListener("submit", function (e) {
@@ -309,7 +310,7 @@ function unassignedPanel(u: NonNullable<StoryLabData["unassigned"]>): string {
           </div>
           <ul class="ualist">${rowsHtml}</ul>
           ${u.videos.length > LIMIT ? `<button type="button" class="clear secondary uamore">Show all ${u.videos.length}</button>` : ""}
-          <script>
+          ${SCRIPT_OPEN}
           (function () {
             var box = document.getElementById("unassigned");
             var pick = box.querySelector(".uapick"), more = box.querySelector(".uamore"), all = false;
@@ -437,7 +438,7 @@ function blueprintHtml(b: Blueprint): string {
 export function renderStoryLab(shell: Shell, d: StoryLabData): string {
   const opt = (value: string, label: string, sel: string) => `<option value="${esc(value)}"${value === sel ? " selected" : ""}>${esc(label)}</option>`;
   const builder = `<form method="get" action="/story-lab#blueprint" class="labform">
-      <label>Format<select name="format" onchange="var s=this.form.querySelector('[name=shape]');if(s)s.value=''">${d.formats
+      <label>Format<select name="format" data-clear="shape">${d.formats
         .filter((f) => ["insert", "survive", "power", "hunt", "versus", "reborn", "you"].includes(f.format.id))
         .map((f) => opt(f.format.id, f.format.name, d.picked.shape ? "" : d.picked.format))
         .join("")}</select></label>

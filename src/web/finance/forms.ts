@@ -3,6 +3,7 @@
  * Subscriptions, Contractors, Settings. Each writes to the same tables the
  * analysis pages read.
  */
+import { SCRIPT_OPEN } from "../csp.js";
 import { CATEGORIES, CHANNELS } from "../../catalog.js";
 import type { Expense, Income, Lists, Person, Recurring, VoiceNote } from "../../db/finance.js";
 import { EXPENSE_TYPES, EXPENSE_TYPE, FLAGS, type Thresholds } from "../../finance/metrics.js";
@@ -80,8 +81,8 @@ export function renderIncome(shell: Shell, d: IncomeData): string {
     .join("");
   const body = `${saved(d.msg)}${voiceBox("income", "/finance/income", d.voice)}<div class="fheadrow">${monthSwitch(d.month, qs)}
       <form class="ffilters" method="get" action="/finance/income" style="margin:0"><input type="hidden" name="m" value="${d.month}">
-        <select name="stream" onchange="this.form.submit()">${opt("", "Every stream", !d.filter.stream)}${lists.streams.map((s) => opt(s.id, s.label, s.id === d.filter.stream)).join("")}</select>
-        ${channelSelect("channel", d.filter.channel ?? null, { any: "Every channel", general: "General only" }).replace("<select", '<select onchange="this.form.submit()"')}
+        <select name="stream" data-autosubmit>${opt("", "Every stream", !d.filter.stream)}${lists.streams.map((s) => opt(s.id, s.label, s.id === d.filter.stream)).join("")}</select>
+        ${channelSelect("channel", d.filter.channel ?? null, { any: "Every channel", general: "General only" }).replace("<select", '<select data-autosubmit')}
       </form><span class="sp"></span><a class="clear" href="/finance/income/entry?m=${d.month}">Monthly entry — every channel</a></div>
     <div class="ftiles" style="grid-template-columns:repeat(2,minmax(0,1fr))">${tile(money(total), `Income · ${monthLabel(d.month)}`, `${d.list.length} entr${d.list.length === 1 ? "y" : "ies"}`)}${tile(
       money(d.list.filter((i) => lists.streams.find((s) => s.id === i.streamId)?.platform).reduce((a, i) => a + i.amount, 0)),
@@ -126,7 +127,7 @@ export function renderIncomeEntry(shell: Shell, d: EntryData): string {
   }).join("");
   const body = `${saved(d.msg)}<div class="fheadrow">${monthSwitch(d.month, (m) => `/finance/income/entry?m=${m}&stream=${d.stream}`)}
       <form class="ffilters" method="get" action="/finance/income/entry" style="margin:0"><input type="hidden" name="m" value="${d.month}">
-        <select name="stream" onchange="this.form.submit()">${d.lists.streams.filter((x) => !x.archived).map((x) => opt(x.id, x.label, x.id === d.stream)).join("")}</select></form></div>
+        <select name="stream" data-autosubmit>${d.lists.streams.filter((x) => !x.archived).map((x) => opt(x.id, x.label, x.id === d.stream)).join("")}</select></form></div>
     <form method="post" action="/finance/income/entry" class="panel">
       <input type="hidden" name="m" value="${d.month}"><input type="hidden" name="stream" value="${esc(d.stream)}">
       <h2>${esc(s?.label ?? d.stream)} — ${esc(monthLabel(d.month))} <span class="sub">— one line per channel. Blank removes it. Saving again corrects, never adds twice.</span></h2>
@@ -138,7 +139,7 @@ export function renderIncomeEntry(shell: Shell, d: EntryData): string {
       <p class="fnote">Views are the channel's views for the month from YouTube Studio — they give the AdSense RPM and break-even. Left blank, the board uses its own snapshot estimate where it has one.</p>
       <div class="setsave"><button class="clear">Save ${esc(monthLabel(d.month))}</button></div>
     </form>
-    <script>
+    ${SCRIPT_OPEN}
     (function () {
       var out = document.querySelector("[data-total]");
       function sum() {
@@ -171,7 +172,7 @@ export function renderExpenses(shell: Shell, d: ExpensesData): string {
   const f = d.filter;
   const qs = (m: string) => `/finance/expenses?${new URLSearchParams({ ...f, m }).toString()}`;
   const sel = (name: string, first: string, items: Array<[string, string]>) =>
-    `<select name="${name}" onchange="this.form.submit()">${opt("", first, !f[name])}${items.map(([v, l]) => opt(v, l, f[name] === v)).join("")}</select>`;
+    `<select name="${name}" data-autosubmit>${opt("", first, !f[name])}${items.map(([v, l]) => opt(v, l, f[name] === v)).join("")}</select>`;
   const rows = d.list
     .map((e) => {
       const cat = lists.categories.find((c) => c.id === e.categoryId);
@@ -190,7 +191,7 @@ export function renderExpenses(shell: Shell, d: ExpensesData): string {
     <form class="ffilters" method="get" action="/finance/expenses">${d.month ? `<input type="hidden" name="m" value="${d.month}">` : ""}
       ${sel("type", "Every type", EXPENSE_TYPES.map((t) => [t.id, t.label]))}
       ${sel("category", "Every category", lists.categories.map((c) => [c.id, c.label]))}
-      ${channelSelect("channel", f.channel || null, { any: "Every channel", general: "General only" }).replace("<select", '<select onchange="this.form.submit()"')}
+      ${channelSelect("channel", f.channel || null, { any: "Every channel", general: "General only" }).replace("<select", '<select data-autosubmit')}
       ${sel("person", "Everyone", lists.people.map((p) => [String(p.id), p.name]))}
       ${sel("status", "Any status", [["paid", "Paid"], ["unpaid", "Unpaid"], ["covered", "Covered by advance"], ["advance", "Advances"]])}
       ${sel("company", "Every company", lists.companies.map((c) => [String(c.id), c.name]))}
@@ -248,10 +249,10 @@ export function renderExpenseForm(shell: Shell, d: ExpenseFormData): string {
       ${e.attachments?.length ? `<div class="w4 fnote">Attached: ${e.attachments.map((a) => `<a href="/finance/attachments/${a.id}" target="_blank">${esc(a.filename)}</a> <button class="linkbtn danger" formaction="/finance/attachments/${a.id}/delete" formenctype="application/x-www-form-urlencoded" formnovalidate>remove</button>`).join(" · ")}</div>` : ""}
       <label class="w4">Notes<textarea name="notes">${esc(e.notes ?? "")}</textarea></label>
       <div class="fbtns"><button class="clear">${e.id ? "Save" : "Add expense"}</button><a class="clear secondary" href="/finance/expenses">Cancel</a>
-        ${e.id ? `<span class="sp" style="flex:1"></span><button class="linkbtn danger" formaction="/finance/expenses/${e.id}/delete" formenctype="application/x-www-form-urlencoded" formnovalidate onclick="return confirm('Delete this expense?')">Delete</button>` : ""}</div>
+        ${e.id ? `<span class="sp" style="flex:1"></span><button class="linkbtn danger" formaction="/finance/expenses/${e.id}/delete" formenctype="application/x-www-form-urlencoded" formnovalidate data-confirm="Delete this expense?">Delete</button>` : ""}</div>
     </div>
   </form>
-  <script>
+  ${SCRIPT_OPEN}
   (function () {
     var p = document.querySelector("[data-person]"), h = document.querySelector("[data-model-hint]"), base = h ? h.textContent : "";
     if (!p || !h) return;
@@ -332,7 +333,7 @@ export function renderSubscriptions(shell: Shell, d: SubscriptionsData): string 
     <section class="panel" id="edit"><h2>${editing ? `Edit ${esc(editing.vendor)}` : "Add a subscription or recurring cost"} <span class="sub">— each bill is posted as an expense on its date, so the months it was charged count it; this page shows what it costs a month</span></h2>
       ${editing ? "" : voiceBanner(d.prefill?.voice)}
       ${recurringForm(d.lists, editing ?? d.prefill?.r ?? {}, editing ? `/finance/subscriptions/${editing.id}` : "/finance/subscriptions", editing ? { missing: [], unsure: editing.review } : d.prefill?.voice.flags, editing ? undefined : d.prefill?.voice.ref)}
-      ${editing ? `<form method="post" action="/finance/subscriptions/${editing.id}/delete" style="margin-top:10px"><button class="linkbtn danger" onclick="return confirm('Delete it? Bills already posted stay as expenses.')">Delete</button></form>` : ""}
+      ${editing ? `<form method="post" action="/finance/subscriptions/${editing.id}/delete" style="margin-top:10px"><button class="linkbtn danger" data-confirm="Delete it? Bills already posted stay as expenses.">Delete</button></form>` : ""}
     </section>`;
   return financePage(shell, "subscriptions", "Subscriptions", body);
 }
@@ -403,7 +404,7 @@ function modelForm(p: Person): string {
     <div class="fbtns"><button class="clear">Save pay model</button></div>
   </form>
   ${CHIPS_SCRIPT}
-  <script>
+  ${SCRIPT_OPEN}
   (function () {
     var f = document.querySelector("[data-modelform]"); if (!f) return;
     var s = f.querySelector("[data-model-select]");

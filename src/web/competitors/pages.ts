@@ -322,7 +322,7 @@ export function renderManage(shell: Shell, d: { groups: Group[]; channels: CompC
       <ul class="cmlist">${d.groups
         .map((g) => `<li><form method="post" action="/competitors/groups/${g.id}"><input name="name" value="${esc(g.name)}" maxlength="60" required><button class="clear secondary">Rename</button></form>
           <span class="hint">${g.channels} competitors, ${g.mine} mine</span>
-          <form method="post" action="/competitors/groups/${g.id}/delete" onsubmit="return confirm('Delete ${esc(g.name).replace(/'/g, "")} and stop tracking its channels?')"><button class="linkbtn">Delete</button></form></li>`)
+          <form method="post" action="/competitors/groups/${g.id}/delete" data-confirm="Delete ${esc(g.name)} and stop tracking its channels?"><button class="linkbtn">Delete</button></form></li>`)
         .join("")}</ul>
       <form method="post" action="/competitors/groups" class="caddf"><label>New niche<input name="name" required maxlength="60" placeholder="e.g. What If, Rankings, FNAF"></label><button class="clear">Add niche</button></form></section>
     ${d.groups.length ? addForm(d.groups, d.groups[0]!.id).replace('<h2>Add a channel to this niche</h2>', "<h2>Add a channel</h2>") : ""}
@@ -332,9 +332,9 @@ export function renderManage(shell: Shell, d: { groups: Group[]; channels: CompC
           const list = d.channels.filter((c) => c.groupId === g.id);
           return `<h3>${esc(g.name)}</h3>${list.length ? `<ul class="cmlist">${list
             .map((c) => `<li>${avatar(c, 24)}<a href="/competitors/c/${c.id}">${cname(c)}</a>${c.error ? ` <span class="cerr">${esc(c.error)}</span>` : ""}
-              <form method="post" action="/competitors/channels/${c.id}" class="cinline"><select name="to" onchange="this.form.submit()">${groupOpts(g.id)}</select>
-                <label class="cchk"><input type="checkbox" name="mine" value="1"${c.mine ? " checked" : ""} onchange="this.form.submit()"> Mine</label><input type="hidden" name="was" value="1"></form>
-              <form method="post" action="/competitors/channels/${c.id}/delete" onsubmit="return confirm('Stop tracking it?')"><button class="linkbtn">Remove</button></form></li>`)
+              <form method="post" action="/competitors/channels/${c.id}" class="cinline"><select name="to" data-autosubmit>${groupOpts(g.id)}</select>
+                <label class="cchk"><input type="checkbox" name="mine" value="1"${c.mine ? " checked" : ""} data-autosubmit> Mine</label><input type="hidden" name="was" value="1"></form>
+              <form method="post" action="/competitors/channels/${c.id}/delete" data-confirm="Stop tracking it?"><button class="linkbtn">Remove</button></form></li>`)
             .join("")}</ul>` : `<p class="empty">None.</p>`}`;
         })
         .join("")}</section>

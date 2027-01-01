@@ -2,6 +2,7 @@
  * Ash's own work: My Day (the load, timers, Focus, Do Ahead, the time log),
  * the VO Queue and recording mode, and Forgotten work.
  */
+import { SCRIPT_OPEN } from "../csp.js";
 import { type QueueItem, type Slot, dayName, standing } from "../production.js";
 import { assignHref, assignVideoForm, waitingOnVo } from "./production.js";
 import { CHANNELS } from "../../catalog.js";
@@ -36,7 +37,7 @@ export function timerBar(t: TimerState | null, back: string): string {
     <form method="post" action="/timer/stop"><input type="hidden" name="back" value="${esc(back)}"><button class="clear secondary">Stop</button></form>
     ${t.recordId || t.taskId ? `<form method="post" action="/timer/done"><input type="hidden" name="id" value="${t.taskId ?? t.recordId}">${t.taskId ? '<input type="hidden" name="kind" value="task">' : ""}<input type="hidden" name="back" value="${esc(back)}"><button class="clear">✓ Done</button></form>` : ""}
   </div>
-  <script>
+  ${SCRIPT_OPEN}
   (function () {
     var el = document.querySelector(".tclock");
     if (!el) return;
@@ -96,7 +97,7 @@ function workRow(i: WorkItem, now: Date, running: string | null, back: string, e
           }${
             // A daily batch that isn't happening today can be taken off the day.
             i.record?.batchNo
-              ? `<form method="post" action="/my-day/remove" onsubmit="return confirm('Remove this from the day? It goes to Removed, where you can put it back.')"><input type="hidden" name="id" value="${i.id}"><input type="hidden" name="back" value="${esc(back)}"><button class="wbtn x" title="Remove it from the day">×</button></form>`
+              ? `<form method="post" action="/my-day/remove" data-confirm="Remove this from the day? It goes to Removed, where you can put it back."><input type="hidden" name="id" value="${i.id}"><input type="hidden" name="back" value="${esc(back)}"><button class="wbtn x" title="Remove it from the day">×</button></form>`
               : ""
           }${
             // A VO not due yet can be added to today's list to get ahead, and a VO added ahead taken back off it.
@@ -229,7 +230,7 @@ function timeLogPanel(log: NonNullable<MyDayData["log"]>, today: string, now: Da
       }).join("")}</div>`;
     }).join("");
     chart = `<div class="hmwrap ${log.range}"><div class="hmdays"><span></span><span>Mon</span><span></span><span>Wed</span><span></span><span>Fri</span><span></span><span></span></div><div class="hmgrid">${cols}</div></div>
-      <script>(function () { var w = document.querySelector("#logged .hmwrap"); if (w) w.scrollLeft = w.scrollWidth; })();</script>
+      ${SCRIPT_OPEN}(function () { var w = document.querySelector("#logged .hmwrap"); if (w) w.scrollLeft = w.scrollWidth; })();</script>
       <div class="hmlegend"><span>Less</span>${LOG_HEAT.map((c, i) => `<i style="--hc:${c}" title="${HEAT_LABELS[i]}"></i>`).join("")}<span>More</span><small>${HEAT_LABELS.slice(1).join(" · ")}</small></div>`;
   }
 
@@ -248,7 +249,7 @@ function timeLogPanel(log: NonNullable<MyDayData["log"]>, today: string, now: Da
     ${total >= 1 || log.range === "week" ? chart : `<div class="empty">No time logged in this range yet. Start a timer with ▶ on any piece of work.</div>`}
     ${table}
     <div class="tltip" role="tooltip" hidden></div>
-    <script>
+    ${SCRIPT_OPEN}
     (function () {
       var box = document.getElementById("logged"), tip = box.querySelector(".tltip");
       function show(el, x, y) {
@@ -278,7 +279,7 @@ function mydaySwitches(hidden: string[]): string {
     <span class="mdlab">Show</span>
     ${MYDAY_GROUPS.map((g) => {
       const colour = TYPE_BY_ID.get(g.types[0]!)!.colour;
-      return `<label style="--wc:${colour}"><input type="checkbox" name="show" value="${g.id}"${hidden.includes(g.id) ? "" : " checked"} onchange="this.form.submit()"><i></i>${esc(g.label)}</label>`;
+      return `<label style="--wc:${colour}"><input type="checkbox" name="show" value="${g.id}"${hidden.includes(g.id) ? "" : " checked"} data-autosubmit><i></i>${esc(g.label)}</label>`;
     }).join("")}
     <noscript><button class="mdpill">Apply</button></noscript>
   </form>`;
@@ -306,7 +307,7 @@ function groupBatches(items: WorkItem[], now: Date, running: string | null, back
   // × on a group: every batch in it off the day at once.
   const removeAll = (batches: WorkItem[], kind: string) => {
     const ids = batches.map((i) => i.id).filter((id): id is number => id !== null);
-    return ids.length ? `<form method="post" action="/my-day/remove" onsubmit="return confirm('Remove all ${ids.length} of these ${kind} batches from the day? They go to Removed, where you can put them back.')"><input type="hidden" name="id" value="${ids.join(",")}"><input type="hidden" name="back" value="${esc(back)}"><button class="wbtn x" title="Remove the whole batch from the day">×</button></form>` : "";
+    return ids.length ? `<form method="post" action="/my-day/remove" data-confirm="Remove all ${ids.length} of these ${kind} batches from the day? They go to Removed, where you can put them back."><input type="hidden" name="id" value="${ids.join(",")}"><input type="hidden" name="back" value="${esc(back)}"><button class="wbtn x" title="Remove the whole batch from the day">×</button></form>` : "";
   };
   const groupHtml = (key: string, batches: WorkItem[]) => {
     const t = TYPE_BY_ID.get(batches[0]!.type)!;
@@ -426,7 +427,7 @@ function doneRow(i: WorkItem): string {
           }`
     }${
       !i.untracked && i.id !== null
-        ? `<form method="post" action="/timer/clear" class="wclr" onsubmit="return confirm('Someone else did this? Its ${i.spent >= 1 ? esc(fmtMin(i.spent)) + " of tracked time goes" : "estimate stops counting as yours"}.')"><input type="hidden" name="id" value="${i.id}">${kind}<input type="hidden" name="back" value="/my-day"><button class="mdpill" title="Someone else did it: clear its tracked time and don't count it as yours">No time</button></form>`
+        ? `<form method="post" action="/timer/clear" class="wclr" data-confirm="Someone else did this? Its ${i.spent >= 1 ? esc(fmtMin(i.spent)) + " of tracked time goes" : "estimate stops counting as yours"}."><input type="hidden" name="id" value="${i.id}">${kind}<input type="hidden" name="back" value="/my-day"><button class="mdpill" title="Someone else did it: clear its tracked time and don't count it as yours">No time</button></form>`
         : ""
     }</div></div>`;
 }
@@ -803,7 +804,7 @@ export function renderRecording(shell: Shell, d: RecordingData): string {
       </div>
     </section>
     ${d.next.length ? `<section class="panel"><h2>Up next</h2><div class="wlist">${d.next.map((i) => workRow(i, d.now, null, "/vo")).join("")}</div></section>` : ""}
-    <script>
+    ${SCRIPT_OPEN}
     (function () {
       ${d.autoStart && !d.running ? `var go = document.querySelector("form.recstart"); if (go) { go.submit(); return; }` : ""}
       var el = document.querySelector(".recclock .tclock");

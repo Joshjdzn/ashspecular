@@ -36,6 +36,7 @@ import { SESSION_COOKIE, createSession, ensureOwner, principalOf, revokeSession,
 import { allowed, canSeeChannel, homeFor, principalFor, type Principal } from "../auth/permissions.js";
 import { actingAs } from "../context.js";
 import { renderError, renderLogin } from "./page.js";
+import { applyNonce, newNonce, policy } from "./csp.js";
 import { RELEASES } from "./changelog.js";
 import { setBoardScripts } from "./stories/corpus.js";
 import { applyAdditions } from "./stories/added.js";
@@ -223,7 +224,17 @@ export async function buildApp(opts: { everyRoute?: boolean; onRoute?: (method: 
   app.addHook("onSend", async (request, reply, payload) => {
     reply.header("X-Content-Type-Options", "nosniff");
     reply.header("X-Frame-Options", "SAMEORIGIN");
-    reply.header("Referrer-Policy", "same-origin");
+    if (!reply.getHeader("referrer-policy")) reply.header("Referrer-Policy", "same-origin");
+    reply.header("Permissions-Policy", "camera=(), microphone=(), geolocation=(), payment=()");
+    if (request.protocol === "https" || config.publicUrl.startsWith("https://")) reply.header("Strict-Transport-Security", "max-age=31536000");
+    // Pages: a fresh nonce for the board's own inline scripts, and the policy naming it (csp.ts).
+    if (typeof payload === "string" && String(reply.getHeader("content-type") ?? "").startsWith("text/html")) {
+      const nonce = newNonce();
+      payload = applyNonce(payload, nonce);
+      reply.header("Content-Security-Policy", policy(nonce, config.scriptsUrl ? [config.scriptsUrl] : []));
+      // Signed-in pages aren't kept by shared caches or the back-forward cache of another person's browser.
+      if (request.principal) reply.header("Cache-Control", "private, no-store");
+    }
     return compressed(request, reply, payload);
   });
 

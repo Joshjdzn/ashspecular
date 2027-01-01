@@ -114,7 +114,7 @@ function ownershipForm(line: ChannelLine): string {
   const opt = (v: NarrationMode, label: string) => `<option value="${v}"${mode === v ? " selected" : ""}>${esc(label)}</option>`;
   return `<form method="post" action="/narration/channel" class="narr-modef">
     <input type="hidden" name="channel" value="${esc(line.ch.id)}">
-    <select name="mode" aria-label="${esc(line.ch.name)}'s narration" onchange="this.form.requestSubmit()">
+    <select name="mode" aria-label="${esc(line.ch.name)}'s narration" data-autosubmit>
       ${opt("personal", "Personal")}${opt("delegated", "Delegated")}
     </select><noscript><button class="linkbtn">Save</button></noscript>
   </form>`;
@@ -448,7 +448,7 @@ function removeNarratorForm(n: Narrator): string {
     "They stay on Finance's People list, and approved VOs and payments stay as they are.",
   ].filter(Boolean).join(" ");
   const msg = `Remove ${n.name} as a narrator?\n\n${what}`;
-  return `<form method="post" action="/narration/narrators/${n.id}/remove" class="narr-rm"><button aria-label="${esc(`Remove ${n.name} as a narrator`)}" title="${esc(`Remove ${n.name}${chans.length ? ` (${chans.length} channel${chans.length === 1 ? "" : "s"})` : ""}`)}" onclick="return confirm(${esc(JSON.stringify(msg))})">×</button></form>`;
+  return `<form method="post" action="/narration/narrators/${n.id}/remove" class="narr-rm"><button aria-label="${esc(`Remove ${n.name} as a narrator`)}" title="${esc(`Remove ${n.name}${chans.length ? ` (${chans.length} channel${chans.length === 1 ? "" : "s"})` : ""}`)}" data-confirm="${esc(msg)}">×</button></form>`;
 }
 
 export function narratorsSection(narrators: Narrator[], people: Array<{ id: number; name: string }>): string {
@@ -505,7 +505,7 @@ export function pinsSection(items: Array<{ record: StoredRecord; narrator: strin
         return `<div class="narr-vo">
           <div class="narr-main"><a class="wt" href="/r/${x.record.id}#narration">${esc(x.record.title ?? x.record.code ?? "(untitled)")}</a>
             <div class="wmeta">${x.record.channel ? chip(x.record.channel) : ""}<span>${x.record.airDate ? `aired ${esc(usDate(x.record.airDate).replace(/\/\d{4}$/, ""))}` : ""}</span><span>${esc(x.narrator)}</span></div><pre class="narr-credit">${esc(text)}</pre></div>
-          <button class="linkbtn" type="button" onclick="navigator.clipboard&&navigator.clipboard.writeText(${esc(JSON.stringify(text))}).then(()=>{this.textContent='✓ Copied'})">Copy</button>
+          <button class="linkbtn" type="button" data-copy="${esc(text)}">Copy</button>
           <form method="post" action="/narration/video/${x.record.id}/pinned">${backTo("/narration#pins")}<input type="hidden" name="on" value="1"><button class="clear secondary">Posted &amp; pinned</button></form>
         </div>`;
       })
@@ -542,10 +542,10 @@ export function workflowBlock(r: StoredRecord, a: Assignment | null, narrators: 
   }
   if (state === "approved" && a) {
     parts.push(`<div class="narr-wf"><span class="narr-state approved">Approved ${a.approvedAt ? esc(renderIn(a.approvedAt, ORG_TZ, "ET")) : ""}${a.compensationCents !== null ? ` · ${money(a.compensationCents)}` : ""}</span>${a.expenseId ? `<a class="linkbtn" href="/finance/expenses/${a.expenseId}">Its expense</a>` : ""}
-      <form method="post" action="/narration/video/${r.id}/unapprove" class="narr-inl" onsubmit="return confirm('Take the approval back? The VO is submitted again; its expense is removed if it's still unpaid.')">${backTo(back)}<button class="linkbtn">Undo approval</button></form></div>`);
+      <form method="post" action="/narration/video/${r.id}/unapprove" class="narr-inl" data-confirm="Take the approval back? The VO is submitted again; its expense is removed if it's still unpaid.">${backTo(back)}<button class="linkbtn">Undo approval</button></form></div>`);
     if (credit) {
       const text = creditComment(credit.name, credit.credit, template);
-      parts.push(`<div class="narr-wf col"><pre class="narr-credit">${esc(text)}</pre><div class="narr-wf"><button class="linkbtn" type="button" onclick="navigator.clipboard&&navigator.clipboard.writeText(${esc(JSON.stringify(text))}).then(()=>{this.textContent='✓ Copied'})">Copy the comment</button>${
+      parts.push(`<div class="narr-wf col"><pre class="narr-credit">${esc(text)}</pre><div class="narr-wf"><button class="linkbtn" type="button" data-copy="${esc(text)}">Copy the comment</button>${
         a.commentPinnedAt
           ? `<span class="narr-state approved">Pinned ${esc(renderIn(a.commentPinnedAt, ORG_TZ, "ET"))}</span><form method="post" action="/narration/video/${r.id}/pinned" class="narr-inl">${backTo(back)}<input type="hidden" name="on" value="0"><button class="linkbtn">Not pinned after all</button></form>`
           : `<form method="post" action="/narration/video/${r.id}/pinned" class="narr-inl">${backTo(back)}<input type="hidden" name="on" value="1"><button class="clear secondary">Comment posted &amp; pinned</button></form>`
@@ -559,7 +559,7 @@ export function workflowBlock(r: StoredRecord, a: Assignment | null, narrators: 
       ? "Change who narrated this?\n\nIt stays approved. If its payment is still owed, it moves to the new narrator at their pay. If it was already paid, that payment stays as it was and they get a new one to pay."
       : `Change who narrated this?\n\nIt stays ${state === "submitted" ? "submitted, with its file" : "in revisions"}, and pays the new narrator's rate when it's approved.`;
     parts.push(`<details class="narr-wf narr-change" data-keep="nc-${r.id}"><summary>Change narrator</summary>
-      <form method="post" action="/narration/video/${r.id}/reassign" class="narr-wf" onsubmit="return confirm(${esc(JSON.stringify(msg))})">${backTo(back)}
+      <form method="post" action="/narration/video/${r.id}/reassign" class="narr-wf" data-confirm="${esc(msg)}">${backTo(back)}
         <label>Who narrated it <select name="narrator" required>${narratorOptions(others, null, "Pick a narrator")}</select></label>
         <button class="clear secondary">Change narrator</button>
       </form></details>`);
@@ -600,7 +600,7 @@ export function commentEditor(c: { text: string; saved: boolean }): string {
   return `<form method="post" action="/narration/comment" class="panel narr-commentf" id="comment">
     <h2>Pinned comment <span class="sub">— the explanation every narrated video gets, pinned once it's up. Write <code>{narrator}</code> where their credit goes; without it, "🎙️ Narrated by …" is added at the end.</span></h2>
     <textarea name="text" rows="6" maxlength="${COMMENT_MAX}" aria-label="The pinned comment">${esc(c.text)}</textarea>
-    <div class="setsave"><button class="clear">Save the comment</button>${c.saved ? `<button class="clear secondary" name="text" value="" formnovalidate onclick="return confirm('Go back to the studio\\'s original wording?')">Back to the original</button>` : ""}</div>
+    <div class="setsave"><button class="clear">Save the comment</button>${c.saved ? `<button class="clear secondary" name="text" value="" formnovalidate data-confirm="Go back to the studio's original wording?">Back to the original</button>` : ""}</div>
   </form>`;
 }
 

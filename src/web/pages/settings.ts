@@ -2,6 +2,7 @@
  * Settings: the menu, API keys, limits, the login password, channels (names,
  * colours, adding), time estimates, days off, and the sidebar and dashboard.
  */
+import { SCRIPT_OPEN } from "../csp.js";
 import { CATEGORIES, CHANNELS } from "../../catalog.js";
 import { DEFAULT_ESTIMATES, TYPE_BY_ID, type WorkType, batchType, channelEstimate, estimateOverrides, taskCategoryEstimate, typeEstimate } from "../work.js";
 import { RAIL_ITEMS, type Shell, daysOffStrip, fmtMin, layout, pageHeader } from "../page.js";
@@ -371,7 +372,7 @@ function colourSettings(rows: ColourRow[], saved: string, error: string, newColo
           <input class="chname" name="n_${esc(r.id)}" value="${esc(r.name)}" required maxlength="60" spellcheck="false" autocomplete="off" aria-label="${esc(r.name)}'s name">
           <span class="src">${why(r)}${r.added ? ` · added here${r.daily && !r.units ? ` · ${r.daily} a day` : ""}` : ""}${
             r.previous?.length ? ` · <span title="A Discord message that uses an earlier name still finds it">was ${esc(r.previous.join(", "))}</span>` : ""
-          }${r.removable ? ` <button class="linkbtn" formaction="/settings/channels/remove" name="remove" value="${esc(r.id)}" formnovalidate onclick="return confirm('Take ${esc(r.name).replace(/'/g, "")} off the board?')">Take off</button>` : ""}</span>
+          }${r.removable ? ` <button class="linkbtn" formaction="/settings/channels/remove" name="remove" value="${esc(r.id)}" formnovalidate data-confirm="Take ${esc(r.name)} off the board?">Take off</button>` : ""}</span>
           ${categorySelect(r)}${everySelect(r)}${narrationSelect(r)}
         </div>`,
       )
@@ -404,7 +405,7 @@ function colourSettings(rows: ColourRow[], saved: string, error: string, newColo
       <label class="chunits" hidden>Uploads a day<input type="number" name="units" min="0" max="50" value="5" inputmode="numeric"></label>
       <button class="clear">Add channel</button>
     </div>
-    <script>
+    ${SCRIPT_OPEN}
     (function () {
       var cat = document.getElementById("chcat"), units = document.querySelector("#addchannel .chunits");
       function sync() { units.hidden = !(cat.value === "bits" || cat.value === "reading"); }

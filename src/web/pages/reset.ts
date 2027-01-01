@@ -31,7 +31,7 @@ const when = (d: Date) => `${new Intl.DateTimeFormat("en-US", { timeZone: ORG_TZ
 export function renderReset(shell: Shell, v: ResetView): string {
   const p = v.plan;
   const undoForm = (label: string) =>
-    `<form method="post" action="/calendar/reset/undo" class="rsinline"><button class="clear secondary" onclick="return confirm('Put every upload and VO day back as it was before the reset?')">${esc(label)}</button></form>`;
+    `<form method="post" action="/calendar/reset/undo" class="rsinline"><button class="clear secondary" data-confirm="Put every upload and VO day back as it was before the reset?">${esc(label)}</button></form>`;
   const notes = [
     v.done ? `<div class="rsnote ok"><p><b>Done.</b> ${esc(v.done)}</p>${undoForm("Undo the reset")}<a class="clear secondary" href="/calendar">Open the calendar</a></div>` : "",
     v.undone ? `<div class="rsnote"><p>The reset is undone: every upload and VO day is back as it was.</p></div>` : "",
@@ -41,8 +41,8 @@ export function renderReset(shell: Shell, v: ResetView): string {
   const intro = `<section class="panel rsintro">
     <p><b>A last resort for when work is far behind.</b> The pending VOs are laid out ${v.perDay} a day from ${esc(short(v.start))}, every day filled (days off skipped): every overdue VO gets a day, and VOs already due on a day stay if there's room, else move to the next day with room. Nothing is pulled earlier. Each video's upload moves to at least ${VO_BUFFER_DAYS} days after its VO, and the rest of that channel's schedule moves with it, each upload at least the channel's upload frequency (Settings → Channels) after the one before.</p>
     <p>Late VOs go first, then ones already due where there's room. Channels with the most average long-form views go first, in rounds: every channel's first VO before any channel's second. Nothing changes until you press the button at the bottom, and Undo puts everything back for a day after.</p>
-    <form method="get" action="/calendar/reset" class="rsper"><label>VOs a day <select name="per" onchange="this.form.submit()">${Array.from({ length: RESET_BOUNDS.max - RESET_BOUNDS.min + 1 }, (_, i) => i + RESET_BOUNDS.min).map((n) => `<option${n === v.perDay ? " selected" : ""}>${n}</option>`).join("")}</select></label>
-      <label>Start <select name="from" onchange="this.form.submit()"><option value="today"${v.from === "today" ? " selected" : ""}>Today, ${esc(short(v.starts.today))}: a fresh ${v.perDay} now</option><option value="tomorrow"${v.from === "tomorrow" ? " selected" : ""}>Tomorrow, ${esc(short(v.starts.tomorrow))}</option></select></label><noscript><button class="clear secondary">Show</button></noscript></form>
+    <form method="get" action="/calendar/reset" class="rsper"><label>VOs a day <select name="per" data-autosubmit>${Array.from({ length: RESET_BOUNDS.max - RESET_BOUNDS.min + 1 }, (_, i) => i + RESET_BOUNDS.min).map((n) => `<option${n === v.perDay ? " selected" : ""}>${n}</option>`).join("")}</select></label>
+      <label>Start <select name="from" data-autosubmit><option value="today"${v.from === "today" ? " selected" : ""}>Today, ${esc(short(v.starts.today))}: a fresh ${v.perDay} now</option><option value="tomorrow"${v.from === "tomorrow" ? " selected" : ""}>Tomorrow, ${esc(short(v.starts.tomorrow))}</option></select></label><noscript><button class="clear secondary">Show</button></noscript></form>
   </section>`;
 
   if (!p || !p.assign.size) {

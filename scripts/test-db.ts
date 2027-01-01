@@ -1246,7 +1246,7 @@ const { CHANNELS: CHANNELS_E2E } = await import("../src/catalog.js");
   const removed = await post(`/narration/narrators/${nia}/remove`, {});
   const chan = (await pool.query("SELECT primary_id, activated_at FROM channel_narration WHERE channel = $1", [horror])).rows[0];
   t("Removing a narrator: the × asks first; their open VO needs a narrator again, their channel has none, their profile's gone; they stay in Finance and what was approved stays theirs", [
-    listPage.body.includes(`action="/narration/narrators/${nia}/remove"`) && listPage.body.includes("return confirm("), decodeURIComponent(removed.location ?? "").includes("Removed Nia"),
+    listPage.body.includes(`action="/narration/narrators/${nia}/remove"`) && listPage.body.includes("data-confirm="), decodeURIComponent(removed.location ?? "").includes("Removed Nia"),
     (await state(v3))?.state, (await state(v3))?.narrator_id ?? null, chan?.primary_id ?? null, chan?.activated_at ?? null,
     (await pool.query("SELECT 1 FROM narrator_profiles WHERE person_id = $1", [nia])).rowCount, (await pool.query("SELECT 1 FROM fin_people WHERE id = $1", [nia])).rowCount,
     (await pool.query("SELECT count(*)::int AS n FROM vo_assignments WHERE narrator_id = $1 AND state = 'approved'", [nia])).rows[0].n === approvedBefore,

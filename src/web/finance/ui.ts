@@ -3,6 +3,7 @@
  * board, a month switcher, money that reads + / −, bar lists, the trend
  * chart, flag pills, and the channel split editor.
  */
+import { SCRIPT_OPEN } from "../csp.js";
 import { CATEGORIES, CHANNELS } from "../../catalog.js";
 import { addMonths, fmtMoney, fmtPct, monthLabel } from "../../finance/money.js";
 import { FLAG, type Flag } from "../../finance/metrics.js";
@@ -214,7 +215,7 @@ export function voiceBox(tab: string, back: string, notes: import("../../db/fina
     </form>
     ${items ? `<div class="fvnotes">${items}</div>` : ""}
   </section>
-  <script>
+  ${SCRIPT_OPEN}
   (function () {
     var box = document.querySelector("[data-voice]"); if (!box) return;
     var form = box.querySelector("[data-voice-form]"), ta = form.querySelector("textarea"), mic = form.querySelector("[data-mic]"), status = form.querySelector("[data-vstatus]");
@@ -291,7 +292,7 @@ export function channelChips(name: string, selected: string[], opts: { none?: st
 }
 
 /** Keeps every channelChips summary in step with what's ticked. Include once per page. */
-export const CHIPS_SCRIPT = `<script>
+export const CHIPS_SCRIPT = `${SCRIPT_OPEN}
 (function () {
   document.querySelectorAll("[data-chips]").forEach(function (d) {
     var out = d.querySelector("[data-chips-label]");
@@ -326,7 +327,7 @@ export function splitEditor(splits: Array<{ channel: string; weight: number }>):
     <p class="hint" style="margin:0 0 8px">Tick the channels this belongs to — none is <b>General / network-wide</b>. Several split it evenly unless you give each a %. <span class="fsplitsum" data-sum></span></p>
     <div class="fsplitgrid">${groups}</div>
   </div>
-  <script>
+  ${SCRIPT_OPEN}
   (function () {
     var box = document.querySelector("[data-splits]");
     if (!box) return;

@@ -16,6 +16,7 @@
  * carried by category so a glance tells you which side of the business a row
  * belongs to.
  */
+import { BEHAVIOUR_SCRIPT, SCRIPT_OPEN } from "./csp.js";
 import { CATEGORIES, CHANNELS, channelInk } from "../catalog.js";
 import { CSS } from "./styles.js";
 import { FORMAT_BY_ID, formatOfTitle } from "./stories/formats.js";
@@ -82,12 +83,12 @@ export function layout(title: string, shell: Shell | null, body: string): string
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link href="https://fonts.googleapis.com/css2?family=Bricolage+Grotesque:opsz,wght@12..96,600;12..96,700;12..96,800&family=Archivo:wght@400;500;600;700&display=swap" rel="stylesheet">
 <style>${CSS}</style>
-<script>try{if(localStorage.getItem("rail")==="closed")document.documentElement.classList.add("rail-closed")}catch(e){}</script>
+${SCRIPT_OPEN}try{if(localStorage.getItem("rail")==="closed")document.documentElement.classList.add("rail-closed")}catch(e){}</script>
 </head><body>${
     shell
       ? `<div class="shell">${sidebar(shell)}<main>${body}</main></div>`
       : `<main style="max-width:none">${body}</main>`
-  }<script>
+  }${SCRIPT_OPEN}
   // The sidebar button: remembered per browser. "[" does the same.
   function toggleRail() {
     var closed = document.documentElement.classList.toggle("rail-closed");
@@ -131,7 +132,7 @@ export function layout(title: string, shell: Shell | null, body: string): string
     put();
     window.addEventListener("load", put);
   })();
-  </script></body></html>`;
+  </script>${BEHAVIOUR_SCRIPT}</body></html>`;
 }
 
 /**
@@ -300,7 +301,7 @@ export function pageHeader(title: string, extra = ""): string {
     timeZone: ORG_TZ, weekday: "long", day: "numeric", month: "long",
   }).format(now);
   return `<header class="page">
-    <button class="railtoggle" type="button" onclick="toggleRail()"
+    <button class="railtoggle" type="button" data-action="toggle-rail"
       aria-label="Hide or show the sidebar" title="Hide or show the sidebar ( [ )">
       <svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round">
         <rect x="2.5" y="3.5" width="15" height="13" rx="3"/><path d="M7.5 3.5v13"/>
@@ -480,7 +481,7 @@ export function bell(notices: Notice[], seen: number): string {
       <div class="nempty nfiltered" hidden>Nothing of this kind right now.</div>
     </div>
   </div>
-  <script>
+  ${SCRIPT_OPEN}
   (function () {
     var bell = document.getElementById("bell"), panel = document.getElementById("notices");
     var count = document.getElementById("bellcount"), alerts = document.getElementById("alerts");
@@ -849,7 +850,7 @@ export function channelPauseButton(shell: Shell, channel: string, size: "full" |
     ? `Paused since ${usDate(since)} — resume and its work comes back with its deadlines`
     : "Pause production: its work comes off every deadline, the calendar and the bell, and no new daily batches open";
   return `<form method="post" action="/channels/${since ? "resume" : "pause"}" class="chpause${size === "compact" ? " compact" : ""}"${
-    since ? "" : ` onsubmit="return confirm('Pause ${esc(channel.replace(/'/g, ""))}? Its open work comes off every deadline until you resume it.')"`
+    since ? "" : ` data-confirm="Pause ${esc(channel)}? Its open work comes off every deadline until you resume it."`
   }><input type="hidden" name="channel" value="${esc(channel)}"><button class="clear secondary${since ? " on" : ""}" title="${esc(tip)}">${since ? PLAY_ICON : PAUSE_ICON}<span>${label}</span></button></form>`;
 }
 
@@ -972,7 +973,7 @@ export function scriptCard(sc: StoredScript, colour: string, from = ""): string 
       <div class="sacts">
         ${inLab ? `<form method="post" action="/story-lab/check#check"><input type="hidden" name="title" value="${esc(sc.title)}"><input type="hidden" name="script" value="${esc(sc.body)}"><button class="clear secondary">Check its structure</button></form>` : ""}
         ${sc.url ? `<form method="post" action="/scripts/${sc.id}/refresh"><button class="clear secondary" title="Read the doc again for its latest draft">Re-read the doc</button></form>` : ""}
-        <form method="post" action="/scripts/${sc.id}/remove" onsubmit="return confirm('Remove this script? Story Lab stops learning from it.')"><button class="clear secondary">Remove</button></form>
+        <form method="post" action="/scripts/${sc.id}/remove" data-confirm="Remove this script? Story Lab stops learning from it."><button class="clear secondary">Remove</button></form>
       </div>
     </div>`;
 }
@@ -1071,7 +1072,7 @@ export function fmtMin(m: number): string {
 }
 
 /** One tooltip for every element with data-tip ("title|line|line"). */
-export const TIP_SCRIPT = `<div class="ftip" id="ftip" hidden></div><script>
+export const TIP_SCRIPT = `<div class="ftip" id="ftip" hidden></div>${SCRIPT_OPEN}
 (function () {
   var tip = document.getElementById("ftip");
   if (!tip) return;

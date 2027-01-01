@@ -4,6 +4,7 @@
  * the same selection. Revenue is always marked as an estimate; a figure with
  * missing readings says so instead of showing a gap as zero.
  */
+import { SCRIPT_OPEN } from "../csp.js";
 import { esc, safeHref, safeUrl } from "../html.js";
 import { TIP_SCRIPT, layout, niceStep, pageHeader, type Shell } from "../page.js";
 import { ORG_TZ, usDate } from "../../parse/derive.js";
@@ -121,7 +122,7 @@ function filters(o: Overview): string {
       <button class="clear">Apply</button>
     </div>
   </form>
-  <script>
+  ${SCRIPT_OPEN}
   (function () {
     var f = document.getElementById("ntf");
     var range = document.getElementById("ntrange"), custom = f.querySelector(".nt-custom");
@@ -368,7 +369,7 @@ function leaderboard(o: Overview): string {
     </tr>`;
   }).join("");
   return `<section class="panel nt-panel" id="leaders"><div class="nt-head"><h2>Channel leaderboard</h2>
-      <form method="get" action="/network#leaders" class="nt-inline">${hiddenQuery(q, ["lsort"])}<label>Rank by <select name="lsort" onchange="this.form.submit()">${sorts}</select></label><noscript><button class="clear sm">Go</button></noscript></form>
+      <form method="get" action="/network#leaders" class="nt-inline">${hiddenQuery(q, ["lsort"])}<label>Rank by <select name="lsort" data-autosubmit>${sorts}</select></label><noscript><button class="clear sm">Go</button></noscript></form>
       <div class="nt-tabs">${modeTabs}</div></div>
     <div class="nt-scroll"><table class="nt-table nt-leaders"><thead><tr><th class="l">#</th><th class="l">Channel</th><th>${rel ? "Views / 1K subs" : "Views"}</th><th>Est. revenue</th><th>${rel ? "Subs growth" : "Net subs"}</th><th>Uploads</th>
       <th title="Views against the previous period, like for like">Change</th><th title="Median views at 7 days of the period's uploads">Per upload</th><th>Est. RPM</th><th title="Last 7 days against the 7 before">Momentum</th><th title="Share of the period's uploads at 2× their channel's usual or more">Outliers</th></tr></thead><tbody>${rows}</tbody></table></div>

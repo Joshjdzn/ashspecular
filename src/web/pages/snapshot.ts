@@ -3,6 +3,7 @@
  * and save it as a PNG (drawn in the browser from the SVG), copy it, or keep
  * the SVG.
  */
+import { SCRIPT_OPEN } from "../csp.js";
 import { esc } from "../html.js";
 import { layout, pageHeader, type Shell } from "../page.js";
 import { shiftDate } from "../../parse/derive.js";
@@ -63,7 +64,7 @@ export function renderSnapshot(shell: Shell, v: SnapshotView): string {
       </div>
     </section>
     <div class="snapframe" id="snap" data-name="${esc(name)}">${v.svg}</div>
-    <script>
+    ${SCRIPT_OPEN}
     (function () {
       var box = document.getElementById("snap"), msg = document.getElementById("snap-msg");
       var name = box.getAttribute("data-name");

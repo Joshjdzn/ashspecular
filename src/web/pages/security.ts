@@ -74,7 +74,7 @@ export function renderSecurity(shell: Shell, d: SecurityData): string {
   ${d.error ? `<p class="flash err" role="alert">${esc(d.error)}</p>` : ""}
   ${d.newLink ? `<section class="panel newlink"><h2>${d.newLink.kind === "invite" ? "Invitation link" : "Password reset link"}</h2>
     <p class="hint">Shown once. Copy it and send it yourself — the board sends no email. It works once and expires (${d.newLink.kind === "invite" ? "7 days" : "24 hours"}).</p>
-    <input class="copylink" readonly value="${esc(d.newLink.url)}" onclick="this.select()" aria-label="Link to share"></section>` : ""}
+    <input class="copylink" readonly value="${esc(d.newLink.url)}" data-select aria-label="Link to share"></section>` : ""}
   <section class="panel">
     <h2>Accounts <span class="n">${d.accounts.length}</span></h2>
     <p class="hint">Each person signs in with their own email and password. Access is checked on the server for every page and action. New accounts wait for you to activate them.</p>

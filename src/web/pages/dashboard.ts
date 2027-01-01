@@ -2,6 +2,7 @@
  * The dashboard: the deadline chart, the category columns, revisions, what
  * needs assigning next, and the bell's notices.
  */
+import { SCRIPT_OPEN } from "../csp.js";
 import { CATEGORIES, CHANNELS } from "../../catalog.js";
 import { coverageTimeline, productionQueue } from "./production.js";
 import type { ProductionView } from "../productiondata.js";
@@ -408,7 +409,7 @@ export function renderDashboard(
     </div>
     <div class="catcols" id="catcols" data-n="${shown}" style="--n:${Math.max(shown, 1)}">${columns}</div>
     <div class="empty nocols"${shown ? " hidden" : ""}>Pick a category under Columns to see its work here.</div>
-    <script>
+    ${SCRIPT_OPEN}
     // Tick a category and its column appears; drag a column by its grip (or
     // use the arrows in the menu) to put it where you want. Both are kept in
     // cookies so the dashboard opens the same way next time.
