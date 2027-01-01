@@ -214,6 +214,13 @@ export interface Comparison {
  * columns), every identifier still present, attachments and encrypted
  * settings intact, sequences not moved backwards.
  */
+/**
+ * The ops tooling's own journals: the backup writes its run row around the
+ * snapshot (started before the inventory, finished after) and a release
+ * records itself. Their rows may only grow; earlier rows aren't compared.
+ */
+export const OPS_JOURNALS = new Set(["backup_runs", "release_runs"]);
+
 export function compareInventories(before: Inventory, after: Inventory, expected: { changes?: ExpectedChange[] } = {}): Comparison {
   const problems: string[] = [];
   const notes: string[] = [];
@@ -231,6 +238,11 @@ export function compareInventories(before: Inventory, after: Inventory, expected
     if (added.length) notes.push(`table ${table} gained column(s): ${added.join(", ")}`);
     const exp = changes.get(table);
     // Rows: the same unless an approved change says how they may move.
+    if (OPS_JOURNALS.has(table)) {
+      if (a.rows < b.rows) problems.push(`table ${table}: rows fell from ${b.rows} to ${a.rows} (the ops journal only grows)`);
+      else notes.push(`table ${table}: the ops journal (${b.rows} → ${a.rows} rows) isn't compared row by row; the backup and release write to it themselves`);
+      continue;
+    }
     const rule = table === "schema_migrations" ? { delta: applied } : exp?.rows ?? "same";
     if (rule === "same" && a.rows !== b.rows) problems.push(`table ${table}: ${b.rows} rows before, ${a.rows} after`);
     else if (rule === "grow" && a.rows < b.rows) problems.push(`table ${table}: rows fell from ${b.rows} to ${a.rows} (only growth was approved)`);

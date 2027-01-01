@@ -3796,6 +3796,16 @@ section("Team — delivery metrics, hiring moves, goals (Sprint 02 §15–§27)"
   t("article slugs are plain", [tr.slugOf("Bits: no AI imagery!"), tr.slugOf("***")], ["bits-no-ai-imagery", "article"]);
 }
 
+section("Preservation — the ops journals");
+{
+  const { compareInventories } = await import("../src/ops/inventory.js");
+  const table = (rows: number, fp: string) => ({ rows, columns: ["id", "ok"], fingerprint: fp, fingerprintColumns: ["id", "ok"], columnFingerprints: { id: fp, ok: fp } });
+  const inv = (tables: Record<string, unknown>) => ({ takenAt: "", database: "x", serverVersion: "16", migrations: { count: 1, last: "a", names: ["a"] }, tables, identifiers: {}, sequences: {}, orphans: {}, attachments: { count: 0, fingerprint: "" }, encryptedSettings: { total: 0, readable: null, keys: [] }, constraints: [], indexes: [] }) as never;
+  const r = compareInventories(inv({ backup_runs: table(1, "x"), records: table(5, "r") }), inv({ backup_runs: table(1, "y"), records: table(5, "r") }));
+  t("the backup's own journal row finishing after the snapshot isn't a preservation problem", r.problems, []);
+  t("…but the journal can't shrink, and other tables are still compared", [compareInventories(inv({ backup_runs: table(2, "x") }), inv({ backup_runs: table(1, "x") })).problems.length, compareInventories(inv({ records: table(5, "r") }), inv({ records: table(5, "q") })).problems.length], [1, 1]);
+}
+
 section("Release safety — test isolation, database TLS, proxies, audit redaction");
 {
   const { databaseProblem } = await import("./isolation.js");
