@@ -15,6 +15,9 @@ import cookie from "@fastify/cookie";
 import formbody from "@fastify/formbody";
 import { config, hasDatabase } from "../config.js";
 import { prepareDatabase } from "../db/prepare.js";
+import { pool } from "../db/pool.js";
+import { historyProblem, migrationStatus } from "../db/migrate.js";
+import { onShutdown } from "../process.js";
 import { onChannelsChanged } from "../db/channelsettings.js";
 import { forgetLoginFailures, loadBoardPassword, loadLoginFailures, recordLoginFailure } from "../db/password.js";
 import { listScripts } from "../db/scripts.js";
@@ -27,8 +30,6 @@ import { startCompetitorJobs } from "../jobs/competitors.js";
 import { startStoryIdeas } from "../jobs/storyideas.js";
 import { startDaysOffJobs } from "../jobs/daysoff.js";
 import { startHourlyRead } from "../jobs/hourly.js";
-import { repairCatchUpPushes } from "../jobs/postcheck.js";
-import { restoreMoves } from "../db/records.js";
 import { COOKIE_NAME, checkPassword, clearLoginFailures, cookieOptions, issueToken, loginWait, noteLoginFailure, verifyToken } from "./auth.js";
 import { originIsThisBoard, wantsJson } from "./http.js";
 import { renderError, renderLogin } from "./page.js";
@@ -59,7 +60,21 @@ import { registerNarration } from "./routes/narration.js";
 import { registerProduction } from "./routes/production.js";
 import { startNarrationJobs } from "../jobs/narration.js";
 
-const PUBLIC = new Set(["/login", "/healthz"]);
+/**
+ * Reachable without signing in, each for a reason:
+ *   /login    the sign-in itself.
+ *   /healthz  liveness for Railway: the process answers. Says nothing else.
+ *   /readyz   readiness: the database answers and the schema matches the code.
+ *             Only "ok"/"not ready" and the count of pending migrations.
+ */
+const PUBLIC = new Set(["/login", "/healthz", "/readyz"]);
+
+/** How many proxies sit in front (Railway: one). Trusting more lets a client pick its own address. */
+export function trustedProxies(env: NodeJS.ProcessEnv = process.env): number {
+  const v = env.TRUST_PROXY?.trim();
+  if (v && /^\d+$/.test(v)) return Number(v);
+  return env.RAILWAY_ENVIRONMENT_NAME || env.RAILWAY_ENVIRONMENT ? 1 : 0;
+}
 
 export async function startWeb(): Promise<void> {
   if (!config.dashboardPassword) {
@@ -87,13 +102,7 @@ export async function startWeb(): Promise<void> {
     await loadLoginFailures().catch((err) => console.error("[auth] couldn't read failed sign-ins:", err));
     // Scripts pasted in or read from a doc: Story Lab and the idea hooks learn from them.
     setBoardScripts(await listScripts().catch((err) => (console.error("[scripts] couldn't read them:", err), [])));
-    // Once: undo the first posting catch-up's multi-day pushes (see jobs/postcheck.ts).
-    await repairCatchUpPushes(restoreMoves)
-      .then((r) => {
-        if (r?.restored.length) console.log(`[posts] put back ${r.restored.length} catch-up push(es): ${r.restored.join("; ")}`);
-        if (r?.left.length) console.warn(`[posts] left ${r.left.length} catch-up push(es) changed since, for It was posted: ${r.left.join("; ")}`);
-      })
-      .catch((err) => console.error("[posts] couldn't repair the catch-up pushes:", err));
+    // One-off repairs (the catch-up pushes of 2026) are explicit commands now: npm run repair.
     // What's new: each change is announced from the first start that ships it.
     setReleaseTimes(await markReleases(RELEASES).catch((err) => (console.error("[whats-new] couldn't mark the releases:", err), new Map())));
   }
@@ -115,6 +124,7 @@ export async function startWeb(): Promise<void> {
     startDaysOffJobs();
   }
 
+  onShutdown("web server", () => app.close(), 10);
   await app.listen({ port: config.port, host: "0.0.0.0" });
   console.log(`[web] listening on :${config.port}`);
   console.log(`[web] storage: ${hasDatabase ? "connected" : "none — set DATABASE_URL"}`);
@@ -143,7 +153,8 @@ async function compressed(request: FastifyRequest, reply: FastifyReply, payload:
  * `onRoute` hears each route as it's added.
  */
 export async function buildApp(opts: { everyRoute?: boolean; onRoute?: (method: string, url: string) => void } = {}): Promise<FastifyInstance> {
-  const app = Fastify({ logger: false, trustProxy: true });
+  const app = Fastify({ logger: false, // Fastify takes a hop count here (proxy-addr); its types only list boolean/string.
+    trustProxy: (trustedProxies() || false) as unknown as boolean });
   if (opts.onRoute) app.addHook("onRoute", (r) => { for (const m of [r.method].flat()) opts.onRoute!(String(m), r.url); });
   await app.register(cookie);
   await app.register(formbody);
@@ -197,6 +208,18 @@ export async function buildApp(opts: { everyRoute?: boolean; onRoute?: (method: 
   });
 
   app.get("/healthz", async () => ({ ok: true }));
+  app.get("/readyz", async (_request, reply) => {
+    if (!hasDatabase) return reply.code(503).send({ ok: false, reason: "no database" });
+    try {
+      await pool.query("SELECT 1");
+      const s = await migrationStatus();
+      const ready = !s.pending.length && !historyProblem(s);
+      return reply.code(ready ? 200 : 503).send({ ok: ready, pending: s.pending.length, history: historyProblem(s) ? "mismatch" : "ok" });
+    } catch (err) {
+      console.error("[web] readiness check failed:", err);
+      return reply.code(503).send({ ok: false, reason: "database unreachable" });
+    }
+  });
 
   // Finance, the Bits Idea Feed, Competitors and Network Overview: their own sections, the same shell.
   if (hasDatabase || opts.everyRoute) {

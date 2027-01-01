@@ -25,6 +25,7 @@
  * Daily batches (Bits, Reading, the Specular movie) aren't checked: they're
  * their own day's work.
  */
+import { auditSafely } from "../db/audit.js";
 import { pool } from "../db/pool.js";
 import { ORG_TZ, dateIn, instantIn, shiftDate } from "../parse/derive.js";
 import { getRecord, setUploaded, snapshotMoves, type MoveSnapshot, type StoredRecord } from "../db/records.js";
@@ -248,7 +249,7 @@ const REPAIR_FLAG = "repair:posting-catch-up-2026-10";
  * videos it moved has changed since; one that has is left, and logged, for
  * It was posted on its page. Newest first.
  */
-export async function repairCatchUpPushes(restore: (snaps: MoveSnapshot[]) => Promise<void>): Promise<{ restored: string[]; left: string[] } | null> {
+export async function repairCatchUpPushes(restore: (snaps: MoveSnapshot[]) => Promise<void>, opts: { dryRun?: boolean } = {}): Promise<{ restored: string[]; left: string[] } | null> {
   const done = await pool.query("SELECT 1 FROM app_settings WHERE key = $1", [REPAIR_FLAG]);
   if (done.rows.length) return null;
   const { rows } = await pool.query<{ id: number; channel: string; day: string; pushed_to: string; at: Date; snapshot: MoveSnapshot[] }>(
@@ -268,10 +269,13 @@ export async function repairCatchUpPushes(restore: (snaps: MoveSnapshot[]) => Pr
       left.push(label);
       continue;
     }
+    restored.push(label);
+    if (opts.dryRun) continue;
     await restore(snaps);
     await pool.query("UPDATE missed_posts SET undone_at = now() WHERE id = $1", [row.id]);
-    restored.push(label);
+    await auditSafely({ action: "repair.catch-up-push.undone", entityType: "missed_post", entityId: row.id, before: { day: row.day, pushedTo: row.pushed_to }, after: { undone: true }, reason: "one-off repair of the first posting catch-up's multi-day pushes" });
   }
+  if (opts.dryRun) return { restored, left };
   await pool.query("INSERT INTO app_settings (key, value, secret, updated_at) VALUES ($1, 'done', false, now()) ON CONFLICT (key) DO NOTHING", [REPAIR_FLAG]);
   return { restored, left };
 }

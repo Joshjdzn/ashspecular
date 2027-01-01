@@ -4,19 +4,15 @@
  * the main form actions — on an empty board, and again once there's a little
  * of everything in it. Nothing may answer 500.
  *
- * It writes to the database it's given, so it only runs on one whose name
- * says it's for tests (specular_test, ci_test…). CI starts one for it:
+ * It writes to the database it's given, so it only runs on a local one whose
+ * name ends in _test (scripts/isolation.ts checks, and blocks the network). CI starts one for it:
  *
  *   DATABASE_URL=postgres://…/specular_test npm run test:db
  */
-import { config, hasDatabase } from "../src/config.js";
+import { isolate } from "./isolation.js";
 
-// The last part of the path, before any ?query (a socket address like postgres://u@/db?host=… has no host for URL to parse).
-const dbName = config.databaseUrl.split("?")[0]!.split("/").pop() ?? "";
-if (!hasDatabase || !/test/i.test(dbName)) {
-  console.error(`test:db needs DATABASE_URL pointing at a database named for tests (got "${dbName || "none"}"). It writes to it.`);
-  process.exit(1);
-}
+// A local database named *_test, no outbound connections, test-only credentials (scripts/isolation.ts).
+isolate({ needsDatabase: true });
 
 const { migrate } = await import("../src/db/migrate.js");
 const { prepareDatabase } = await import("../src/db/prepare.js");

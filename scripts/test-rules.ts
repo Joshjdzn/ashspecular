@@ -7,6 +7,7 @@
  * Runs with no API key and no database, so it stays fast enough to run on
  * every change to derive.ts or the catalog.
  */
+import "./isolation-rules.js";
 import { CATEGORIES, CHANNELS, DARK_SURFACES, categoryChoices, channelInk, matchChannel } from "../src/catalog.js";
 import {
   ORG_TZ,
@@ -2806,7 +2807,7 @@ section("Every environment variable is documented");
       if (e.isDirectory()) walk(new URL(`${e.name}/`, dir));
       else if (e.name.endsWith(".ts")) {
         const src = readFileSync(new URL(e.name, dir), "utf8");
-        for (const m of src.matchAll(/process\.env\.([A-Z][A-Z0-9_]+)|\bopt\("([A-Z][A-Z0-9_]+)"|\benv: "([A-Z][A-Z0-9_]+)"/g)) used.add(m[1] ?? m[2] ?? m[3]!);
+        for (const m of src.matchAll(/process\.env\.([A-Z][A-Z0-9_]+)|\bopt\("([A-Z][A-Z0-9_]+)"|\benv: "([A-Z][A-Z0-9_]+)"|\benv\.([A-Z][A-Z0-9_]+)/g)) used.add(m[1] ?? m[2] ?? m[3] ?? m[4]!);
       }
     }
   };
@@ -3247,7 +3248,7 @@ section("Every route is behind the sign-in");
   const app = await buildApp({ everyRoute: true, onRoute: (m, u) => routes.push([m, u]) });
   await app.ready();
   const fill = (url: string) => url.replace(/:(\w+)\?/g, "2026-10-02").replace(/:(\w+)/g, (_, p: string) => (p === "date" ? "2026-10-02" : p === "ym" ? "2026-10" : "1"));
-  const open = new Set(["GET /login", "POST /login", "GET /healthz", "GET /calendar.ics"]);
+  const open = new Set(["GET /login", "POST /login", "GET /healthz", "GET /readyz", "GET /calendar.ics"]);
   const leaks: string[] = [];
   for (const [method, url] of routes) {
     if (method === "HEAD" || open.has(`${method} ${url}`)) continue;
@@ -3280,6 +3281,66 @@ section("Every route is behind the sign-in");
   setSessionEpoch("");
   t("…and with it never used, sign-ins are signed as before (nobody is signed out by the change)", verifyToken(before), true);
   await app.close();
+}
+
+
+section("Release safety — migrations, environments, the start policy");
+{
+  const { compareHistory, historyProblem, checksumOf, isTransactional } = await import("../src/db/migrate.js");
+  const { appEnv, startDecision, unsafeTargetReason } = await import("../src/db/release.js");
+  const files = [
+    { name: "001_a.sql", sql: "A", checksum: checksumOf("A"), transactional: true },
+    { name: "002_b.sql", sql: "B", checksum: checksumOf("B"), transactional: true },
+  ];
+  const at = new Date();
+  const s1 = compareHistory(files, [{ name: "001_a.sql", appliedAt: at, checksum: null }]);
+  t("history: one pending, the old row without a checksum is to be recorded, nothing wrong", [s1.pending, s1.unchecked, historyProblem(s1)], [["002_b.sql"], ["001_a.sql"], null]);
+  const s2 = compareHistory(files, [{ name: "001_a.sql", appliedAt: at, checksum: checksumOf("A edited") }]);
+  t("history: an applied file edited afterwards is drift, and stops everything", [s2.drift, historyProblem(s2)?.startsWith("Applied migration file(s) were edited")], [["001_a.sql"], true]);
+  const s3 = compareHistory(files, [{ name: "001_a.sql", appliedAt: at, checksum: checksumOf("A") }, { name: "099_future.sql", appliedAt: at, checksum: "x" }]);
+  t("history: a migration the code doesn't know means the database is newer than the code", [s3.unknown, Boolean(historyProblem(s3)?.includes("newer than the code"))], [["099_future.sql"], true]);
+  t("checksums ignore Windows line endings; a no-transaction marker is read from the first line", [checksumOf("a\r\nb") === checksumOf("a\nb"), isTransactional("-- migrate: no-transaction\nCREATE INDEX CONCURRENTLY x"), isTransactional("CREATE TABLE x ()")], [true, false, true]);
+  t("environments: explicit APP_ENV, Railway's production, NODE_ENV, or local", [
+    appEnv({ APP_ENV: "staging" }), appEnv({ RAILWAY_ENVIRONMENT_NAME: "production" }), appEnv({ RAILWAY_ENVIRONMENT_NAME: "pr-12" }), appEnv({ NODE_ENV: "production" }), appEnv({}),
+  ], ["staging", "production", "staging", "production", "local"]);
+  const pending = compareHistory(files, [{ name: "001_a.sql", appliedAt: at, checksum: checksumOf("A") }]);
+  t("a production start never applies pending migrations; it refuses with the release steps", [startDecision(pending, { NODE_ENV: "production" }).action, startDecision(pending, { NODE_ENV: "production" }).message.includes("DEPLOYMENT.md")], ["refuse", true]);
+  t("…unless MIGRATE_ON_START=true is set deliberately; a local start migrates as before unless told not to", [
+    startDecision(pending, { NODE_ENV: "production", MIGRATE_ON_START: "true" }).action, startDecision(pending, {}).action, startDecision(pending, { MIGRATE_ON_START: "false" }).action,
+  ], ["migrate", "migrate", "refuse"]);
+  t("a start with drifted history refuses everywhere, even locally", startDecision(s2, {}).action, "refuse");
+  t("a current schema starts", startDecision(compareHistory(files, files.map((f) => ({ name: f.name, appliedAt: at, checksum: f.checksum }))), { NODE_ENV: "production" }).action, "ok");
+  const prod = { NODE_ENV: "production", DATABASE_URL: "postgres://u:p@db.internal:5432/railway" };
+  t("changing production needs CONFIRM_PRODUCTION naming the database", [Boolean(unsafeTargetReason("migrate", prod)), unsafeTargetReason("migrate", { ...prod, CONFIRM_PRODUCTION: "wrong" }) !== null, unsafeTargetReason("migrate", { ...prod, CONFIRM_PRODUCTION: "railway" })], [true, true, null]);
+  t("a laptop with a remote DATABASE_URL can't change it without ALLOW_REMOTE_DATABASE=1; a local one can", [
+    unsafeTargetReason("repair", { DATABASE_URL: "postgres://u@prod.example.com/x" })?.includes("remote host"), unsafeTargetReason("repair", { DATABASE_URL: "postgres://u@prod.example.com/x", ALLOW_REMOTE_DATABASE: "1" }), unsafeTargetReason("repair", { DATABASE_URL: "postgres://u@localhost/x_test" }),
+  ], [true, null, null]);
+}
+
+section("Release safety — test isolation, database TLS, proxies, audit redaction");
+{
+  const { databaseProblem } = await import("./isolation.js");
+  t("tests refuse a remote host, a name not ending in _test, and Railway or production markers", [
+    Boolean(databaseProblem("postgres://u@db.example.com/x_test", {})), Boolean(databaseProblem("postgres://u@localhost/mytestdb", {})), Boolean(databaseProblem("postgres://u@localhost/x_test", { RAILWAY_PROJECT_ID: "1" })),
+    Boolean(databaseProblem("postgres://u@localhost/x_test", { APP_ENV: "production" })), databaseProblem("postgres://u@localhost/specular_test", {}), databaseProblem("postgres://u@ci-db/ci_test", { TEST_DB_ALLOWED_HOSTS: "ci-db" }),
+  ], [true, true, true, true, null, null]);
+  const net = await import("node:net");
+  const blocked = await new Promise<string>((resolve) => {
+    const s = net.connect({ host: "example.com", port: 443 });
+    s.on("error", (e) => resolve(e.message));
+    s.on("connect", () => (s.destroy(), resolve("connected")));
+  });
+  t("an outbound socket to a real host is blocked during tests, not just fetch", blocked.includes("blocked during tests"), true);
+  const { sslOptions } = await import("../src/db/pool.js");
+  t("database TLS: the earlier behaviour unless DATABASE_SSL chooses; sslmode in the URL is left to pg", [
+    sslOptions("postgres://u@postgres.railway.internal/railway", {}), sslOptions("postgres://u@localhost/x", {}), sslOptions("postgres://u@h/x", { DATABASE_SSL: "verify" }), sslOptions("postgres://u@h/x", { DATABASE_SSL: "off" }), sslOptions("postgres://u@h/x?sslmode=require", { DATABASE_SSL: "verify" }),
+  ], [{ rejectUnauthorized: false }, undefined, { rejectUnauthorized: true }, undefined, undefined]);
+  const { trustedProxies } = await import("../src/web/server.js");
+  t("proxies trusted: one on Railway, none locally, or TRUST_PROXY", [trustedProxies({ RAILWAY_ENVIRONMENT_NAME: "production" }), trustedProxies({}), trustedProxies({ TRUST_PROXY: "2" })], [1, 0, 2]);
+  const { redact } = await import("../src/db/audit.js");
+  t("audit values: secrets, bank details and contact details are redacted, bytes and long text aren't stored", redact({ title: "X", api_key: "sk-1", password: "p", bank_account: "123", contact: "a@b.c", data: Buffer.from("abc"), note: "n".repeat(600), nested: { refresh_token: "r", ok: 1 } }), {
+    title: "X", api_key: "[redacted]", password: "[redacted]", bank_account: "[redacted]", contact: "[redacted]", data: "[3 bytes]", note: `${"n".repeat(500)}… [600 chars]`, nested: { refresh_token: "[redacted]", ok: 1 },
+  });
 }
 
 console.log(
