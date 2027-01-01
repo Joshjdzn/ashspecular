@@ -94,6 +94,8 @@ export function configProblems(env: NodeJS.ProcessEnv = process.env): { fatal: s
   if (set("DASHBOARD_PASSWORD") && !set("SESSION_SECRET")) {
     warnings.push("SESSION_SECRET isn't set, so DASHBOARD_PASSWORD signs sign-ins and encrypts the keys saved in Settings: changing it on Railway signs everyone out and those keys must be entered again. Set SESSION_SECRET to a long random value.");
   }
+  if (set("SESSION_SECRET") && set("SESSION_SECRET") === set("DASHBOARD_PASSWORD")) warnings.push("SESSION_SECRET is the same as DASHBOARD_PASSWORD: give it its own long random value (after setting LEGACY_KEY_SECRET, see DEPLOYMENT.md).");
+  if (set("DATA_ENCRYPTION_KEY") && !/^([0-9a-f]{64}|[A-Za-z0-9+/]{43}=?)$/i.test(set("DATA_ENCRYPTION_KEY"))) fatal.push("DATA_ENCRYPTION_KEY must be 32 bytes: 64 hex characters or base64 (npm run keys -- generate).");
   if (/^(1|true|yes)$/i.test(set("DASHBOARD_PASSWORD_RESET"))) warnings.push("DASHBOARD_PASSWORD_RESET is on: remove it once you've signed in, or the password resets at every restart.");
   return { fatal, warnings };
 }

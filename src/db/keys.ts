@@ -2,15 +2,14 @@
  * API keys and limits set in Settings instead of on Railway. A value set here
  * takes over from the server variable of the same name (each feature reads
  * its key when it runs, so a change applies straight away); clearing it goes
- * back to the variable. Keys are encrypted at rest (AES-256-GCM, keyed from
- * SESSION_SECRET) and only ever shown masked.
+ * back to the variable. Keys are encrypted at rest (AES-256-GCM, crypto.ts:
+ * DATA_ENCRYPTION_KEY, or the legacy SESSION_SECRET-derived key) and only ever shown masked.
  *
  * YouTube takes several keys: when one's daily quota runs out, the next is
  * used until midnight Pacific.
  */
-import { createCipheriv, createDecipheriv, createHash, randomBytes } from "node:crypto";
+import { openValue, sealValue } from "./crypto.js";
 import { pool } from "./pool.js";
-import { config } from "../config.js";
 
 export interface KeyDef {
   id: string;
@@ -33,22 +32,12 @@ export const LIMIT_DEFS = [{ id: "storylab", env: "STORYLAB_AI_DAILY", label: "S
 /** The server's own values, before anything set here took over. */
 const ORIGINAL = new Map<string, string | undefined>([...KEY_DEFS, ...LIMIT_DEFS].map((d) => [d.env, process.env[d.env]]));
 
-const cipherKey = () => createHash("sha256").update(`specular-keys|${config.sessionSecret}`).digest();
+/** Sealing goes through crypto.ts: versioned keys, independent of the sign-in secret, legacy values still readable. */
 export function seal(plain: string): string {
-  const iv = randomBytes(12);
-  const c = createCipheriv("aes-256-gcm", cipherKey(), iv);
-  const body = Buffer.concat([c.update(plain, "utf8"), c.final()]);
-  return Buffer.concat([iv, c.getAuthTag(), body]).toString("base64");
+  return sealValue(plain);
 }
 export function unseal(sealed: string): string | null {
-  try {
-    const b = Buffer.from(sealed, "base64");
-    const d = createDecipheriv("aes-256-gcm", cipherKey(), b.subarray(0, 12));
-    d.setAuthTag(b.subarray(12, 28));
-    return Buffer.concat([d.update(b.subarray(28)), d.final()]).toString("utf8");
-  } catch {
-    return null;
-  }
+  return openValue(sealed);
 }
 
 /** "AIzaSyB…3kFq" — enough to tell keys apart, never enough to use one. */

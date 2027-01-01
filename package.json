@@ -29,7 +29,8 @@
     "migrate:status": "node --import tsx src/db/migrate.ts --status",
     "migrate:dry": "node --import tsx src/db/migrate.ts --dry-run",
     "repair": "node --import tsx scripts/repair.ts",
-    "ops": "node --import tsx scripts/ops.ts"
+    "ops": "node --import tsx scripts/ops.ts",
+    "keys": "node --import tsx scripts/keys.ts"
   },
   "dependencies": {
     "@anthropic-ai/sdk": "^0.127.0",

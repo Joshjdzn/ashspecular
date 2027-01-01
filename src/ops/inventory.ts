@@ -15,6 +15,7 @@
  * still operational data: keep it with the backups, not in the repository.
  */
 import type pg from "pg";
+import { SEALED_LOCATIONS } from "../db/crypto.js";
 
 export interface TableInventory {
   columns: string[];
@@ -142,14 +143,18 @@ export async function takeInventory(db: pg.ClientBase | pg.Pool, opts: Inventory
     const { rows } = await db.query("SELECT count(*)::int AS n, coalesce(sum(length(data)), 0)::bigint AS b, coalesce(md5(string_agg(md5(data), '' ORDER BY id)), 'empty') AS f FROM fin_attachments");
     out.attachments = { count: Number(rows[0].n), bytes: Number(rows[0].b), fingerprint: String(rows[0].f) };
   }
-  if (out.tables.app_settings) {
-    const { rows } = await db.query("SELECT key, value FROM app_settings WHERE secret ORDER BY key");
-    out.encryptedSettings = {
-      total: rows.length,
-      readable: opts.canUnseal ? rows.filter((x) => opts.canUnseal!(String(x.value))).length : null,
-      keys: rows.map((x) => String(x.key)),
-    };
+  // Every sealed credential (crypto.ts SEALED_LOCATIONS): which exist, and how many still open.
+  const sealed: Array<{ id: string; value: string }> = [];
+  for (const loc of SEALED_LOCATIONS) {
+    if (!out.tables[loc.table]) continue;
+    const { rows } = await db.query(`SELECT ${loc.key}::text AS id, ${loc.column} AS v FROM public.${loc.table} WHERE ${loc.where} ORDER BY 1`);
+    for (const r of rows) sealed.push({ id: `${loc.table}:${r.id}`, value: String(r.v) });
   }
+  out.encryptedSettings = {
+    total: sealed.length,
+    readable: opts.canUnseal ? sealed.filter((x) => opts.canUnseal!(x.value)).length : null,
+    keys: sealed.map((x) => x.id),
+  };
   return out;
 }
 

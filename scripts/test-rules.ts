@@ -3323,6 +3323,24 @@ section("Publication reconciliation — identity evidence, not title alone (F01/
 t("an upload two scheduled videos could both claim is not auto-applied to either", rival.map((j) => j.confidence), ["ambiguous", "ambiguous"]);
 }
 
+
+section("Stored credentials — versioned encryption independent of the sign-in secret (F05)");
+{
+  const { sealValue, openValue, formatOf, isCurrent, dataKeys } = await import("../src/db/crypto.js");
+  const legacyEnv = { SESSION_SECRET: "old-session-secret" };
+  const legacy = sealValue("sk-test-legacy", legacyEnv);
+  t("without a data key, values are sealed as before (legacy, from SESSION_SECRET) and open", [formatOf(legacy).kind, openValue(legacy, legacyEnv)], ["legacy", "sk-test-legacy"]);
+  t("changing SESSION_SECRET alone would make them unreadable…", openValue(legacy, { SESSION_SECRET: "new-session-secret" }), null);
+  t("…so LEGACY_KEY_SECRET keeps them readable after SESSION_SECRET changes", openValue(legacy, { SESSION_SECRET: "new-session-secret", LEGACY_KEY_SECRET: "old-session-secret" }), "sk-test-legacy");
+  const k1 = "11".repeat(32), k2 = "22".repeat(32);
+  const v2 = sealValue("refresh-token-x", { DATA_ENCRYPTION_KEY: k1 });
+  t("with DATA_ENCRYPTION_KEY, new values are v2 with the key's id, and open regardless of SESSION_SECRET", [formatOf(v2).kind, openValue(v2, { DATA_ENCRYPTION_KEY: k1, SESSION_SECRET: "anything" })], ["v2", "refresh-token-x"]);
+  t("a rotated key: values under the previous key still open while DATA_ENCRYPTION_KEY_PREVIOUS is set, and show as not current", [openValue(v2, { DATA_ENCRYPTION_KEY: k2, DATA_ENCRYPTION_KEY_PREVIOUS: k1 }), isCurrent(v2, { DATA_ENCRYPTION_KEY: k2, DATA_ENCRYPTION_KEY_PREVIOUS: k1 }), openValue(v2, { DATA_ENCRYPTION_KEY: k2 })], ["refresh-token-x", false, null]);
+  t("legacy values stay readable after a data key is configured (until rotated)", openValue(legacy, { ...legacyEnv, DATA_ENCRYPTION_KEY: k1 }), "sk-test-legacy");
+  t("a malformed key is refused, not half-used", dataKeys({ DATA_ENCRYPTION_KEY: "short" }).problems.length, 1);
+  t("a tampered value doesn't open", openValue(v2.slice(0, -4) + "AAAA", { DATA_ENCRYPTION_KEY: k1 }), null);
+}
+
 section("Release safety — migrations, environments, the start policy");
 {
   const { compareHistory, historyProblem, checksumOf, isTransactional } = await import("../src/db/migrate.js");

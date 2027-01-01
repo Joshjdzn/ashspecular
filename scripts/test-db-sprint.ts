@@ -23,6 +23,7 @@ export async function sprintDbTests(ctx: Ctx): Promise<void> {
   await releaseSafety(ctx);
   await publicationScenarios(ctx);
   await channelIdentityScenario(ctx);
+  await credentialRotation(ctx);
 }
 
 async function releaseSafety({ t, pool }: Ctx): Promise<void> {
@@ -153,4 +154,36 @@ async function channelIdentityScenario({ t, pool }: Ctx): Promise<void> {
   t("…linking back to the original brings its history back", [await reconcileIdentity(ch, "UCfictionalSleep0000001", null, "https://www.youtube.com/@fictional-sleep"), await count()], ["reactivated", 3]);
   await setChannelLink(ch, "");
   t("…clearing the link disconnects it and keeps everything", [await count(), await views(), (await channelIdentities(ch)).find((i) => i.youtubeId === "UCfictionalSleep0000001")?.status], [3, 3, "disconnected"]);
+}
+
+async function credentialRotation({ t, pool }: Ctx): Promise<void> {
+  const { sealValue, openValue } = await import("../src/db/crypto.js");
+  const { rotate, readSealed, summarise } = await import("./keys.js");
+  // Synthetic credentials sealed the legacy way (as production's are today).
+  await pool.query("INSERT INTO app_settings (key, value, secret) VALUES ('anthropic', $1, true) ON CONFLICT (key) DO UPDATE SET value = $1, secret = true", [sealValue("sk-ant-SYNTHETIC-test-key")]);
+  await pool.query("INSERT INTO network_analytics_links (youtube_id, title, refresh_token, scopes) VALUES ('UCsyntheticAnalytics01', 'Synthetic', $1, 'x') ON CONFLICT (youtube_id) DO UPDATE SET refresh_token = $1", [sealValue("1//synthetic-refresh-token")]);
+  const before = summarise(await readSealed());
+  process.env.DATA_ENCRYPTION_KEY = "ab".repeat(32);
+  const dry = await rotate(false);
+  const stillLegacy = summarise(await readSealed()).byFormat.legacy;
+  const done = await rotate(true);
+  const after = summarise(await readSealed());
+  const values = await readSealed();
+  t("key rotation: a dry run changes nothing; applied, every stored credential is re-encrypted under the new key and still opens", [
+    dry.changed >= 2, stillLegacy === before.byFormat.legacy, done.changed, after.unreadable, after.stale,
+    openValue(values.find((v) => v.id === "anthropic")!.sealed), openValue(values.find((v) => v.id === "UCsyntheticAnalytics01")!.sealed),
+  ], [true, true, dry.changed, [], 0, "sk-ant-SYNTHETIC-test-key", "1//synthetic-refresh-token"]);
+  // A value nobody can open stops rotation before anything is written.
+  await pool.query("INSERT INTO app_settings (key, value, secret) VALUES ('tumblr', 'bm90LWEtcmVhbC1zZWFsZWQtdmFsdWUtYXQtYWxsLXRoaXMtaXMtbG9uZw==', true) ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value");
+  process.env.DATA_ENCRYPTION_KEY = "cd".repeat(32);
+  process.env.DATA_ENCRYPTION_KEY_PREVIOUS = "ab".repeat(32);
+  const refused = await rotate(true).then(() => "rotated", (e: Error) => e.message);
+  const untouched = (await readSealed()).find((v) => v.id === "anthropic")!.sealed.startsWith(`v2:`);
+  t("…an unreadable stored value stops the rotation with nothing changed (never blanked)", [refused.includes("can't be opened"), untouched, (await pool.query("SELECT value FROM app_settings WHERE key = 'tumblr'")).rows[0].value.length > 10], [true, true, true]);
+  const rollbackAudit = (await pool.query("SELECT count(*)::int AS n FROM audit_events WHERE action = 'secrets.rotated'")).rows[0].n;
+  t("…and the successful rotation is in the audit trail once", rollbackAudit, 1);
+  await pool.query("DELETE FROM app_settings WHERE key IN ('anthropic', 'tumblr')");
+  await pool.query("DELETE FROM network_analytics_links WHERE youtube_id = 'UCsyntheticAnalytics01'");
+  delete process.env.DATA_ENCRYPTION_KEY;
+  delete process.env.DATA_ENCRYPTION_KEY_PREVIOUS;
 }
