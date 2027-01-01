@@ -4,10 +4,13 @@
  *   npm run owner -- status               the owner account and how many others exist
  *   npm run owner -- reset-link           a one-time password reset link for the owner (24 h)
  *   npm run owner -- unlock               clear the owner's failed-sign-in lock
- *   npm run owner -- sessions-end         end every individual sign-in (the studio password still works)
+ *   npm run owner -- sessions-end         end every individual sign-in
+ *   npm run owner -- legacy-login on|off  let the shared studio password sign in again (emergency), or stop it
+ *   npm run owner -- mfa-off              remove the owner's authenticator (lost phone and recovery codes)
  *
  * The studio password (DASHBOARD_PASSWORD, or the one set in Settings; reset
- * with DASHBOARD_PASSWORD_RESET=true) always signs in as the owner, so the
+ * with DASHBOARD_PASSWORD_RESET=true) signs in as the owner while it's on.
+ * Once retired in Settings → Security, this shell is the way back in, so the
  * owner can't be locked out by the accounts system.
  * Against production: CONFIRM_PRODUCTION=<db name> for anything that writes.
  */
@@ -15,6 +18,7 @@ import "../src/preflight.js";
 import { actingAs } from "../src/context.js";
 import { createPasswordReset, ensureOwner } from "../src/db/accounts.js";
 import { audit } from "../src/db/audit.js";
+import { disableMfa, setLegacyLogin } from "../src/db/mfa.js";
 import { pool } from "../src/db/pool.js";
 import { assertSafeTarget } from "../src/db/release.js";
 
@@ -27,8 +31,13 @@ async function main(): Promise<number> {
     console.log(JSON.stringify({ owner: rows[0] ?? "not created yet (first sign-in with the studio password creates it)", others: others.rows }, null, 2));
     return 0;
   }
-  if (!["reset-link", "unlock", "sessions-end"].includes(cmd ?? "")) {
-    console.log("npm run owner -- status | reset-link | unlock | sessions-end");
+  const arg = process.argv[3];
+  if (cmd === "legacy-login" && arg !== "on" && arg !== "off") {
+    console.log("npm run owner -- legacy-login on|off");
+    return 1;
+  }
+  if (!["reset-link", "unlock", "sessions-end", "legacy-login", "mfa-off"].includes(cmd ?? "")) {
+    console.log("npm run owner -- status | reset-link | unlock | sessions-end | legacy-login on|off | mfa-off");
     return cmd ? 1 : 0;
   }
   assertSafeTarget(`owner ${cmd}`);
@@ -42,6 +51,12 @@ async function main(): Promise<number> {
       await pool.query("UPDATE accounts SET failed_logins = 0, locked_until = NULL WHERE id = $1", [owner.id]);
       await audit({ action: "account.unlocked", entityType: "account", entityId: owner.id });
       console.log("Unlocked.");
+    } else if (cmd === "legacy-login") {
+      await setLegacyLogin(arg === "on", operator.label);
+      console.log(arg === "on" ? "The studio password signs in again (through your authenticator, if you have one)." : "The studio password no longer signs in.");
+    } else if (cmd === "mfa-off") {
+      await disableMfa(owner.id, operator.label);
+      console.log("Authenticator removed from the owner account. Set it up again at /account.");
     } else {
       const { rowCount } = await pool.query("UPDATE sessions SET revoked_at = now() WHERE revoked_at IS NULL");
       await audit({ action: "sessions.ended-all", entityType: "sessions", after: { ended: rowCount ?? 0 } });

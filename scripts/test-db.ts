@@ -51,7 +51,7 @@ const today = dateIn(ORG_TZ);
 const daysBetweenTest = (a: string, b: string) => Math.round((Date.parse(`${b}T12:00:00Z`) - Date.parse(`${a}T12:00:00Z`)) / 86_400_000);
 const fill = (url: string) =>
   url.replace(/:(\w+)\??/g, (_, p: string) => (p === "date" ? today : p === "ym" ? today.slice(0, 7) : p === "name" ? encodeURIComponent("Specular Anime") : p === "cid" || p === "gid" ? "1" : "1"));
-const pages = routes.filter(([m, u]) => m === "GET" && !["/calendar.ics", "/healthz"].includes(u)).map(([, u]) => fill(u));
+const pages = routes.filter(([m, u]) => m === "GET" && !["/calendar.ics", "/healthz", "/login/mfa"].includes(u)).map(([, u]) => fill(u));
 
 async function crawl(): Promise<string[]> {
   const failed: string[] = [];

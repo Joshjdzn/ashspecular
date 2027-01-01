@@ -3639,6 +3639,24 @@ section("Release safety — migrations, environments, the start policy");
   ], [true, null, null]);
 }
 
+section("Two-step sign-in — TOTP (RFC 4226 / RFC 6238), recovery codes (S02-F10)");
+{
+  const totp = await import("../src/auth/totp.js");
+  const rfc = totp.base32Encode(Buffer.from("12345678901234567890"));
+  t("base32 round-trips", totp.base32Decode(rfc).toString(), "12345678901234567890");
+  t("HOTP matches the RFC 4226 vectors", [0, 1, 2, 9].map((c) => totp.hotp(rfc, c)), ["755224", "287082", "359152", "520489"]);
+  t("TOTP matches the RFC 6238 SHA-1 vectors (last six digits)", [59, 1111111109, 1234567890, 2000000000].map((s) => totp.totp(rfc, s * 1000)), ["287082", "081804", "005924", "279037"]);
+  const at = 1_700_000_000_000;
+  const code = totp.totp(rfc, at);
+  const step = totp.stepOf(at);
+  t("a code is accepted once: the same or an earlier step is refused afterwards", [totp.verifyTotp(rfc, code, null, at), totp.verifyTotp(rfc, code, step, at), totp.verifyTotp(rfc, code, step - 1, at)], [step, null, step]);
+  t("one step of clock drift either way, not two", [totp.verifyTotp(rfc, totp.totp(rfc, at - 30_000), null, at), totp.verifyTotp(rfc, totp.totp(rfc, at + 30_000), null, at), totp.verifyTotp(rfc, totp.totp(rfc, at - 60_000), null, at)], [step - 1, step + 1, null]);
+  t("not six digits: refused", [totp.verifyTotp(rfc, "12345", null, at), totp.verifyTotp(rfc, "abcdef", null, at)], [null, null]);
+  const codes = totp.newRecoveryCodes();
+  t("ten distinct recovery codes, and a new secret is 160 bits", [codes.length, new Set(codes).size, totp.base32Decode(totp.newSecret()).length], [10, 10, 20]);
+  t("the authenticator link names the issuer and carries the secret", totp.otpauthUrl(rfc, "a@b.c").startsWith("otpauth://totp/Specular%20HQ:a%40b.c?secret=" + rfc), true);
+}
+
 section("Release safety — test isolation, database TLS, proxies, audit redaction");
 {
   const { databaseProblem } = await import("./isolation.js");

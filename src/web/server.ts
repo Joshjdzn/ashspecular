@@ -37,7 +37,9 @@ import { allowed, homeFor, principalFor, type Principal } from "../auth/permissi
 import { scopeRefusal } from "../auth/scope.js";
 import { actingAs } from "../context.js";
 import { randomUUID } from "node:crypto";
-import { renderError, renderLogin } from "./page.js";
+import { renderError, renderLogin, renderMfaChallenge } from "./page.js";
+import { checkSecondFactor, legacyLoginEnabled, mfaState } from "../db/mfa.js";
+import { createHmac, timingSafeEqual } from "node:crypto";
 import { applyNonce, newNonce, policy } from "./csp.js";
 import { RELEASES } from "./changelog.js";
 import { setBoardScripts } from "./stories/corpus.js";
@@ -81,6 +83,8 @@ import { ORG_TZ, dateIn } from "../parse/derive.js";
 /**
  * Reachable without signing in, each for a reason:
  *   /login    the sign-in itself.
+ *   /login/mfa  its second step: only usable with the short-lived signed
+ *             challenge cookie the first step issued (MFA_COOKIE).
  *   /healthz  liveness for Railway: the process answers. Says nothing else.
  *   /readyz   readiness: the database answers and the schema matches the code.
  *             Only "ok"/"not ready" and the count of pending migrations.
@@ -92,7 +96,7 @@ import { ORG_TZ, dateIn } from "../parse/derive.js";
  * single-use nonce) from an enabled ecosystem connection is the credential;
  * it answers 503 while ECOSYSTEM_BRIDGE_LIVE is off.
  */
-const PUBLIC = new Set(["/login", "/healthz", "/readyz", "/manifest.webmanifest", "/icon-192.png", "/icon-512.png", "/apple-touch-icon.png"]);
+const PUBLIC = new Set(["/login", "/login/mfa", "/healthz", "/readyz", "/manifest.webmanifest", "/icon-192.png", "/icon-512.png", "/apple-touch-icon.png"]);
 const PUBLIC_PREFIX = /^\/((invite|reset)\/[A-Za-z0-9_-]{20,80}|bridge\/v1\/(ash-hq|entertainment-os)\/inbound)$/;
 
 declare module "fastify" {
@@ -103,12 +107,37 @@ declare module "fastify" {
 }
 
 /** The signed-in person: an individual session, else the shared-password cookie (the owner). */
+/** The second step's challenge: account id, expiry and where to go, signed with the session secret. */
+const MFA_COOKIE = "sq_mfa";
+function signChallenge(body: string): string {
+  return createHmac("sha256", `mfa|${config.sessionSecret}`).update(body).digest("base64url");
+}
+function challenge(reply: FastifyReply, accountId: number, next: string, secure: ReturnType<typeof cookieOptions>) {
+  const body = Buffer.from(JSON.stringify({ a: accountId, e: Date.now() + 5 * 60_000, n: localPath(next, "/") })).toString("base64url");
+  return reply.setCookie(MFA_COOKIE, `${body}.${signChallenge(body)}`, { ...secure, path: "/login", maxAge: 300 }).redirect("/login/mfa");
+}
+function readChallenge(raw: string | undefined): { accountId: number; next: string } | null {
+  const [body, sig] = (raw ?? "").split(".");
+  if (!body || !sig) return null;
+  const want = Buffer.from(signChallenge(body));
+  const got = Buffer.from(sig);
+  if (want.length !== got.length || !timingSafeEqual(want, got)) return null;
+  try {
+    const c = JSON.parse(Buffer.from(body, "base64url").toString()) as { a: number; e: number; n: string };
+    return c.e > Date.now() && Number.isSafeInteger(c.a) ? { accountId: c.a, next: localPath(c.n, "/") } : null;
+  } catch {
+    return null;
+  }
+}
+
 async function resolvePrincipal(request: FastifyRequest): Promise<{ principal: Principal; sessionId: number | null } | null> {
   if (hasDatabase) {
     const s = await sessionAccount(request.cookies[SESSION_COOKIE]).catch((err) => (console.error("[auth] couldn't read a session:", err), null));
     if (s) return { principal: principalOf(s.account), sessionId: s.sessionId };
   }
   if (verifyToken(request.cookies[COOKIE_NAME])) {
+    // The shared password's old cookie stops working once the owner retires shared sign-in (S02-F10).
+    if (hasDatabase && !(await legacyLoginEnabled())) return null;
     if (!hasDatabase) return { principal: principalFor({ id: null, displayName: "Owner", role: "owner", isOwner: true, grants: [], denies: [], channels: null, personId: null }), sessionId: null };
     const owner = await ensureOwner();
     return { principal: principalOf(owner), sessionId: null };
@@ -372,18 +401,44 @@ export async function buildApp(opts: { everyRoute?: boolean; onRoute?: (method: 
       const r = await signInWithPassword(email, password);
       if (!r.ok) return failed(r.reason === "locked" ? `Too many wrong passwords for this account. Try again in ${r.waitMinutes} minute${r.waitMinutes === 1 ? "" : "s"}.` : r.reason === "inactive" ? "This account isn't active yet. The owner activates new accounts." : "Wrong email or password.", r.reason === "locked" ? 429 : 401);
       await forgetLoginFailures(request.ip).catch((err) => console.error("[auth] couldn't clear failed sign-ins:", err));
+      if ((await mfaState(r.account.id)).enabled) return challenge(reply, r.account.id, next || homeFor(principalOf(r.account)), secure);
       const token = await createSession(r.account.id, meta);
       await audit({ action: "account.signin", entityType: "account", entityId: r.account.id, actor: { type: "human", id: r.account.id, label: r.account.displayName } });
       return reply.setCookie(SESSION_COOKIE, token, secure).redirect(next || homeFor(principalOf(r.account)));
     }
+    if (hasDatabase && !(await legacyLoginEnabled())) return failed("Signing in with the studio password is turned off. Use your email and password.");
     if (!(await checkPassword(password))) return failed("Wrong password.");
     if (hasDatabase) await forgetLoginFailures(request.ip).catch((err) => console.error("[auth] couldn't clear failed sign-ins:", err));
     else clearLoginFailures(request.ip);
     if (!hasDatabase) return reply.setCookie(COOKIE_NAME, issueToken(), secure).redirect(next || "/");
     const owner = await ensureOwner();
+    // The studio password signs in as the owner — so the owner's second step applies to it too.
+    if ((await mfaState(owner.id)).enabled) return challenge(reply, owner.id, next || "/", secure);
     const token = await createSession(owner.id, meta);
     await audit({ action: "account.signin", entityType: "account", entityId: owner.id, reason: "shared password", actor: { type: "human", id: owner.id, label: owner.displayName } });
     return reply.setCookie(SESSION_COOKIE, token, secure).redirect(next || "/");
+  });
+
+  // The second step: the challenge cookie names the account (signed, five minutes); the code finishes signing in.
+  app.get("/login/mfa", async (request, reply) => {
+    if (!readChallenge(request.cookies[MFA_COOKIE])) return reply.redirect("/login");
+    return reply.type("text/html").header("Cache-Control", "no-store").send(renderMfaChallenge());
+  });
+  app.post<{ Body: { code?: string } }>("/login/mfa", async (request, reply) => {
+    const ch = readChallenge(request.cookies[MFA_COOKIE]);
+    if (!ch || !hasDatabase) return reply.redirect("/login");
+    const wait = loginWait(request.ip);
+    if (wait) return reply.code(429).type("text/html").send(renderMfaChallenge(`Too many wrong codes. Try again in ${Math.ceil(wait / 60)} minutes.`));
+    const kind = await checkSecondFactor(ch.accountId, formText(request.body?.code).slice(0, 30));
+    if (!kind) {
+      await recordLoginFailure(request.ip).catch((err) => console.error("[auth] couldn't keep a failed code:", err));
+      return reply.code(401).type("text/html").send(renderMfaChallenge("That code isn't right, or it was already used."));
+    }
+    await forgetLoginFailures(request.ip).catch(() => undefined);
+    const token = await createSession(ch.accountId, { ip: request.ip, userAgent: String(request.headers["user-agent"] ?? ""), mfa: true });
+    await audit({ action: "account.signin", entityType: "account", entityId: ch.accountId, reason: kind === "recovery" ? "with a recovery code" : "with two-step sign-in", actor: { type: "human", id: ch.accountId, label: "" } });
+    const secure = cookieOptions(request.protocol === "https");
+    return reply.clearCookie(MFA_COOKIE, { path: "/login" }).setCookie(SESSION_COOKIE, token, secure).redirect(ch.next);
   });
 
   // Signing out: this browser's sign-in ends. (Ending every sign-in is in Settings → Security.)

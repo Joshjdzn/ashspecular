@@ -278,7 +278,7 @@ async function accountsAndPermissions({ t, pool, app, routes, fill }: Ctx): Prom
   // Every GET route, filled: a contractor may open only their own pages.
   const contractorOpen: string[] = [];
   for (const [m, u] of routes) {
-    if (m !== "GET" || ["/login", "/healthz", "/readyz", "/calendar.ics", "/manifest.webmanifest", "/icon-192.png", "/icon-512.png", "/apple-touch-icon.png", "/invite/:token", "/reset/:token"].includes(u)) continue;
+    if (m !== "GET" || ["/login", "/healthz", "/readyz", "/calendar.ics", "/manifest.webmanifest", "/icon-192.png", "/icon-512.png", "/apple-touch-icon.png", "/invite/:token", "/reset/:token", "/login/mfa"].includes(u)) continue;
     const r = await get(fill(u), conC);
     if (r.statusCode !== 403) contractorOpen.push(u);
   }

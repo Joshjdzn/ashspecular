@@ -25,6 +25,7 @@ export const SEALED = SEALED_LOCATIONS;
 
 export interface SealedValue {
   table: string;
+  column: string;
   id: string;
   sealed: string;
 }
@@ -32,10 +33,10 @@ export interface SealedValue {
 export async function readSealed(db: Pick<typeof pool, "query"> = pool): Promise<SealedValue[]> {
   const out: SealedValue[] = [];
   for (const s of SEALED) {
-    const exists = await db.query("SELECT to_regclass($1) AS t", [`public.${s.table}`]);
-    if (!exists.rows[0]?.t) continue;
+    const exists = await db.query("SELECT 1 FROM information_schema.columns WHERE table_schema = 'public' AND table_name = $1 AND column_name = $2", [s.table, s.column]);
+    if (!exists.rows.length) continue;
     const { rows } = await db.query(`SELECT ${s.key} AS id, ${s.column} AS v FROM ${s.table} WHERE ${s.where} ORDER BY 1`);
-    for (const r of rows) out.push({ table: s.table, id: String(r.id), sealed: String(r.v) });
+    for (const r of rows) out.push({ table: s.table, column: s.column, id: String(r.id), sealed: String(r.v) });
   }
   return out;
 }
@@ -71,7 +72,7 @@ export async function rotate(apply: boolean): Promise<{ changed: number; skipped
       if (openValue(next) !== plain) throw new Error(`re-encrypted ${v.table}:${v.id} didn't open again; nothing was changed`);
       changed += 1;
       if (!apply) continue;
-      const def = SEALED.find((d) => d.table === v.table)!;
+      const def = SEALED.find((d) => d.table === v.table && d.column === v.column)!;
       await c.query(`UPDATE ${def.table} SET ${def.column} = $2 WHERE ${def.key} = $1`, [v.id, next]);
     }
     if (apply) await audit({ action: "secrets.rotated", entityType: "secrets", entityId: current.id, after: { reencrypted: changed, total: values.length, keyId: current.id } }, c);

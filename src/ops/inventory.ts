@@ -182,7 +182,7 @@ export async function takeInventory(db: pg.ClientBase | pg.Pool, opts: Inventory
   // Every sealed credential (crypto.ts SEALED_LOCATIONS): which exist, and how many still open.
   const sealed: Array<{ id: string; value: string }> = [];
   for (const loc of SEALED_LOCATIONS) {
-    if (!out.tables[loc.table]) continue;
+    if (!out.tables[loc.table]?.columns.includes(loc.column)) continue;
     const { rows } = await db.query(`SELECT ${loc.key}::text AS id, ${loc.column} AS v FROM public.${loc.table} WHERE ${loc.where} ORDER BY 1`);
     for (const r of rows) sealed.push({ id: `${loc.table}:${r.id}`, value: String(r.v) });
   }

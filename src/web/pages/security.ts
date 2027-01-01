@@ -25,6 +25,8 @@ export interface SecurityData {
   flash?: string;
   error?: string;
   meId: number | null;
+  /** The shared studio password: still signing in, and what's left before it can be retired. */
+  legacy?: { on: boolean; blockers: string[] };
 }
 
 function roleSelect(name: string, current: string, includeOwner = false): string {
@@ -62,6 +64,7 @@ function accountRow(a: Account, d: SecurityData): string {
         ${a.status === "active" ? `<form method="post" action="/settings/security/accounts/${a.id}/status"><input type="hidden" name="status" value="suspended"><button class="linkbtn">Suspend</button></form>` : ""}
         ${a.status !== "deactivated" ? `<form method="post" action="/settings/security/accounts/${a.id}/status"><input type="hidden" name="status" value="deactivated"><button class="linkbtn">Deactivate</button></form>` : ""}
         <form method="post" action="/settings/security/accounts/${a.id}/reset"><button class="linkbtn">Make a password reset link</button></form>
+        <details><summary class="linkbtn">Temporary access</summary><form method="post" action="/settings/security/accounts/${a.id}/grant" class="acctform"><label>Permission <select name="permission">${PERMISSIONS.filter((p) => !OWNER_ONLY.has(p)).map((p) => `<option>${esc(p)}</option>`).join("")}</select></label><label>For <select name="days"><option value="1">1 day</option><option value="3">3 days</option><option value="7">7 days</option><option value="30">30 days</option></select></label><label>Why <input name="reason" maxlength="200"></label><button class="btn small">Grant</button></form></details>
         ${sessions ? `<form method="post" action="/settings/security/accounts/${a.id}/sessions/revoke"><button class="linkbtn">Sign out everywhere</button></form>` : ""}
       </div>`}
   </details>`;
@@ -76,6 +79,13 @@ export function renderSecurity(shell: Shell, d: SecurityData): string {
   ${d.newLink ? `<section class="panel newlink"><h2>${d.newLink.kind === "invite" ? "Invitation link" : "Password reset link"}</h2>
     <p class="hint">Shown once. Copy it and send it yourself — the board sends no email. It works once and expires (${d.newLink.kind === "invite" ? "7 days" : "24 hours"}).</p>
     <input class="copylink" readonly value="${esc(d.newLink.url)}" data-select aria-label="Link to share"></section>` : ""}
+  ${d.legacy ? `<section class="panel" id="legacy"><h2>Studio password ${d.legacy.on ? `<span class="pill warn">still signs in</span>` : `<span class="pill ok">retired</span>`}</h2>
+    ${d.legacy.on
+      ? `<p class="hint">The shared studio password signs in as you. Once your own sign-in is strong, turn it off so nobody who knows it can get in.</p>
+         ${d.legacy.blockers.length ? `<p>Before you can: ${d.legacy.blockers.map(esc).join("; ")}. <a href="/account#mfa">Your account →</a></p>` : `<form method="post" action="/settings/security/legacy" data-confirm="Turn off the studio password? From now on you sign in with your email, password and code. If you're ever locked out, the emergency steps are in ROLLBACK_RUNBOOK.md."><input type="hidden" name="on" value="0"><button class="btn small">Turn off the studio password</button></form>`}`
+      : `<p class="hint">Only individual accounts sign in. Stored API keys are unaffected (they don't depend on this). Emergency access: <code>npm run owner -- legacy-login on</code> from a shell with the database.</p>
+         <form method="post" action="/settings/security/legacy"><input type="hidden" name="on" value="1"><button class="linkbtn">Let the studio password sign in again</button></form>`}
+  </section>` : ""}
   <section class="panel">
     <h2>Accounts <span class="n">${d.accounts.length}</span></h2>
     <p class="hint">Each person signs in with their own email and password. Access is checked on the server for every page and action. New accounts wait for you to activate them.</p>

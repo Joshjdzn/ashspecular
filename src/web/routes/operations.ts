@@ -147,6 +147,7 @@ export function registerOperations(app: FastifyInstance): void {
     const status = hasDatabase ? await migrationStatus().catch(() => null) : null;
     const sealed: string[] = [];
     if (hasDatabase) for (const loc of SEALED_LOCATIONS) {
+      if (!(await pool.query("SELECT 1 FROM information_schema.columns WHERE table_name = $1 AND column_name = $2", [loc.table, loc.column])).rows.length) continue;
       const { rows } = await pool.query(`SELECT ${loc.column} AS v FROM ${loc.table} WHERE ${loc.where}`).catch(() => ({ rows: [] as Array<{ v: string }> }));
       sealed.push(...rows.map((r) => String(r.v)));
     }

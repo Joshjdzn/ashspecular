@@ -1033,6 +1033,21 @@ export function scriptForm(action: string, opts: { title?: boolean; url?: string
     </form>`;
 }
 
+/** The second step of signing in: a code from the authenticator app, or a recovery code. */
+export function renderMfaChallenge(error = ""): string {
+  return layout("Two-step sign-in", null, `<div class="login">
+      <h1>Specular</h1>
+      <p>Enter the 6-digit code from your authenticator app, or one of your recovery codes.</p>
+      <form method="post" action="/login/mfa">
+        ${error ? `<div class="err" role="alert">${esc(error)}</div>` : ""}
+        <label class="sr" for="mfa-code">Code</label>
+        <input id="mfa-code" name="code" inputmode="numeric" autocomplete="one-time-code" placeholder="123456 or a recovery code" maxlength="20" autofocus required>
+        <button type="submit">Continue</button>
+      </form>
+      <p class="hint"><a href="/login">Start again</a></p>
+    </div>`);
+}
+
 export function renderLogin(error = "", note = "", next = ""): string {
   return layout(
     "Sign in",

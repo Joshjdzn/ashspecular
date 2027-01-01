@@ -81,11 +81,11 @@ export async function ensureOwner(): Promise<Account> {
 
 // ── sessions ───────────────────────────────────────────────────────────────
 
-export async function createSession(accountId: number, meta: { ip?: string; userAgent?: string } = {}): Promise<string> {
+export async function createSession(accountId: number, meta: { ip?: string; userAgent?: string; mfa?: boolean } = {}): Promise<string> {
   const token = newToken();
   await pool.query(
-    "INSERT INTO sessions (token_hash, account_id, expires_at, ip, user_agent) VALUES ($1, $2, now() + make_interval(days => $3), $4, $5)",
-    [tokenHash(token), accountId, SESSION_DAYS, meta.ip?.slice(0, 64) ?? null, meta.userAgent?.slice(0, 200) ?? null],
+    "INSERT INTO sessions (token_hash, account_id, expires_at, ip, user_agent, mfa) VALUES ($1, $2, now() + make_interval(days => $3), $4, $5, $6)",
+    [tokenHash(token), accountId, SESSION_DAYS, meta.ip?.slice(0, 64) ?? null, meta.userAgent?.slice(0, 200) ?? null, Boolean(meta.mfa)],
   );
   await pool.query("UPDATE accounts SET last_login_at = now(), failed_logins = 0, locked_until = NULL WHERE id = $1", [accountId]);
   return token;
@@ -95,7 +95,9 @@ export async function createSession(accountId: number, meta: { ip?: string; user
 export async function sessionAccount(token: string | undefined): Promise<{ account: Account; sessionId: number } | null> {
   if (!token || token.length > 100) return null;
   const { rows } = await pool.query(
-    `SELECT s.id AS session_id, s.last_seen_at, a.* FROM sessions s JOIN accounts a ON a.id = s.account_id
+    `SELECT s.id AS session_id, s.last_seen_at, a.*,
+            (SELECT array_agg(g.permission) FROM access_grants g WHERE g.account_id = a.id AND g.revoked_at IS NULL AND g.expires_at > now()) AS temp_grants
+       FROM sessions s JOIN accounts a ON a.id = s.account_id
       WHERE s.token_hash = $1 AND s.revoked_at IS NULL AND s.expires_at > now() AND a.status = 'active'`,
     [tokenHash(token)],
   );
@@ -104,7 +106,10 @@ export async function sessionAccount(token: string | undefined): Promise<{ accou
   if (Date.now() - (r.last_seen_at as Date).getTime() > 60_000) {
     await pool.query("UPDATE sessions SET last_seen_at = now() WHERE id = $1", [r.session_id]).catch((err) => console.error("[auth] couldn't touch a session:", err));
   }
-  return { account: toAccount(r), sessionId: Number(r.session_id) };
+  // Temporary grants (access_grants) count while they last; they're read on every request, so they end by themselves.
+  const account = toAccount(r);
+  if (Array.isArray(r.temp_grants) && r.temp_grants.length) account.grants = [...new Set([...account.grants, ...(r.temp_grants as string[])])];
+  return { account, sessionId: Number(r.session_id) };
 }
 
 export async function revokeSession(token: string): Promise<void> {

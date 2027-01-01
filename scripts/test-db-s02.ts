@@ -10,9 +10,10 @@ export async function s02DbTests(ctx: Ctx): Promise<void> {
   await jobFencing(ctx);
   await identitySequences(ctx);
   await bridgeSync(ctx);
+  await strongSignIn(ctx);
 }
 
-const PUBLIC_GET = ["/login", "/healthz", "/readyz", "/calendar.ics", "/manifest.webmanifest", "/icon-192.png", "/icon-512.png", "/apple-touch-icon.png", "/invite/:token", "/reset/:token"];
+const PUBLIC_GET = ["/login", "/healthz", "/readyz", "/calendar.ics", "/manifest.webmanifest", "/icon-192.png", "/icon-512.png", "/apple-touch-icon.png", "/invite/:token", "/reset/:token", "/login/mfa"];
 
 /**
  * Every GET route × every role preset (plus channel-limited, department-limited
@@ -304,4 +305,111 @@ async function bridgeSync({ t, pool, app }: Ctx): Promise<void> {
     await bridge.setConnection("ash-hq", { status: "disabled", scopes: [] }, "test");
     bridge.resetRateWindows();
   }
+}
+
+/**
+ * S02-F10 / §6: two-step sign-in, recovery codes, the shared password's
+ * retirement (with the owner's lock-out guard), per-device sign-out and
+ * temporary access that ends by itself.
+ */
+async function strongSignIn({ t, pool, app }: Ctx): Promise<void> {
+  const acc = await import("../src/db/accounts.js");
+  const mfa = await import("../src/db/mfa.js");
+  const { totp } = await import("../src/auth/totp.js");
+  const form = { "content-type": "application/x-www-form-urlencoded" };
+  const cookieFrom = (res: { headers: Record<string, unknown> }, name: string) => {
+    const raw = res.headers["set-cookie"];
+    const all = (Array.isArray(raw) ? raw : [raw]).map(String);
+    const c = all.find((x) => x.startsWith(`${name}=`) && !x.startsWith(`${name}=;`));
+    return c ? (c.split(";")[0] ?? "") : "";
+  };
+  let ip = 20;
+  const login = (body: Record<string, string>) => app.inject({ method: "POST", url: "/login", headers: { ...form, "x-forwarded-for": `198.51.100.${ip++}` }, payload: new URLSearchParams(body).toString() });
+
+  // An editor with a password turns on two-step sign-in.
+  const { rows } = await pool.query("INSERT INTO accounts (email, display_name, role, status) VALUES ('mfa@strong.example.com', 'MFA Editor', 'editor', 'active') RETURNING id");
+  const id = Number(rows[0].id);
+  await acc.setPassword(id, "correct horse battery staple");
+  const first = cookieFrom(await login({ email: "mfa@strong.example.com", password: "correct horse battery staple" }), acc.SESSION_COOKIE);
+  t("without MFA, a password signs straight in", Boolean(first), true);
+  const post = (url: string, body: Record<string, string>, cookie: string) => app.inject({ method: "POST", url, headers: { ...form, cookie }, payload: new URLSearchParams(body).toString() });
+  const start = await post("/account/mfa/start", {}, first);
+  const secret = (await mfa.pendingSecret(id)) ?? "";
+  t("setting up shows the key once and keeps it sealed while pending", [start.statusCode, start.body.includes(secret.slice(0, 4)), String(start.headers["cache-control"]).includes("no-store"), String((await pool.query("SELECT mfa_pending_sealed FROM accounts WHERE id = $1", [id])).rows[0].mfa_pending_sealed).includes(secret)], [200, true, true, false]);
+  const wrong = await post("/account/mfa/confirm", { code: "000000" === totp(secret) ? "111111" : "000000" }, first);
+  t("a wrong code doesn't turn it on", [wrong.statusCode, (await mfa.mfaState(id)).enabled], [302, false]);
+  const now = Date.now();
+  const on = await post("/account/mfa/confirm", { code: totp(secret, now) }, first);
+  const codes = [...on.body.matchAll(/<li><code>([^<]+)<\/code><\/li>/g)].map((m) => m[1] ?? "");
+  const stored = await pool.query("SELECT code_hash FROM account_recovery_codes WHERE account_id = $1", [id]);
+  t("the right code turns it on and shows recovery codes once; only hashes are stored", [on.statusCode, (await mfa.mfaState(id)).enabled, codes.length >= 8, stored.rows.some((r) => codes.includes(String(r.code_hash)))], [200, true, true, false]);
+
+  // Signing in now takes the second step.
+  const pw = await login({ email: "mfa@strong.example.com", password: "correct horse battery staple" });
+  const ch = cookieFrom(pw, "sq_mfa");
+  t("a right password alone doesn't sign in: it asks for the code", [pw.statusCode, pw.headers.location, Boolean(ch), cookieFrom(pw, acc.SESSION_COOKIE)], [302, "/login/mfa", true, ""]);
+  const tampered = ch.replace(/\.[^.]+$/, ".forged");
+  t("a forged challenge goes back to the sign-in page", (await app.inject({ method: "GET", url: "/login/mfa", headers: { cookie: tampered } })).headers.location, "/login");
+  const step = (code: string, cookie = ch) => app.inject({ method: "POST", url: "/login/mfa", headers: { ...form, cookie, "x-forwarded-for": `198.51.100.${ip++}` }, payload: `code=${encodeURIComponent(code)}` });
+  // Enrolment used this 30-second step's code, so signing in takes the next one (the clock allows one step of drift).
+  const good = await step(totp(secret, now + 30_000));
+  const sess = cookieFrom(good, acc.SESSION_COOKIE);
+  t("the code finishes signing in, marked as MFA", [good.statusCode, Boolean(sess), (await pool.query("SELECT mfa FROM sessions WHERE account_id = $1 ORDER BY id DESC LIMIT 1", [id])).rows[0].mfa], [302, true, true]);
+  // The same code can't be used twice (the step is remembered).
+  const again = await login({ email: "mfa@strong.example.com", password: "correct horse battery staple" });
+  const replay = await step(totp(secret, now + 30_000), cookieFrom(again, "sq_mfa"));
+  t("a code that was already used is refused", replay.statusCode, 401);
+  const rec1 = await step(codes[0] ?? "-", cookieFrom(again, "sq_mfa"));
+  const rec2 = await step(codes[0] ?? "-", cookieFrom(await login({ email: "mfa@strong.example.com", password: "correct horse battery staple" }), "sq_mfa"));
+  t("a recovery code works once", [rec1.statusCode, Boolean(cookieFrom(rec1, acc.SESSION_COOKIE)), rec2.statusCode], [302, true, 401]);
+
+  // Per-device sign-out: another session of the same person ends; someone else's can't be touched.
+  const victim = Number((await pool.query("SELECT id FROM sessions WHERE account_id = $1 AND revoked_at IS NULL ORDER BY id LIMIT 1", [id])).rows[0].id);
+  const other = await pool.query("INSERT INTO accounts (email, display_name, role, status) VALUES ('other@strong.example.com', 'Other', 'viewer', 'active') RETURNING id");
+  const otherCookie = `${acc.SESSION_COOKIE}=${await acc.createSession(Number(other.rows[0].id))}`;
+  await post(`/account/sessions/${victim}/revoke`, {}, otherCookie);
+  const untouched = (await pool.query("SELECT revoked_at FROM sessions WHERE id = $1", [victim])).rows[0].revoked_at;
+  await post(`/account/sessions/${victim}/revoke`, {}, sess);
+  const ended = (await pool.query("SELECT revoked_at FROM sessions WHERE id = $1", [victim])).rows[0].revoked_at;
+  t("you can sign out one of your devices, and nobody else can", [untouched, ended !== null], [null, true]);
+  const acct = await app.inject({ method: "GET", url: "/account", headers: { cookie: sess } });
+  t("your account page shows two-step sign-in and your devices", [acct.statusCode, /Two-step sign-in <span class="pill ok">on/.test(acct.body), acct.body.includes("Where you're signed in")], [200, true, true]);
+
+  // The shared password goes through the owner's second step, and can be retired only when that's safe.
+  const owner = await acc.ensureOwner();
+  let ownerCookie = `${acc.SESSION_COOKIE}=${await acc.createSession(owner.id)}`;
+  const early = await post("/settings/security/legacy", { on: "0" }, ownerCookie);
+  t("the owner can't retire the shared password before their own sign-in is strong", [early.statusCode, await mfa.legacyLoginEnabled()], [302, true]);
+  const blockersBefore = await mfa.legacyRetirementBlockers(owner.id);
+  await pool.query("UPDATE accounts SET email = COALESCE(email, 'owner@strong.example.com') WHERE id = $1", [owner.id]);
+  await acc.setPassword(owner.id, "owner password for the synthetic test");
+  const osecret = await mfa.startEnrolment(owner.id);
+  await mfa.confirmEnrolment(owner.id, totp(osecret));
+  // Setting a password ends the owner's other sign-ins; sign in again.
+  ownerCookie = `${acc.SESSION_COOKIE}=${await acc.createSession(owner.id, { mfa: true })}`;
+  t("the blockers name what's missing, and clear once it's done", [blockersBefore.length > 0, await mfa.legacyRetirementBlockers(owner.id)], [true, []]);
+  const shared = await login({ password: process.env.DASHBOARD_PASSWORD ?? "" });
+  t("the shared password now asks for the owner's code", [shared.headers.location, cookieFrom(shared, acc.SESSION_COOKIE)], ["/login/mfa", ""]);
+  const viewer = `${acc.SESSION_COOKIE}=${await acc.createSession(Number(other.rows[0].id))}`;
+  t("only the owner can switch the shared password", (await post("/settings/security/legacy", { on: "0" }, viewer)).statusCode, 403);
+  const security = await app.inject({ method: "GET", url: "/settings/security", headers: { cookie: ownerCookie } });
+  t("Settings → Security offers to turn it off", security.body.includes("Turn off the studio password"), true);
+  await post("/settings/security/legacy", { on: "0" }, ownerCookie);
+  const refused = await login({ password: process.env.DASHBOARD_PASSWORD ?? "" });
+  const { COOKIE_NAME, issueToken } = await import("../src/web/auth.js");
+  const oldCookie = await app.inject({ method: "GET", url: "/", headers: { cookie: `${COOKIE_NAME}=${issueToken()}` } });
+  t("once retired, the shared password and its old cookie no longer sign in", [await mfa.legacyLoginEnabled(), refused.statusCode, oldCookie.statusCode === 302 && String(oldCookie.headers.location).startsWith("/login")], [false, 401, true]);
+  await mfa.setLegacyLogin(true, "test");
+  await mfa.disableMfa(owner.id, "test");
+  t("the owner's shell can bring it back (owner CLI)", await mfa.legacyLoginEnabled(), true);
+
+  // Temporary access: merged into the account's permissions until it ends.
+  const viewerId = Number(other.rows[0].id);
+  const before = await app.inject({ method: "GET", url: "/finance", headers: { cookie: viewer } });
+  const granted = await post(`/settings/security/accounts/${viewerId}/grant`, { permission: "finance.view", days: "1", reason: "month-end check" }, ownerCookie);
+  const during = await app.inject({ method: "GET", url: "/finance", headers: { cookie: viewer } });
+  const ownerOnly = await post(`/settings/security/accounts/${viewerId}/grant`, { permission: "security.manage", days: "1" }, ownerCookie);
+  await pool.query("UPDATE access_grants SET expires_at = now() - interval '1 minute' WHERE account_id = $1", [viewerId]);
+  const after = await app.inject({ method: "GET", url: "/finance", headers: { cookie: viewer } });
+  t("a temporary grant opens the page until it expires; owner-only permissions can't be lent", [before.statusCode, granted.statusCode, during.statusCode, (await pool.query("SELECT count(*)::int AS n FROM access_grants WHERE account_id = $1 AND permission = 'security.manage'", [viewerId])).rows[0].n, ownerOnly.statusCode, after.statusCode], [403, 302, 200, 0, 302, 403]);
 }

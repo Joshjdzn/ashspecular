@@ -103,4 +103,6 @@ export function isCurrent(sealed: string, env: NodeJS.ProcessEnv = process.env):
 export const SEALED_LOCATIONS: ReadonlyArray<{ table: string; key: string; column: string; where: string }> = [
   { table: "app_settings", key: "key", column: "value", where: "secret" },
   { table: "network_analytics_links", key: "youtube_id", column: "refresh_token", where: "refresh_token IS NOT NULL" },
+  { table: "accounts", key: "id", column: "mfa_secret_sealed", where: "mfa_secret_sealed IS NOT NULL" },
+  { table: "accounts", key: "id", column: "mfa_pending_sealed", where: "mfa_pending_sealed IS NOT NULL" },
 ];

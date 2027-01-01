@@ -3,6 +3,9 @@
  * the public one-time invitation and reset pages, the personal account page,
  * and the contractor workspace (/me) showing only the person's own work.
  */
+import type { FastifyReply } from "fastify";
+import { legacyLoginEnabled, checkSecondFactor, confirmEnrolment, disableMfa, legacyRetirementBlockers, mfaState, regenerateRecovery, setLegacyLogin, startEnrolment } from "../../db/mfa.js";
+import { otpauthUrl } from "../../auth/totp.js";
 import { loadPolicies } from "../../db/people.js";
 import { editingDeadlines } from "../../production/policy.js";
 import type { FastifyInstance } from "fastify";
@@ -12,9 +15,9 @@ import {
   acceptInvitation, createInvitation, createPasswordReset, getAccount, invitationByToken, listAccounts, listInvitations, listSessions,
   passwordProblem, resetValid, revokeInvitation, revokeSessionsOf, setPassword, updateAccount, useReset, type Account,
 } from "../../db/accounts.js";
-import { listAudit } from "../../db/audit.js";
+import { audit, listAudit } from "../../db/audit.js";
 import { pool } from "../../db/pool.js";
-import { PERMISSIONS, roleOf } from "../../auth/permissions.js";
+import { OWNER_ONLY, PERMISSIONS, roleOf, type Permission } from "../../auth/permissions.js";
 import { usDate, dateIn, renderIn, ORG_TZ, TEAM_TZ } from "../../parse/derive.js";
 import { baseUrlOf, formId, formText } from "../http.js";
 import { esc } from "../html.js";
@@ -47,6 +50,7 @@ export function registerSecurity(app: FastifyInstance): void {
     return reply.type("text/html").send(renderSecurity(s, {
       accounts, invitations, sessions, activity, channels: CHANNELS.map((c) => c.name), newLink,
       flash: formText(request.query.msg).slice(0, 200) || undefined, error: formText(request.query.err).slice(0, 200) || undefined, meId: request.principal?.accountId ?? null,
+      legacy: hasDatabase && request.principal?.isOwner && request.principal.accountId ? { on: await legacyLoginEnabled(), blockers: await legacyRetirementBlockers(request.principal.accountId) } : undefined,
     }));
   });
 
@@ -179,14 +183,102 @@ export function registerSecurity(app: FastifyInstance): void {
   });
 
   // ── the person's own pages ─────────────────────────────────────────────
-  app.get("/account", async (request, reply) => {
+  app.get<{ Querystring: { msg?: string } }>("/account", async (request, reply) => {
     const p = request.principal!;
     const a = p.accountId && hasDatabase ? await getAccount(p.accountId) : null;
     const sessions = a ? await listSessions(a.id) : [];
-    return reply.type("text/html").send(layout("Your account", null, `${pageHeader("Your account", p.permissions.has("production.view") ? `<a class="clear secondary" href="/">← Board</a>` : "")}
+    const mfa = a ? await mfaState(a.id) : null;
+    const current = request.sessionId;
+    const when = (d: Date) => `${usDate(dateIn(ORG_TZ, d))}`;
+    return reply.type("text/html").header("Cache-Control", "no-store").send(layout("Your account", null, `${pageHeader("Your account", p.permissions.has("production.view") ? `<a class="clear secondary" href="${p.channels === null ? "/" : "/production/control"}">← Board</a>` : `<a class="clear secondary" href="/me">← My assignments</a>`)}
+      ${request.query.msg ? `<p class="flash" role="status">${esc(formText(request.query.msg).slice(0, 200))}</p>` : ""}
       <section class="panel"><h2>${esc(p.label)}</h2><p class="hint">${esc(roleOf(p.role)?.label ?? p.role)}${a?.email ? ` · ${esc(a.email)}` : ""}</p>
-      <p class="hint">${sessions.length} active sign-in${sessions.length === 1 ? "" : "s"}. Your password is changed with a reset link from the owner.</p>
-      <form method="post" action="/logout"><button class="btn small">Sign out</button></form></section>`));
+      <form method="post" action="/logout"><button class="btn small">Sign out</button></form></section>
+      ${a ? `<section class="panel" id="mfa"><h2>Two-step sign-in ${mfa?.enabled ? `<span class="pill ok">on</span>` : `<span class="pill warn">off</span>`}</h2>
+        ${mfa?.enabled
+          ? `<p class="hint">On since ${esc(when(mfa.enabledAt!))}. ${mfa.recoveryLeft} unused recovery code${mfa.recoveryLeft === 1 ? "" : "s"} left.</p>
+             <form method="post" action="/account/mfa/recovery" class="acctform"><label>Current code <input name="code" inputmode="numeric" autocomplete="one-time-code" maxlength="20" required></label><button class="btn small ghost">New recovery codes</button></form>
+             ${p.isOwner ? `<p class="hint">As the owner, two-step sign-in can't be turned off here while it guards the studio. Use <code>npm run owner -- mfa-off</code> from a shell with the database if you lose your device and codes.</p>` : `<form method="post" action="/account/mfa/disable" class="acctform" data-confirm="Turn off two-step sign-in?"><label>Current code <input name="code" inputmode="numeric" maxlength="20" required></label><button class="linkbtn">Turn off</button></form>`}`
+          : `<p class="hint">After your password, you'll also enter a 6-digit code from an authenticator app on your phone. It stops anyone who learns your password.</p>
+             <form method="post" action="/account/mfa/start"><button class="btn small">Set up two-step sign-in</button></form>`}
+      </section>
+      <section class="panel" id="sessions"><h2>Where you're signed in</h2>
+        <ul class="plain">${sessions.map((s) => `<li>${esc(s.userAgent?.slice(0, 80) ?? "Unknown device")} <span class="sub">${esc(s.ip ?? "")} · since ${esc(when(s.createdAt))} · last seen ${esc(when(s.lastSeenAt))}${s.id === current ? " · this device" : ""}</span>
+          ${s.id === current ? "" : `<form method="post" action="/account/sessions/${s.id}/revoke" class="inline"><button class="linkbtn">Sign out</button></form>`}</li>`).join("")}</ul>
+      </section>` : ""}`));
+  });
+
+  // Two-step sign-in: start (a new secret, pending), confirm with a code (recovery codes shown once), recovery, off.
+  app.post("/account/mfa/start", async (request, reply) => {
+    const id = request.principal?.accountId;
+    if (!id || !hasDatabase) return reply.redirect("/account");
+    if ((await mfaState(id)).enabled) return reply.redirect("/account?msg=Two-step+sign-in+is+already+on.");
+    const secret = await startEnrolment(id);
+    const a = await getAccount(id);
+    return reply.type("text/html").header("Cache-Control", "no-store").send(layout("Set up two-step sign-in", null, `${pageHeader("Set up two-step sign-in")}
+      <section class="panel"><ol class="plain steps">
+        <li>In your authenticator app, add an account with this key (or open the link on the phone that has the app):</li></ol>
+        <p><code class="mfakey">${esc(secret.replace(/(.{4})/g, "$1 ").trim())}</code></p>
+        <p><a href="${esc(otpauthUrl(secret, a?.email ?? a?.displayName ?? "account"))}">Open in authenticator app</a></p>
+        <form method="post" action="/account/mfa/confirm" class="acctform"><label>Then enter the 6-digit code it shows <input name="code" inputmode="numeric" autocomplete="one-time-code" maxlength="6" required autofocus></label><button class="btn small">Turn on</button></form>
+        <p class="hint">The key is shown only while you set this up.</p></section>`));
+  });
+  const showCodes = (reply: FastifyReply, codes: string[], title: string) =>
+    reply.type("text/html").header("Cache-Control", "no-store").send(layout(title, null, `${pageHeader(title)}
+      <section class="panel"><p>Keep these recovery codes somewhere safe (a password manager). Each works once if you lose your phone. They won't be shown again.</p>
+      <ul class="plain recovery">${codes.map((c) => `<li><code>${esc(c)}</code></li>`).join("")}</ul>
+      <p><a class="btn small" href="/account">Done</a></p></section>`));
+  app.post<{ Body: { code?: string } }>("/account/mfa/confirm", async (request, reply) => {
+    const id = request.principal?.accountId;
+    if (!id || !hasDatabase) return reply.redirect("/account");
+    const codes = await confirmEnrolment(id, formText(request.body?.code));
+    if (!codes) return reply.redirect("/account?msg=That+code+didn%27t+match.+Set+it+up+again.");
+    return showCodes(reply, codes, "Two-step sign-in is on");
+  });
+  app.post<{ Body: { code?: string } }>("/account/mfa/recovery", async (request, reply) => {
+    const id = request.principal?.accountId;
+    if (!id || !hasDatabase) return reply.redirect("/account");
+    if (!(await checkSecondFactor(id, formText(request.body?.code)))) return reply.redirect("/account?msg=That+code+isn%27t+right.");
+    return showCodes(reply, await regenerateRecovery(id), "New recovery codes");
+  });
+  app.post<{ Body: { code?: string } }>("/account/mfa/disable", async (request, reply) => {
+    const p = request.principal;
+    if (!p?.accountId || !hasDatabase || p.isOwner) return reply.redirect("/account");
+    if (!(await checkSecondFactor(p.accountId, formText(request.body?.code)))) return reply.redirect("/account?msg=That+code+isn%27t+right.");
+    await disableMfa(p.accountId, p.label);
+    return reply.redirect("/account?msg=Two-step+sign-in+is+off.");
+  });
+  app.post<{ Params: { id: string } }>("/account/sessions/:id/revoke", async (request, reply) => {
+    const id = formId(request.params.id);
+    const me = request.principal?.accountId;
+    if (id && me && hasDatabase) {
+      const r = await pool.query("UPDATE sessions SET revoked_at = now() WHERE id = $1 AND account_id = $2 AND revoked_at IS NULL RETURNING id", [id, me]);
+      if (r.rows.length) await audit({ action: "session.revoked", entityType: "session", entityId: id });
+    }
+    return reply.redirect("/account?msg=Signed+out+there.#sessions");
+  });
+
+  // The owner: retire the shared studio password once their own sign-in is strong (S02-F10), and temporary access.
+  app.post<{ Body: { on?: string } }>("/settings/security/legacy", async (request, reply) => {
+    const p = request.principal;
+    if (!p?.isOwner || !p.accountId || !hasDatabase) return reply.code(403).send("Owner only");
+    const on = request.body?.on === "1";
+    if (!on) {
+      const blockers = await legacyRetirementBlockers(p.accountId);
+      if (blockers.length) return reply.redirect(back("", `Before turning it off: ${blockers.join(", ")}.`));
+    }
+    await setLegacyLogin(on, p.label);
+    return reply.redirect(back(on ? "The studio password works again." : "The studio password no longer signs in. Sign in with your email, password and code."));
+  });
+  app.post<{ Params: { id: string }; Body: { permission?: string; days?: string; reason?: string } }>("/settings/security/accounts/:id/grant", async (request, reply) => {
+    const id = formId(request.params.id);
+    const perm = formText(request.body?.permission);
+    const days = Math.min(30, Math.max(1, Number(request.body?.days) || 1));
+    const a = id ? await getAccount(id) : null;
+    if (!a || a.isOwner || !(PERMISSIONS as readonly string[]).includes(perm) || OWNER_ONLY.has(perm as Permission)) return reply.redirect(back("", "Choose a permission that can be granted."));
+    await pool.query("INSERT INTO access_grants (account_id, permission, expires_at, reason, created_by) VALUES ($1, $2, now() + make_interval(days => $3), $4, $5)", [a.id, perm, days, formText(request.body?.reason).slice(0, 200), request.principal?.label ?? "owner"]);
+    await audit({ action: "account.grant.temporary", entityType: "account", entityId: a.id, after: { permission: perm, days } });
+    return reply.redirect(back(`${a.displayName} has ${perm} for ${days} day${days === 1 ? "" : "s"}.`));
   });
 
   app.get("/me", async (request, reply) => {

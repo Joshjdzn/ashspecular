@@ -1,5 +1,5 @@
 {
-  "about": "Approved transformations when production already runs Sprint 01 (001-073) and moves to Sprint 02 (074-078).",
+  "about": "Approved transformations when production already runs Sprint 01 (001-073) and moves to Sprint 02 (074-079).",
   "changes": [
     { "table": "accounts", "rows": "same", "columns": ["channels"], "reason": "074: an empty channel list meant 'all channels' before Sprint 02; it becomes NULL (all) so it keeps meaning the same now that [] means none" },
     { "table": "invitations", "rows": "same", "columns": ["channels"], "reason": "074: same reconciliation for open invitations" },
