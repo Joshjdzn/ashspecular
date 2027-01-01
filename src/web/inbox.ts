@@ -91,3 +91,13 @@ export async function invoiceItems(today: string): Promise<InboxItem[]> {
     : { key: itemKey(["invoice-pay", String(r.id)]), channel: null, area: "Finance", kind: "decision" as const, tone: "late" as const, title: `Pay ${r.name}: the payment window is open`,
         why: "Approved and in this month's payment window. Pay outside the board, then record it with the reference.", source: "Invoices (payment queue)", deadline: String(r.pws), confidence: "certain" as const, impact: "", actions: [{ label: "Record payment", href: `/finance/invoices/${r.id}` }], rank: 4 });
 }
+
+/** Notices from automation rules, for whoever the rule tells. */
+export async function ruleItems(permissions: ReadonlySet<string>, scope: ChannelScope): Promise<InboxItem[]> {
+  const { ruleNotices } = await import("../db/rules.js");
+  return (await ruleNotices(permissions)).filter((n) => n.channel === null ? scope.kind === "all" : seesChannel(scope, n.channel)).map((n) => ({
+    key: itemKey(["rule", String(n.id)]), channel: n.channel, area: "Rules", kind: "info" as const, tone: "warn" as const, title: n.title,
+    why: `Your rule “${n.rule}” spotted this.`, source: "Automation rules", deadline: null, confidence: "certain" as const, impact: "",
+    actions: n.href ? [{ label: "Open", href: n.href }] : [], rank: 7,
+  }));
+}

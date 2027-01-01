@@ -53,6 +53,7 @@ export const NAME_COLUMNS: ReadonlyArray<[table: string, column: string, unique:
   ["short_items", "channel", false],
   ["deliverables", "channel", false],
   ["short_batches", "channel", false],
+  ["automation_rule_runs", "channel", false],
 ];
 /** Tables that keep a list of channel names. */
 export const NAME_ARRAYS: ReadonlyArray<[table: string, column: string]> = [

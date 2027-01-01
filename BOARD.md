@@ -848,6 +848,19 @@ with disappears by itself and anything still true comes back after a snooze.
 A manager limited to some channels sees only those channels' items. My Day
 shows the top three under **Needs you**.
 
+## Automation rules (Sprint 02)
+
+Automation Centre → **Rules** (`/automation/rules`). A rule says *when this has
+been true this long, tell these people*: a deliverable past its deadline, a
+version waiting for review, an extension request or an invoice waiting for an
+answer, a channel's Shorts reserve at or below a size. The only thing a rule
+does is put a notice in the Inbox of people with the chosen access (Finance
+triggers can only tell Finance). It never messages anyone outside the board,
+moves money, or changes anyone's work, pay or standing. New rules start **off**
+and in **dry run**, where they only record what they would have done (see
+*Recently*). Rules are checked hourly at :37; each fires once per thing it
+spots (a low reserve at most once a day).
+
 ## Deliverables, reviews and the contractor's side (Sprint 02)
 
 - **A deliverable** is one piece of work one person owes: a script, a VO, an

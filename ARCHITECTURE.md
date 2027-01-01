@@ -34,6 +34,7 @@ src/
   auth/scope.ts       channel/department scope (deny by default): SCOPED_ROUTES, entity channel checks, scopeClause for queries
   auth/totp.ts        RFC 6238 one-time codes and recovery codes (no library); db/mfa.ts holds the sign-in side
   production/policy.ts production policies: scoped, dated deliverable deadlines (resolvePolicy, editingDeadlines), DST checks
+  automation/rules.ts automation rules (pure): triggers, who each may notify, evaluate(); db/rules.ts candidates and runs; job "automation-rules"
   production/schedule.ts the scheduling service (pure): capacity grid, conflicts, ranked recommendations with reasons, what-if scenarios
   production/deliverables.ts deliverable rules (pure): who may move what, Bits format check, review checklists, timeline bars, batch progress
   ecosystem/          the Ecosystem Bridge (foundation only, off): contracts.ts (provisional protocol, scopes, zod schemas,

@@ -37,6 +37,7 @@ const UNDO: Record<string, { perm: Permission; run: (after: Record<string, unkno
 /** Running these by hand changes another area, so it needs that area's permission as well as automation.manage. */
 const RUN_PERMISSION: Record<string, Permission> = {
   "finance-bills": "finance.edit",
+  "automation-rules": "automation.manage",
   "narration-assign": "narration.manage",
   "batches-open": "production.edit",
   "my-day-batches": "production.edit",

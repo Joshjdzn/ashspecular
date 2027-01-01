@@ -34,6 +34,7 @@ export const RELEASES: Release[] = [
       { text: "Inbox: everything that needs you from every area in one list, most urgent first, with why and what to do. Mark one done, or bring it back tomorrow. My Day shows the top of it.", href: "/inbox" },
       { text: "Invoices: contractors send theirs from My assignments; Finance sees how each compares with the work logged, approves it into the monthly payment window (22nd–25th), and records the payment with its reference. The board never sends money.", href: "/finance/invoices" },
       { text: "Growth plan: revenue and profit month by month, the forecast at the recent pace, when you'd reach $1M a month (or your own goal), the growth it takes, and a simulator for new channels, RPM, uploads and costs.", href: "/finance/plan" },
+      { text: "Automation rules: \"when a deliverable is a day late, tell production\" and similar, as Inbox notices. Rules start off and in dry run, and never message anyone outside the board or change anything.", href: "/automation/rules" },
       { text: "Scheduling: who has what due over the next two weeks, what clashes with time away or capacity, who could take each unassigned deliverable and why, and a what-if for someone being away.", href: "/production/schedule" },
     ],
   },

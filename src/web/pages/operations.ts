@@ -48,7 +48,7 @@ export function renderAudit(shell: Shell, rows: AuditRow[], f: { q: string; acto
 export function renderAutomation(shell: Shell, jobs: JobStatus[], runs: Array<{ id: number; name: string; trigger: string; status: string; startedAt: Date; summary: string | null; error: string | null; durationMs: number | null; actor: string | null }>, flash: string): string {
   const stateOf = (j: JobStatus) => (j.paused ? ["paused", "Paused"] : j.failures >= j.alertAfter ? ["late", `Failing (${j.failures} in a row)`] : j.lastStatus === "failed" || j.lastStatus === "timeout" ? ["warn", "Last run failed"] : j.lastStatus === "ok" ? ["ok", "Healthy"] : ["", "Not run yet"]);
   return layout("Automation Centre", shell, `
-  ${pageHeader("Automation Centre")}
+  ${pageHeader("Automation Centre", `<a class="clear secondary" href="/automation/rules">Rules</a>`)}
   ${flash ? `<p class="flash" role="status">${esc(flash)}</p>` : ""}
   <section class="panel">
     <p class="hint">Everything the board does by itself. Each runs on one instance at a time (a lease in the database), records every run, and can be paused. Running one by hand does exactly what its schedule does; a dry run changes nothing.</p>

@@ -3758,6 +3758,16 @@ section("Growth plan — growth rate, months to goal, forecast, simulation (Spri
   t("the goal setting is bounded, $1M a month by default", [f.goalOf(null), f.goalOf(5), f.goalOf(50_000_000)], [100_000_000, 100_000_000, 50_000_000]);
 }
 
+section("Automation rules — evaluation (Sprint 02 §29)");
+{
+  const r = await import("../src/automation/rules.js");
+  const c = [{ key: "a", age: 30, title: "A", href: "/", channel: null }, { key: "b", age: 10, title: "B", href: "/", channel: null }, { key: "c", age: 48, title: "C", href: "/", channel: null }];
+  t("a rule fires for what's past its threshold and not fired before", r.evaluate({ trigger: "review_waiting", threshold: 24 }, c, new Set(["c"])).map((x) => x.key), ["a"]);
+  t("a low reserve fires at or below the threshold", r.evaluate({ trigger: "shorts_reserve_low", threshold: 10 }, c, new Set()).map((x) => x.key), ["b"]);
+  t("thresholds are bounded per trigger", [r.thresholdOf("invoice_waiting", 500), r.thresholdOf("review_waiting", -1), r.thresholdOf("review_waiting", 48)], [5, 24, 48]);
+  t("finance triggers can only tell Finance", r.NOTIFY.invoice_waiting.every((p) => p.startsWith("finance.")), true);
+}
+
 section("Release safety — test isolation, database TLS, proxies, audit redaction");
 {
   const { databaseProblem } = await import("./isolation.js");

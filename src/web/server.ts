@@ -75,6 +75,8 @@ import { registerDeliverables } from "./routes/deliverables.js";
 import { registerInbox } from "./routes/inbox.js";
 import { registerInvoices } from "./routes/invoices.js";
 import { registerGrowth } from "./routes/growth.js";
+import { registerRules } from "./routes/rules.js";
+import { runRules } from "../db/rules.js";
 import { registerEcosystem } from "./routes/ecosystem.js";
 import { registerPeople } from "./routes/people.js";
 import { MANIFEST, icon } from "./icons.js";
@@ -214,6 +216,12 @@ export async function startWeb(): Promise<void> {
       if (n) await audit({ action: "finance.bills.posted", entityType: "fin_recurring", after: { posted: n } });
       return n ? `posted ${n} bill${n === 1 ? "" : "s"}` : "nothing due";
     }, { cron: "17 * * * *", bootDelayMs: 60_000 });
+    // Automation rules: Inbox notices only; each rule fires once per event.
+    scheduleJob("automation-rules", async ({ dryRun, assertOwner }) => {
+      const r = await runRules({ forceDry: dryRun, assertOwner: () => assertOwner() });
+      if (dryRun) return r.preview.length ? `would fire ${r.preview.length}: ${r.preview.slice(0, 5).join("; ")}` : "nothing would fire";
+      return r.fired || r.dry ? `notified ${r.fired}${r.dry ? `, ${r.dry} in dry run` : ""}` : "nothing to fire";
+    }, { cron: "37 * * * *", bootDelayMs: 90_000 });
   }
 
   onShutdown("web server", () => app.close(), 10);
@@ -380,6 +388,7 @@ export async function buildApp(opts: { everyRoute?: boolean; onRoute?: (method: 
     registerInbox(app);
     registerInvoices(app);
     registerGrowth(app);
+    registerRules(app);
     registerEcosystem(app);
     registerPeople(app);
   }

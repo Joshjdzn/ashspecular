@@ -16,6 +16,7 @@ export async function s02DbTests(ctx: Ctx): Promise<void> {
   await inbox(ctx);
   await invoices(ctx);
   await growthPlan(ctx);
+  await automationRules(ctx);
 }
 
 const PUBLIC_GET = ["/login", "/healthz", "/readyz", "/calendar.ics", "/manifest.webmanifest", "/icon-192.png", "/icon-512.png", "/apple-touch-icon.png", "/invite/:token", "/reset/:token", "/login/mfa"];
@@ -660,4 +661,36 @@ async function growthPlan({ t, pool, app }: Ctx): Promise<void> {
   t("the goal is saved in cents", Number((await pool.query("SELECT value FROM fin_settings WHERE key = 'revenue_goal'")).rows[0].value), 25_000_000);
   const pmId = Number((await pool.query("INSERT INTO accounts (email, display_name, role, status) VALUES ('pm@growth.example.com', 'PM', 'production_manager', 'active') RETURNING id")).rows[0].id);
   t("without Finance access the plan is refused", (await app.inject({ method: "GET", url: "/finance/plan", headers: { cookie: `${acc.SESSION_COOKIE}=${await acc.createSession(pmId)}` } })).statusCode, 403);
+}
+
+/** Sprint 02 §29: rules start off and in dry run, fire once per event, notify only in the Inbox, and finance rules only tell Finance. */
+async function automationRules({ t, pool, app }: Ctx): Promise<void> {
+  const acc = await import("../src/db/accounts.js");
+  const { runRules } = await import("../src/db/rules.js");
+  const owner = await acc.ensureOwner();
+  const boss = `${acc.SESSION_COOKIE}=${await acc.createSession(owner.id)}`;
+  const post = (url: string, body: Record<string, string>, cookie = boss) => app.inject({ method: "POST", url, headers: { cookie, "content-type": "application/x-www-form-urlencoded" }, payload: new URLSearchParams(body).toString() });
+  await pool.query("INSERT INTO deliverables (channel, kind, title, state, due_at) VALUES ('Specular Anime', 'first_cut', 'Rule Late Cut', 'open', now() - interval '30 hours')");
+  await post("/automation/rules", { trigger: "deliverable_overdue", threshold: "24", notify: "production.view", name: "Late cuts" });
+  const rule = (await pool.query("SELECT id, enabled, dry_run FROM automation_rules WHERE name = 'Late cuts'")).rows[0];
+  t("a new rule starts off and in dry run", [rule.enabled, rule.dry_run], [false, true]);
+  t("an off rule does nothing", (await runRules()).fired + (await runRules()).dry, 0);
+  await post(`/automation/rules/${rule.id}`, { enabled: "1" });
+  const dry = await runRules();
+  const inboxDry = await app.inject({ method: "GET", url: "/inbox", headers: { cookie: boss } });
+  t("in dry run it records what it would have done and notifies no one", [dry.dry >= 1, dry.fired, inboxDry.body.includes("Late: Rule Late Cut")], [true, 0, false]);
+  await post(`/automation/rules/${rule.id}`, { dryRun: "0" });
+  await pool.query("INSERT INTO deliverables (channel, kind, title, state, due_at) VALUES ('Specular Anime', 'first_cut', 'Rule Second Cut', 'open', now() - interval '40 hours')");
+  const real = await runRules();
+  const again = await runRules();
+  const inbox = await app.inject({ method: "GET", url: "/inbox", headers: { cookie: boss } });
+  t("turned on, a new event notifies once in the Inbox; a second run repeats nothing", [real.fired, again.fired, inbox.body.includes("Late: Rule Second Cut"), inbox.body.includes("Late: Rule Late Cut")], [1, 0, true, false]);
+  const manga = Number((await pool.query("INSERT INTO accounts (email, display_name, role, status, channels) VALUES ('m@rules.example.com', 'M', 'production_manager', 'active', ARRAY['Specular Manga']) RETURNING id")).rows[0].id);
+  t("a manager of another channel doesn't get that channel's notice", (await app.inject({ method: "GET", url: "/inbox", headers: { cookie: `${acc.SESSION_COOKIE}=${await acc.createSession(manga)}` } })).body.includes("Rule Second Cut"), false);
+  const refused = await post("/automation/rules", { trigger: "invoice_waiting", threshold: "3", notify: "production.view" });
+  t("a finance rule can't tell people without Finance", [decodeURIComponent(String(refused.headers.location)).includes("Choose who to tell"), Number((await pool.query("SELECT count(*)::int AS n FROM automation_rules WHERE trigger = 'invoice_waiting'")).rows[0].n)], [true, 0]);
+  const pm = Number((await pool.query("INSERT INTO accounts (email, display_name, role, status) VALUES ('pm@rules.example.com', 'PM', 'production_manager', 'active') RETURNING id")).rows[0].id);
+  t("only automation managers can see or change rules", (await app.inject({ method: "GET", url: "/automation/rules", headers: { cookie: `${acc.SESSION_COOKIE}=${await acc.createSession(pm)}` } })).statusCode, 403);
+  const page = await app.inject({ method: "GET", url: "/automation/rules", headers: { cookie: boss } });
+  t("the rules page shows each rule and what fired", [page.statusCode, page.body.includes("Late cuts"), page.body.includes("Would have"), page.body.includes("Notified")], [200, true, true, true]);
 }
