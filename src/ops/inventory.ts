@@ -176,6 +176,7 @@ export function compareInventories(before: Inventory, after: Inventory, expected
   const problems: string[] = [];
   const notes: string[] = [];
   const changed = new Set(expected.changedTables ?? []);
+  const applied = after.migrations.names.filter((n) => !before.migrations.names.includes(n)).length;
   for (const [table, b] of Object.entries(before.tables)) {
     const a = after.tables[table];
     if (!a) {
@@ -190,6 +191,8 @@ export function compareInventories(before: Inventory, after: Inventory, expected
       notes.push(`table ${table}: rows ${b.rows} → ${a.rows} (expected change${expected.reason?.[table] ? `: ${expected.reason[table]}` : ""})`);
       continue;
     }
+    // The migration history grows by exactly the migrations applied, and its rows gain checksums: expected, not a loss.
+    if (table === "schema_migrations" && a.rows === b.rows + applied && before.migrations.names.every((n) => after.migrations.names.includes(n))) continue;
     if (a.rows !== b.rows) problems.push(`table ${table}: ${b.rows} rows before, ${a.rows} after`);
     else if (a.fingerprintColumns.join(",") === b.fingerprintColumns.join(",") && a.fingerprint !== b.fingerprint) problems.push(`table ${table}: content changed (fingerprint over its earlier columns differs)`);
   }

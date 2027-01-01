@@ -3486,6 +3486,30 @@ section("Video scoring — the same results without re-sorting each channel per 
   t("scoreAll matches scoring each video on its own, video for video (ties on publish time included)", [fast.size, JSON.stringify([...fast].sort()) === JSON.stringify([...slow].sort())], [slow.size, true]);
 }
 
+section("Preservation check — what a release may and may not change");
+{
+  const { compareInventories } = await import("../src/ops/inventory.js");
+  const tbl = (rows: number, columns: string[], fingerprint = "f") => ({ rows, columns, fingerprintColumns: columns, fingerprint });
+  const inv = (o: Partial<Record<string, unknown>> = {}) => ({
+    takenAt: "", database: "x", serverVersion: "16", migrations: { count: 2, last: "002", names: ["001", "002"] },
+    tables: { records: tbl(5, ["id", "title"]), schema_migrations: tbl(2, ["name"]) }, sequences: { records_id_seq: 5 }, constraints: ["c1"], indexes: ["i1"],
+    identifiers: { "records.id": ["1", "2"] }, attachments: { count: 1, bytes: 10, fingerprint: "a" }, encryptedSettings: { total: 2, readable: 2, keys: ["anthropic", "youtube"] }, ...o,
+  }) as Parameters<typeof compareInventories>[0];
+  const before = inv();
+  const migrated = inv({ migrations: { count: 3, last: "003", names: ["001", "002", "003"] }, tables: { records: tbl(5, ["id", "title", "new_col"]), schema_migrations: tbl(3, ["name", "checksum"]), audit_events: tbl(0, ["id"]) } });
+  const ok = compareInventories(before, migrated);
+  t("an additive migration passes: new column, new table, one more migration record", [ok.ok, ok.problems], [true, []]);
+  const lostRow = compareInventories(before, inv({ tables: { records: tbl(4, ["id", "title"]), schema_migrations: tbl(2, ["name"]) } }));
+  const changedText = compareInventories(before, inv({ tables: { records: tbl(5, ["id", "title"], "g"), schema_migrations: tbl(2, ["name"]) } }));
+  const lostCol = compareInventories(before, inv({ tables: { records: tbl(5, ["id"]), schema_migrations: tbl(2, ["name"]) } }));
+  t("a lost row, changed content or a dropped column is a problem", [lostRow.ok, changedText.ok, lostCol.ok], [false, false, false]);
+  const unreadable = compareInventories(before, inv({ encryptedSettings: { total: 2, readable: 1, keys: ["anthropic", "youtube"] } }));
+  const lostId = compareInventories(before, inv({ identifiers: { "records.id": ["1"] } }));
+  t("a sealed credential that no longer opens, or a missing identifier, is a problem", [unreadable.ok, lostId.ok], [false, false]);
+  const extraHistory = compareInventories(before, inv({ tables: { records: tbl(5, ["id", "title"]), schema_migrations: tbl(4, ["name"]) }, migrations: { count: 3, last: "003", names: ["001", "002", "003"] } }));
+  t("migration history that grows by more than what was applied is still flagged", extraHistory.ok, false);
+}
+
 section("Home Screen app — manifest and icons, no service worker");
 {
   const { iconPng, MANIFEST } = await import("../src/web/icons.js");
