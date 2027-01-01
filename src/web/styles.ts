@@ -3303,4 +3303,6 @@ fieldset legend { font-size: 12px; color: var(--ink3); padding: 0 4px; }
 /* Global search (Sprint 02) */
 .searchmore { margin-bottom: 14px; }
 .searchh { font-size: 13px; letter-spacing: .12em; text-transform: uppercase; color: var(--ink3); margin: 10px 4px; }
+/* Assistant (Sprint 02) */
+.answer { white-space: pre-wrap; line-height: 1.5; }
 `;

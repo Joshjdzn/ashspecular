@@ -41,6 +41,7 @@ src/
                       forbidden private fields), bridge.ts (connections, HMAC signing, inbound checks, exports)
   ops/inventory.ts    the preservation inventory: row counts and fingerprints compared before/after a restore or release
   catalog.ts          the categories and every channel — the source of truth for channels
+  ai/assistant.ts     the assistant: a fixed, scoped, read-only snapshot, the prompt, local-only links, the daily cap (route in web/routes/assistant.ts)
   ai/claude.ts        the one Claude client (rebuilt when the key changes), askClaude(), modelFor(feature)
   parse/              message → record: rules, patterns, the Claude prompt, dates (derive.ts holds the date rules)
   bot/                Discord client, intake (records and tasks), the reply card

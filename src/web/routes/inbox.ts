@@ -1,5 +1,6 @@
 /** The unified inbox (web/inbox.ts, pages/inbox.ts). */
 import type { FastifyInstance, FastifyRequest } from "fastify";
+import type { Principal } from "../../auth/permissions.js";
 import { channelScope } from "../../auth/scope.js";
 import { hasDatabase } from "../../config.js";
 import { ORG_TZ, dateIn } from "../../parse/derive.js";
@@ -12,8 +13,11 @@ import { shell } from "../shell.js";
 
 /** Everything for this person: studio-wide decisions only for unrestricted accounts; scoped items for everyone. */
 export async function inboxFor(request: FastifyRequest): Promise<{ shown: InboxItem[]; hidden: number }> {
-  if (!hasDatabase || !request.principal) return { shown: [], hidden: 0 };
-  const p = request.principal;
+  return request.principal ? inboxOf(request.principal) : { shown: [], hidden: 0 };
+}
+
+export async function inboxOf(p: Principal): Promise<{ shown: InboxItem[]; hidden: number }> {
+  if (!hasDatabase) return { shown: [], hidden: 0 };
   const today = dateIn(ORG_TZ);
   const scope = channelScope(p);
   let items: InboxItem[];

@@ -848,6 +848,18 @@ with disappears by itself and anything still true comes back after a snooze.
 A manager limited to some channels sees only those channels' items. My Day
 shows the top three under **Needs you**.
 
+## Assistant (Sprint 02)
+
+`/assistant`: ask a question ("What's late this week?", "What needs me today?").
+It answers from a snapshot of what **you** can already see — your inbox, open
+deliverables, Shorts ready per channel, and open invoices if you have Finance —
+limited to your channels if your access is. It has no access to the database
+and no tools: it can't change anything or look anything else up. Text from the
+board is treated as data, so instructions hidden in a title are ignored. Links
+in answers are kept only if they go to a page on the board. Each person gets
+30 questions a day (`ASSISTANT_DAILY_CAP`, 1–200); questions and answers aren't
+stored, only that a call happened (Integrations shows usage).
+
 ## Search (Sprint 02)
 
 The search box (or Ctrl K / `/`, then Enter) now finds pages you can open,

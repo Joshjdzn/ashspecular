@@ -18,6 +18,7 @@ export async function s02DbTests(ctx: Ctx): Promise<void> {
   await growthPlan(ctx);
   await automationRules(ctx);
   await globalSearch(ctx);
+  await assistant(ctx);
 }
 
 const PUBLIC_GET = ["/login", "/healthz", "/readyz", "/calendar.ics", "/manifest.webmanifest", "/icon-192.png", "/icon-512.png", "/apple-touch-icon.png", "/invite/:token", "/reset/:token", "/login/mfa"];
@@ -713,4 +714,31 @@ async function globalSearch({ t, pool, app, today }: Ctx): Promise<void> {
   t("search also finds pages you can open", pages.body.includes('href="/finance/invoices"'), true);
   const wild = await app.inject({ method: "GET", url: "/search?q=%25%25", headers: { cookie: boss } });
   t("a % typed in the box is searched for, not a wildcard", wild.body.includes("Zebracorn Secret"), false);
+}
+
+/** Sprint 02 §33: the assistant's snapshot is scoped; no key means no call; the daily cap holds before any call. */
+async function assistant({ t, pool, app }: Ctx): Promise<void> {
+  const acc = await import("../src/db/accounts.js");
+  const { snapshot, usageKey } = await import("../src/ai/assistant.js");
+  const { principalFor } = await import("../src/auth/permissions.js");
+  await pool.query("INSERT INTO short_items (channel, title, state) VALUES ('Specular Manga', 'Snap Manga', 'ready'), ('Specular Anime', 'Snap Anime', 'ready')");
+  await pool.query("INSERT INTO fin_people (name) VALUES ('Snap Payee')");
+  const scoped = principalFor({ id: 999999, displayName: "Scoped", role: "production_manager", isOwner: false, grants: [], denies: [], channels: ["Specular Anime"], departments: null, personId: null });
+  const s = await snapshot(scoped, []);
+  t("a limited manager's snapshot covers only their channels and no finance", [s.includes("Specular Anime"), s.includes("Specular Manga"), s.includes("Invoices open")], [true, false, false]);
+  const owner = await acc.ensureOwner();
+  const boss = `${acc.SESSION_COOKIE}=${await acc.createSession(owner.id)}`;
+  const key = process.env.ANTHROPIC_API_KEY;
+  delete process.env.ANTHROPIC_API_KEY;
+  const noKey = await app.inject({ method: "POST", url: "/assistant", headers: { cookie: boss, "content-type": "application/x-www-form-urlencoded" }, payload: "q=What%27s+late%3F" });
+  t("without a Claude key the assistant says so and calls nothing", [noKey.statusCode, noKey.body.includes("needs a Claude key"), Number((await pool.query("SELECT count(*)::int AS n FROM ai_calls WHERE what = $1", [usageKey(owner.id)])).rows[0].n)], [200, true, 0]);
+  process.env.ANTHROPIC_API_KEY = "test-key-not-used";
+  process.env.ASSISTANT_DAILY_CAP = "2";
+  await pool.query("INSERT INTO ai_calls (what, model, ok) VALUES ($1, 'x', true), ($1, 'x', true)", [usageKey(owner.id)]);
+  const capped = await app.inject({ method: "POST", url: "/assistant", headers: { cookie: boss, "content-type": "application/x-www-form-urlencoded" }, payload: "q=Hello" });
+  t("past the daily cap it refuses before calling Claude", [capped.statusCode, Number((await pool.query("SELECT count(*)::int AS n FROM ai_calls WHERE what = $1", [usageKey(owner.id)])).rows[0].n)], [429, 2]);
+  delete process.env.ASSISTANT_DAILY_CAP;
+  if (key === undefined) delete process.env.ANTHROPIC_API_KEY; else process.env.ANTHROPIC_API_KEY = key;
+  const contractor = Number((await pool.query("INSERT INTO accounts (email, display_name, role, status) VALUES ('c@asst.example.com', 'C', 'editor', 'active') RETURNING id")).rows[0].id);
+  t("a contractor can't use the assistant", (await app.inject({ method: "GET", url: "/assistant", headers: { cookie: `${acc.SESSION_COOKIE}=${await acc.createSession(contractor)}` } })).statusCode, 403);
 }
