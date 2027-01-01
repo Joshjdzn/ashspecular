@@ -83,6 +83,7 @@ src/
     titlecheck.ts     the title check: each title read for who's in it and what happens between them (premise, roles), scored 0–100 with a reason (pure; names from stories/lore.ts)
     productiondata.ts gathers what the plan needs (schedule, prep days, narration, margin) — one call for the dashboard, /production and My Day's Focus
     routes/deliverables.ts + pages/deliverables.ts   the Deliverables board (kanban with drag and drop, timeline), each deliverable's review, a video's deliverables
+    inbox.ts          the unified inbox: live items from executive decisions, deliverables and scheduling, per-person done/snooze (routes/pages inbox.ts; My Day's Needs you)
     pages/portal.ts   the contractor's side: their deliverables, handing in versions, asking for more time, time away (routes in deliverables.ts and security.ts /me)
     finance/ bitsfeed/ competitors/   larger areas with their own routes.ts + pages.ts
     stories/          Story Lab's lore, dice, blueprints, idea scoring

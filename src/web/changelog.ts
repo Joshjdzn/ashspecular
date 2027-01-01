@@ -31,6 +31,7 @@ export const RELEASES: Release[] = [
       { text: "Reviews keep every version: approve, or ask for changes with feedback and a checklist (Stories script, Bits, Reading, Final QA).", href: "/production/deliverables" },
       { text: "Contractors hand in their work on My assignments, see your feedback, ask for more time, and add their time away.", href: "/me" },
       { text: "Shorts batches: plan a run of Shorts for a channel and see how much of it is made.", href: "/production/shorts#batches" },
+      { text: "Inbox: everything that needs you from every area in one list, most urgent first, with why and what to do. Mark one done, or bring it back tomorrow. My Day shows the top of it.", href: "/inbox" },
       { text: "Scheduling: who has what due over the next two weeks, what clashes with time away or capacity, who could take each unassigned deliverable and why, and a what-if for someone being away.", href: "/production/schedule" },
     ],
   },

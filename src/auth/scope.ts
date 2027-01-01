@@ -72,7 +72,7 @@ export const SCOPED_ROUTES: ScopedRoute[] = [
   { test: /^\/assign-video\/(\d+)$/, methods: ["POST"], entity: "record" },
   { test: /^\/people$/, methods: ["GET"] },
   { test: /^\/search$/, methods: ["GET"] },
-  { test: /^\/inbox(\/(\d+)\/[a-z]+)?$/, methods: ["GET", "POST"] },
+  { test: /^\/inbox(\/[A-Za-z0-9_-]{24}\/(done|snooze|clear))?$/, methods: ["GET", "POST"] },
   { test: /^\/assistant$/, methods: ["GET", "POST"] },
 ];
 

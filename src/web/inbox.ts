@@ -1,0 +1,80 @@
+/**
+ * The unified inbox (Sprint 02 §9, §10, §32): everything that needs a person,
+ * from every area, in one ranked list with its reason and next step. Items
+ * are worked out live (executive.ts decisions, deliverables, scheduling);
+ * only "done" and "snoozed until" are stored per person (inbox_state), so an
+ * item that's still true comes back after its snooze, and one that's no
+ * longer true simply disappears.
+ *
+ * Scope: an account limited to some channels sees only items about those
+ * channels (deliverable items carry their channel); studio-wide items need
+ * an unrestricted account.
+ */
+import { createHash } from "node:crypto";
+import { seesChannel, type ChannelScope } from "../auth/scope.js";
+import { pendingExtensions, scheduleFacts, dailyCapacity } from "../db/deliverables.js";
+import { pool } from "../db/pool.js";
+import { usDate } from "../parse/derive.js";
+import { scheduleConflicts } from "../production/schedule.js";
+import type { Decision } from "./executive.js";
+
+export interface InboxItem extends Decision { key: string; channel: string | null; area: string }
+
+export const itemKey = (parts: string[]) => createHash("sha256").update(parts.join("|")).digest("base64url").slice(0, 24);
+
+/** Inbox items from deliverables and scheduling, for someone whose scope is `scope`. */
+export async function deliverableItems(scope: ChannelScope, today: string): Promise<InboxItem[]> {
+  const params: unknown[] = [];
+  const clause = scope.kind === "all" ? "" : (params.push([...scope.channels]), ` AND d.channel = ANY($1::text[])`);
+  const [waiting, ext, facts, capacity] = await Promise.all([
+    pool.query(`SELECT d.id, d.channel, d.kind, COALESCE(NULLIF(d.title, ''), r.title, d.kind) AS title, pe.display_name AS person, v.submitted_at
+                  FROM deliverables d JOIN deliverable_versions v ON v.deliverable_id = d.id AND v.version = (SELECT max(version) FROM deliverable_versions WHERE deliverable_id = d.id)
+                  LEFT JOIN records r ON r.id = d.record_id LEFT JOIN people pe ON pe.id = d.person_id
+                 WHERE d.state = 'submitted'${clause} ORDER BY v.submitted_at LIMIT 30`, params),
+    pendingExtensions(scope),
+    scheduleFacts(scope, today),
+    dailyCapacity(),
+  ]);
+  const out: InboxItem[] = [];
+  for (const w of waiting.rows) {
+    out.push({ key: itemKey(["review", String(w.id), new Date(w.submitted_at).toISOString()]), channel: String(w.channel), area: "Deliverables", kind: "decision", tone: "warn",
+      title: `Review: ${w.title}`, why: `${w.person ?? "Someone"} handed in a version.`, source: "Deliverables", deadline: null, confidence: "certain",
+      impact: "They wait for your feedback before going on.", actions: [{ label: "Review", href: `/production/deliverables/${w.id}#review` }], rank: 5 });
+  }
+  for (const x of ext) {
+    out.push({ key: itemKey(["extension", String(x.id)]), channel: x.channel, area: "Deliverables", kind: "decision", tone: "warn",
+      title: `More time asked: ${x.title}`, why: `${x.person ?? "Someone"} asks to move the deadline to ${usDate(x.requestedDue.toISOString().slice(0, 10))}.${x.reason ? ` “${x.reason.slice(0, 120)}”` : ""}`,
+      source: "Deliverables", deadline: x.previousDue ? x.previousDue.toISOString().slice(0, 10) : null, confidence: "certain",
+      impact: "Until you answer, the old deadline stands.", actions: [{ label: "Answer", href: `/production/deliverables/${x.deliverableId}#ext` }], rank: 4 });
+  }
+  for (const c of scheduleConflicts(facts.people, facts.items, facts.windows, today, capacity)) {
+    out.push({ key: itemKey(["schedule", c.why, String(c.item.id), c.item.due ?? "", String(c.item.personId ?? "")]), channel: c.item.channel, area: "Scheduling", kind: "decision",
+      tone: c.why === "away" ? "late" : "warn", title: `${c.why === "away" ? "Due while away" : c.why === "over_capacity" ? "Too much in one day" : "Nobody assigned"}: ${c.item.title}`,
+      why: c.detail, source: "Scheduling (deliverables, time away, capacity)", deadline: c.item.due, confidence: "calculated",
+      impact: c.item.due ? `Due ${usDate(c.item.due)}.` : "", actions: [{ label: "See options", href: "/production/schedule#suggest" }], rank: c.why === "away" ? 3 : 6 });
+  }
+  return out.filter((i) => seesChannel(scope, i.channel));
+}
+
+/** Give an executive decision a stable key (same title from the same source = same item). */
+export const keyed = (d: Decision): InboxItem => ({ ...d, key: itemKey(["decision", d.source, d.title]), channel: null, area: d.source.split(" (")[0] ?? d.source });
+
+/** Drop what this person marked done or snoozed (until the snooze ends). */
+export async function visible(accountId: number | null, items: InboxItem[]): Promise<{ shown: InboxItem[]; hidden: number }> {
+  if (!accountId) return { shown: items, hidden: 0 };
+  const { rows } = await pool.query("SELECT item_key FROM inbox_state WHERE account_id = $1 AND (state = 'done' OR until > now())", [accountId]);
+  const off = new Set(rows.map((r) => String(r.item_key)));
+  const shown = items.filter((i) => !off.has(i.key));
+  return { shown, hidden: items.length - shown.length };
+}
+
+export async function setItemState(accountId: number, key: string, state: "done" | "snoozed" | "clear", hours = 24): Promise<void> {
+  if (state === "clear") {
+    await pool.query("DELETE FROM inbox_state WHERE account_id = $1 AND item_key = $2", [accountId, key]);
+    return;
+  }
+  await pool.query(
+    "INSERT INTO inbox_state (account_id, item_key, state, until) VALUES ($1, $2, $3, CASE WHEN $3 = 'snoozed' THEN now() + make_interval(hours => $4) END) ON CONFLICT (account_id, item_key) DO UPDATE SET state = EXCLUDED.state, until = EXCLUDED.until, updated_at = now()",
+    [accountId, key, state, hours],
+  );
+}

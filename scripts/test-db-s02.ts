@@ -13,6 +13,7 @@ export async function s02DbTests(ctx: Ctx): Promise<void> {
   await strongSignIn(ctx);
   await securityReview(ctx);
   await productionOs(ctx);
+  await inbox(ctx);
 }
 
 const PUBLIC_GET = ["/login", "/healthz", "/readyz", "/calendar.ics", "/manifest.webmanifest", "/icon-192.png", "/icon-512.png", "/apple-touch-icon.png", "/invite/:token", "/reset/:token", "/login/mfa"];
@@ -532,4 +533,43 @@ async function productionOs({ t, pool, app, today, shiftDate }: Ctx): Promise<vo
   t("a manager of other channels doesn't see this channel's work there", (await get("/production/schedule", manga)).body.includes(`/production/deliverables/${open}`), false);
 
   t("a manager of other channels can't plan or change batches there", [(await post("/production/shorts/batches", { channel: "Specular Gaming Bits", format: "bits", target: "3" }, manga)).statusCode, (await post(`/production/shorts/batches/${batch}/state`, { state: "done" }, manga)).statusCode], [403, 403]);
+}
+
+/** Sprint 02 §9/§10/§32: one inbox from every area; Done and Tomorrow are per person; scope holds; My Day shows the top of it. */
+async function inbox({ t, pool, app }: Ctx): Promise<void> {
+  const acc = await import("../src/db/accounts.js");
+  const owner = await acc.ensureOwner();
+  const boss = `${acc.SESSION_COOKIE}=${await acc.createSession(owner.id)}`;
+  const mk = async (email: string, channels: string[] | null) => {
+    const { rows } = await pool.query("INSERT INTO accounts (email, display_name, role, status, channels) VALUES ($1, $1, 'production_manager', 'active', $2) RETURNING id", [email, channels]);
+    return `${acc.SESSION_COOKIE}=${await acc.createSession(Number(rows[0].id))}`;
+  };
+  const anime = await mk("anime@inbox.example.com", ["Specular Anime"]);
+  const manga = await mk("manga@inbox.example.com", ["Specular Manga"]);
+  const d = Number((await pool.query("INSERT INTO deliverables (channel, kind, title, state) VALUES ('Specular Anime', 'thumbnail', 'Inbox Thumb', 'submitted') RETURNING id")).rows[0].id);
+  await pool.query("INSERT INTO deliverable_versions (deliverable_id, version, link, submitted_by) VALUES ($1, 1, 'https://example.com/t', 'Synthetic')", [d]);
+  const get = (cookie: string, url = "/inbox") => app.inject({ method: "GET", url, headers: { cookie } });
+  const first = await get(boss);
+  t("the inbox lists the version waiting for review, with its next step", [first.statusCode, first.body.includes("Review: Inbox Thumb"), first.body.includes(`/production/deliverables/${d}#review`)], [200, true, true]);
+  t("a manager of that channel sees it; a manager of another channel doesn't", [(await get(anime)).body.includes("Inbox Thumb"), (await get(manga)).body.includes("Inbox Thumb")], [true, false]);
+  const keyOf = (html: string) => { const at = html.indexOf("Review: Inbox Thumb"); const m = /\/inbox\/([A-Za-z0-9_-]{24})\/done/.exec(html.slice(at)); return m?.[1] ?? ""; };
+  const k = keyOf(first.body);
+  await app.inject({ method: "POST", url: `/inbox/${k}/done`, headers: { cookie: boss } });
+  t("Done hides it for you only", [(await get(boss)).body.includes("Inbox Thumb"), (await get(anime)).body.includes("Inbox Thumb")], [false, true]);
+  await app.inject({ method: "POST", url: `/inbox/${keyOf((await get(anime)).body)}/snooze`, headers: { cookie: anime } });
+  const snoozed = (await get(anime)).body.includes("Inbox Thumb");
+  await pool.query("UPDATE inbox_state SET until = now() - interval '1 minute' WHERE state = 'snoozed'");
+  t("Tomorrow hides it until the snooze ends, then it's back while still true", [snoozed, (await get(anime)).body.includes("Inbox Thumb")], [false, true]);
+  await pool.query("UPDATE deliverables SET state = 'approved' WHERE id = $1", [d]);
+  t("once dealt with, it goes away by itself", (await get(anime)).body.includes("Inbox Thumb"), false);
+  const d2 = Number((await pool.query("INSERT INTO deliverables (channel, kind, title, state) VALUES ('Specular Anime', 'thumbnail', 'Inbox Thumb Two', 'submitted') RETURNING id")).rows[0].id);
+  await pool.query("INSERT INTO deliverable_versions (deliverable_id, version, submitted_by) VALUES ($1, 1, 'Synthetic')", [d2]);
+  const myday = await get(boss, "/my-day");
+  t("My Day shows what needs you from the inbox", [myday.statusCode, myday.body.includes("Needs you"), myday.body.includes('href="/inbox"')], [200, true, true]);
+  const rowsBefore = Number((await pool.query("SELECT count(*)::int AS n FROM inbox_state")).rows[0].n);
+  await app.inject({ method: "POST", url: "/inbox/short/done", headers: { cookie: boss } });
+  await app.inject({ method: "POST", url: `/inbox/${k}x/done`, headers: { cookie: boss } });
+  await app.inject({ method: "POST", url: `/inbox/${keyOf((await get(boss)).body) || k}/delete`, headers: { cookie: boss } });
+  t("a malformed inbox key or an unknown action changes nothing", Number((await pool.query("SELECT count(*)::int AS n FROM inbox_state")).rows[0].n), rowsBefore);
+  t("…and a limited manager can't post to a malformed inbox path at all", (await app.inject({ method: "POST", url: "/inbox/short/done", headers: { cookie: anime } })).statusCode, 403);
 }

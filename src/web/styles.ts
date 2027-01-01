@@ -3284,4 +3284,11 @@ fieldset legend { font-size: 12px; color: var(--ink3); padding: 0 4px; }
 .suggest h3 { font-size: 14px; margin: 0 0 4px; }
 .cands li { padding: 3px 0; }
 .cands li.muted { opacity: .55; }
+/* Inbox (Sprint 02) */
+.inbox-item { padding: 10px 0 10px 12px; border-bottom: 1px solid var(--line); border-left: 3px solid var(--line); margin-bottom: 4px; }
+.inbox-item.tone-late, .inbox-item.tone-block { border-left-color: #F2685E; }
+.inbox-item.tone-warn { border-left-color: #EE9A55; }
+.ib-head strong { font-size: 14px; }
+.ib-meta { margin-top: 2px; }
+.ib-acts { margin-top: 6px; display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
 `;

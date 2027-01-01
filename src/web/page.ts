@@ -198,6 +198,7 @@ const flag = (n: number | undefined, title: string) => (n ? `<span class="sidefl
 export const NAV: Array<{ id: string; label: string; items: NavItem[] }> = [
   { id: "command", label: "Command Centre", items: [
     { key: "executive", label: "Executive Overview", href: "/executive", perm: "production.view" },
+    { key: "inbox", label: "Inbox", href: "/inbox", perm: "production.view" },
     { key: "myday", label: "My Day", href: "/my-day", perm: "production.view" },
     { key: "dashboard", label: "Dashboard", href: "/", perm: "production.view" },
     { key: "me", label: "My assignments", href: "/me", perm: "assignments.own" },

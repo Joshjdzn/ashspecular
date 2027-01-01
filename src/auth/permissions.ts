@@ -119,6 +119,8 @@ export const ROUTE_RULES: Rule[] = [
   { test: /^\/(revisions|reviews)(\/|$)/, get: "revisions.use", post: "revisions.use" },
   { test: /^\/scripts(\/|$)/, get: "scripts.use", post: "scripts.use" },
   { test: /^\/(calendar\/reset|calendar\/even|channel\/[^/]+\/reset)/, get: "production.schedule", post: "production.schedule" },
+  // The inbox: marking your own items done or snoozed changes only your view.
+  { test: /^\/inbox(\/|$)/, get: "production.view", post: "production.view" },
   // A contractor's own workspace.
   { test: /^\/me(\/|$)/, get: "assignments.own", post: "assignments.own" },
   // Signing out and the personal account page: anyone signed in.

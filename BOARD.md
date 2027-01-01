@@ -836,6 +836,18 @@ open quickly however many videos there are.
 - **Calendar feed link.** Settings → Signed in → *Make a new calendar feed link*
   stops the old link; subscribe again from the Calendar page.
 
+## Inbox (Sprint 02)
+
+`/inbox` is one list of everything that needs you: the Executive Overview's
+decisions (scripts to assign, risky videos, upload matches, VOs to review,
+failing automation), versions waiting for review, extension requests and
+scheduling clashes. Urgent first; each says why, where it came from, how sure
+the board is, and has the button for the next step. **Done** hides it for you;
+**Tomorrow** hides it for 24 hours. Items are worked out live, so anything dealt
+with disappears by itself and anything still true comes back after a snooze.
+A manager limited to some channels sees only those channels' items. My Day
+shows the top three under **Needs you**.
+
 ## Deliverables, reviews and the contractor's side (Sprint 02)
 
 - **A deliverable** is one piece of work one person owes: a script, a VO, an

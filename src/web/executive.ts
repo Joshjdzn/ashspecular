@@ -202,6 +202,9 @@ export async function decisions(plan: ProductionPlan | null, today: string): Pro
   for (const j of jobs.filter((x) => x.failures >= x.alertAfter)) {
     out.push({ kind: "decision", tone: "late", title: `Automation failing: ${j.def.label}`, why: j.lastError ?? "Failed its last runs.", source: "Automation Centre", deadline: null, confidence: "certain", impact: j.def.purpose, actions: [{ label: "Inspect", href: `/automation#${j.def.name}` }], rank: 3 });
   }
+  // Deliverables and scheduling (Sprint 02): reviews waiting, extension requests, clashes.
+  const { deliverableItems } = await import("./inbox.js");
+  out.push(...(await deliverableItems({ kind: "all" }, today).catch((err) => (console.error("[executive] deliverables failed:", err), []))));
   const { rows: broken } = await pool.query("SELECT channel, error FROM youtube_channels WHERE error IS NOT NULL ORDER BY channel LIMIT 5").catch(() => ({ rows: [] as Array<{ channel: string; error: string }> }));
   for (const b of broken) out.push({ kind: "info", tone: "warn", title: `YouTube can't read ${b.channel}`, why: String(b.error).slice(0, 160), source: "Integrations (YouTube)", deadline: null, confidence: "certain", impact: "Its posting check waits and its uploads go stale.", actions: [{ label: "Integrations", href: "/integrations" }], rank: 7 });
   return out.sort((a, b) => a.rank - b.rank);

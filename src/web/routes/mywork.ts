@@ -10,6 +10,7 @@ import { type StoredRecord, getRecord, setStatus, setVoWorkDay } from "../../db/
 import { clearTime, forgetUntracked, getDayEnd, loggedBetween, minutesSince, runningTimer, setDayEnd, startTaskTimer, startTimer, stopTimer } from "../../db/timers.js";
 import { hasDatabase } from "../../config.js";
 import { formText, localPath } from "../http.js";
+import { inboxFor } from "./inbox.js";
 import { renderForgotten, renderMyDay, renderRecording, renderVoQueue } from "../pages/mywork.js";
 import { titleOnDay } from "../page.js";
 import { repeatTask, setTaskStatus } from "../../db/tasks.js";
@@ -129,9 +130,10 @@ export function registerMyWork(app: FastifyInstance): void {
     const reviewing = (i: (typeof work.items)[number]) => i.type === "narration" && i.record?.status === "open";
     const required = work.items.filter((i) => isRequired(i, today) || reviewing(i)).sort((a, b) => (a.due?.getTime() ?? Infinity) - (b.due?.getTime() ?? Infinity));
     const vos = work.items.filter((i) => isVo(i.type));
+    const inbox = await inboxFor(request).catch((err) => (console.error("[my day] inbox failed:", err), { shown: [], hidden: 0 }));
     return reply.type("text/html").send(
       renderMyDay(s, {
-        now, today, workday, lastEnd: ended, required, removed: await removedNote(request.query.removed),
+        now, today, needsYou: { items: inbox.shown.slice(0, 3), total: inbox.shown.length }, workday, lastEnd: ended, required, removed: await removedNote(request.query.removed),
         // Still on the day before past midnight: the next day's batches (opened by the clock) wait for End my day.
         ahead: doAhead(work.items.filter((i) => !reviewing(i) && !(workday.carried && i.record?.batchNo && i.airDate && i.airDate > today)), now, 10, today),
         done: work.doneItems,

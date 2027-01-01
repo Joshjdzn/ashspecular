@@ -2,6 +2,8 @@
  * Ash's own work: My Day (the load, timers, Focus, Do Ahead, the time log),
  * the VO Queue and recording mode, and Forgotten work.
  */
+import type { InboxItem } from "../inbox.js";
+import { inboxRow } from "./inbox.js";
 import { SCRIPT_OPEN } from "../csp.js";
 import { type QueueItem, type Slot, dayName, standing } from "../production.js";
 import { assignHref, assignVideoForm, waitingOnVo } from "./production.js";
@@ -498,6 +500,8 @@ function loadBar(d: DayLoad, max: number, today: string, trackedToday: number): 
 
 export interface MyDayData {
   now: Date;
+  /** The inbox's top items (Sprint 02 My Day 2.0): what needs you beyond your own tasks. */
+  needsYou?: { items: InboxItem[]; total: number };
   /** Just removed with ×: its note, with Undo. */
   removed?: { ids: number[]; title: string } | null;
   /** The day My Day is on (it turns over with End my day, not at midnight). */
@@ -689,6 +693,7 @@ export function renderMyDay(shell: Shell, d: MyDayData): string {
     shell,
     `${pageHeader("My Day", `<a class="clear secondary" href="/vo">VO Queue</a>${w && !w.ahead && !w.carried ? `<form method="post" action="/my-day/end" class="mdendf"><button class="clear">End my day</button></form>` : ""}`)}
     ${dayBanner(d)}
+    ${d.needsYou?.total ? `<section class="panel needsyou" aria-labelledby="ny-h"><h2 id="ny-h">Needs you <span class="n">${d.needsYou.total}</span> <a class="sub" href="/inbox">Inbox →</a></h2><ul class="plain inbox">${d.needsYou.items.map((i) => inboxRow(i, false)).join("")}</ul></section>` : ""}
     ${d.removed ? `<div class="mdend quiet"><p>Removed <b>${esc(d.removed.title)}</b> from the day. ${d.removed.ids.length === 1 ? "It's" : "They're"} under Removed if you need ${d.removed.ids.length === 1 ? "it" : "them"} back.</p><form method="post" action="/my-day/restore" class="mdendf"><input type="hidden" name="ids" value="${esc(d.removed.ids.join(","))}"><button class="linkbtn">Undo</button></form></div>` : ""}
     ${timerBar(d.running, back)}
     ${mydaySwitches(d.hidden ?? [])}
