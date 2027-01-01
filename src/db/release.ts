@@ -5,8 +5,9 @@
  *   production  APP_ENV=production, or Railway's production environment, or
  *               NODE_ENV=production. A start only CHECKS the schema: pending
  *               migrations stop it with instructions, nothing is applied.
- *               Migrations run by `npm run migrate` after the backup gate
- *               (DEPLOYMENT.md), or at start only with MIGRATE_ON_START=true.
+ *               Migrations run only through the release gate
+ *               (`npm run ops -- gate`, then `npm run ops -- release`), which
+ *               needs a fresh preservation manifest for this database.
  *   staging     APP_ENV=staging. Same as production (it rehearses it).
  *   local/test  Anything else. A start applies pending migrations itself,
  *               as it always has, so `npm run web` keeps working.
@@ -86,17 +87,33 @@ export interface StartDecision {
   status: MigrationStatus;
 }
 
-/** What a start should do about the schema, given where it stands. Pure, for tests. */
-export function startDecision(status: MigrationStatus, env: NodeJS.ProcessEnv = process.env): StartDecision {
+/**
+ * What a start should do about the schema, given where it stands. Pure, for tests.
+ *
+ * A start migrates by itself only when nothing suggests the database is
+ * protected: a local/test environment, a database on this machine, and no
+ * protected marker in the database itself. A remote database or a marked one
+ * is treated as protected even if the environment label says "local" (a
+ * wrong label must not migrate production). Protected databases are migrated
+ * only through the release gate; MIGRATE_ON_START can't force a start to do it.
+ */
+export function startDecision(status: MigrationStatus, env: NodeJS.ProcessEnv = process.env, db: { marked?: string | null } = {}): StartDecision {
   const problem = historyProblem(status);
   if (problem) return { action: "refuse", message: problem, status };
   if (!status.pending.length) return { action: "ok", message: `schema current (${status.applied.length} migrations)`, status };
   const e = appEnv(env);
-  const auto = isProtectedEnv(e) ? /^(1|true|yes)$/i.test(env.MIGRATE_ON_START?.trim() ?? "") : env.MIGRATE_ON_START?.trim().toLowerCase() !== "false";
+  const remote = !isLocalHost(databaseHost(env.DATABASE_URL?.trim() ?? ""));
+  const marked = db.marked === "production" || db.marked === "staging";
+  const protectedDb = isProtectedEnv(e) || remote || marked;
+  // A protected database is migrated only through the release gate (npm run ops -- release), never by a start.
+  const auto = protectedDb ? false : env.MIGRATE_ON_START?.trim().toLowerCase() !== "false";
+  if (!auto && protectedDb && !isProtectedEnv(e)) {
+    return { action: "refuse", message: `${status.pending.length} migration(s) are pending and this database is ${marked ? `marked ${db.marked}` : `on a remote host (${databaseHost(env.DATABASE_URL ?? "")})`}: a start won't migrate it whatever APP_ENV says. Use the release steps in DEPLOYMENT.md.`, status };
+  }
   if (auto) return { action: "migrate", message: `${status.pending.length} pending migration(s) applied at start (${e})`, status };
   return {
     action: "refuse",
-    message: `${status.pending.length} migration(s) are pending (${status.pending.join(", ")}) and this ${e} start doesn't apply them. Follow the release steps in DEPLOYMENT.md: back up, verify, then CONFIRM_PRODUCTION=<db> npm run migrate, then start.`,
+    message: `${status.pending.length} migration(s) are pending (${status.pending.join(", ")}) and this ${e} start doesn't apply them. Follow the release steps in DEPLOYMENT.md: npm run ops -- gate (backup, rehearse, migrate a copy, check), then npm run ops -- release --manifest, then deploy.`,
     status,
   };
 }
@@ -108,7 +125,10 @@ export async function ensureSchema(): Promise<void> {
   const applied = exists.rows[0]?.t
     ? (await pool.query("SELECT name, applied_at, " + ((await pool.query("SELECT 1 FROM information_schema.columns WHERE table_name='schema_migrations' AND column_name='checksum'")).rows.length ? "checksum" : "NULL AS checksum") + " FROM schema_migrations")).rows.map((r) => ({ name: String(r.name), appliedAt: r.applied_at as Date, checksum: r.checksum ? String(r.checksum) : null }))
     : [];
-  const decision = startDecision(compareHistory(files, applied));
+  const marker = (await pool.query("SELECT to_regclass('public.db_identity') AS t")).rows[0]?.t
+    ? ((await pool.query("SELECT role FROM db_identity LIMIT 1")).rows[0]?.role ?? null)
+    : null;
+  const decision = startDecision(compareHistory(files, applied), process.env, { marked: marker });
   if (decision.action === "refuse") throw new SchemaNotReadyError(decision.message);
   if (decision.action === "migrate") await migrate({ by: `start (${appEnv()})` });
   else console.log(`[release] ${decision.message}`);
@@ -116,4 +136,19 @@ export async function ensureSchema(): Promise<void> {
 
 export class SchemaNotReadyError extends Error {
   override name = "SchemaNotReadyError";
+}
+
+/**
+ * A database's identity for the release gate: its name, its catalog oid and
+ * when its first migration was applied (a restored copy shares the last but
+ * not the first two), plus its marker's id when it has one. Evidence taken on
+ * one database can't authorise another.
+ */
+export async function databaseIdentity(db: { query: (sql: string) => Promise<{ rows: Array<Record<string, unknown>> }> } = pool): Promise<string> {
+  const { rows } = await db.query("SELECT current_database() AS name, (SELECT oid FROM pg_database WHERE datname = current_database())::text AS oid");
+  const first = (await db.query("SELECT to_regclass('public.schema_migrations') AS t")).rows[0]?.t
+    ? (await db.query("SELECT min(applied_at)::text AS f FROM schema_migrations")).rows[0]?.f ?? ""
+    : "";
+  const marker = (await db.query("SELECT to_regclass('public.db_identity') AS t")).rows[0]?.t ? (await db.query("SELECT id::text AS id FROM db_identity LIMIT 1")).rows[0]?.id ?? "" : "";
+  return [rows[0]?.name, rows[0]?.oid, first, marker].join("|");
 }

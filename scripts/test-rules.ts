@@ -3497,7 +3497,8 @@ section("Preservation check — what a release may and may not change");
     identifiers: { "records.id": ["1", "2"] }, attachments: { count: 1, bytes: 10, fingerprint: "a" }, encryptedSettings: { total: 2, readable: 2, keys: ["anthropic", "youtube"] }, ...o,
   }) as Parameters<typeof compareInventories>[0];
   const before = inv();
-  const migrated = inv({ migrations: { count: 3, last: "003", names: ["001", "002", "003"] }, tables: { records: tbl(5, ["id", "title", "new_col"]), schema_migrations: tbl(3, ["name", "checksum"]), audit_events: tbl(0, ["id"]) } });
+  // The later inventory is taken over the earlier columns (--columns-from), as the tools do.
+  const migrated = inv({ migrations: { count: 3, last: "003", names: ["001", "002", "003"] }, tables: { records: { ...tbl(5, ["id", "title", "new_col"]), fingerprintColumns: ["id", "title"] }, schema_migrations: { ...tbl(3, ["name", "checksum"]), fingerprintColumns: ["name"] }, audit_events: tbl(0, ["id"]) } });
   const ok = compareInventories(before, migrated);
   t("an additive migration passes: new column, new table, one more migration record", [ok.ok, ok.problems], [true, []]);
   const lostRow = compareInventories(before, inv({ tables: { records: tbl(4, ["id", "title"]), schema_migrations: tbl(2, ["name"]) } }));
@@ -3509,6 +3510,43 @@ section("Preservation check — what a release may and may not change");
   t("a sealed credential that no longer opens, or a missing identifier, is a problem", [unreadable.ok, lostId.ok], [false, false]);
   const extraHistory = compareInventories(before, inv({ tables: { records: tbl(5, ["id", "title"]), schema_migrations: tbl(4, ["name"]) }, migrations: { count: 3, last: "003", names: ["001", "002", "003"] } }));
   t("migration history that grows by more than what was applied is still flagged", extraHistory.ok, false);
+  // Sprint 02: stricter — nothing unverifiable counts as preserved.
+  const cf = (rows: number, columns: string[], fps: Record<string, string>) => ({ rows, columns, fingerprintColumns: columns, fingerprint: "f", columnFingerprints: fps });
+  const b2 = inv({ tables: { records: cf(5, ["id", "title", "channel"], { id: "i", title: "t", channel: "c" }), schema_migrations: tbl(2, ["name"]) }, orphans: { "records.posted_video_id → uploads": 0 } });
+  const titleChanged = compareInventories(b2, inv({ tables: { records: cf(5, ["id", "title", "channel"], { id: "i", title: "T2", channel: "c" }), schema_migrations: tbl(2, ["name"]) }, orphans: { "records.posted_video_id → uploads": 0 } }));
+  t("a changed column is named, column by column", titleChanged.problems, ["table records: content changed in column(s) title"]);
+  const approvedBackfill = compareInventories(b2, inv({ tables: { records: cf(5, ["id", "title", "channel"], { id: "i", title: "t", channel: "C2" }), schema_migrations: tbl(2, ["name"]) }, orphans: { "records.posted_video_id → uploads": 0 } }), { changes: [{ table: "records", columns: ["channel"], reason: "backfill channel ids" }] });
+  t("…an approved change to one named column passes, and is reported as a transformation", [approvedBackfill.ok, approvedBackfill.notes.some((n) => n.includes("approved: backfill"))], [true, true]);
+  const broadButOther = compareInventories(b2, inv({ tables: { records: cf(5, ["id", "title", "channel"], { id: "i", title: "T3", channel: "C2" }), schema_migrations: tbl(2, ["name"]) }, orphans: { "records.posted_video_id → uploads": 0 } }), { changes: [{ table: "records", columns: ["channel"], reason: "backfill channel ids" }] });
+  t("…but approving one column never hides a change in another", broadButOther.problems, ["table records: content changed in column(s) title"]);
+  const differentCols = compareInventories(before, inv({ tables: { records: tbl(5, ["id", "title", "x"]), schema_migrations: tbl(2, ["name"]) } }));
+  t("fingerprints over different column sets are a problem, never skipped", differentCols.problems.some((p) => p.includes("can't be compared")), true);
+  const gone = compareInventories(before, inv({ sequences: {} }));
+  const unverifiable = compareInventories(inv({ encryptedSettings: { total: 2, readable: null, keys: ["anthropic", "youtube"] } }), inv({ encryptedSettings: { total: 2, readable: null, keys: ["anthropic", "youtube"] } }));
+  const orphaned = compareInventories(b2, inv({ tables: b2.tables, orphans: { "records.posted_video_id → uploads": 3 } }));
+  t("a missing sequence, unverifiable sealed values and new orphans are problems", [gone.problems, unverifiable.problems.some((p) => p.includes("couldn't be verified")), orphaned.problems], [["sequence records_id_seq is gone"], true, ["relationship records.posted_video_id → uploads: 3 more row(s) point at nothing"]]);
+  const shrink = compareInventories(b2, inv({ tables: { records: cf(4, ["id", "title", "channel"], { id: "x", title: "x", channel: "x" }), schema_migrations: tbl(2, ["name"]) }, orphans: b2.orphans }), { changes: [{ table: "records", rows: "grow", reason: "imports" }] });
+  t("an approved 'rows may grow' never allows rows to disappear", shrink.problems.some((p) => p.includes("only growth was approved")), true);
+}
+
+section("Release gate — the preservation manifest binds evidence to one database and one migration sequence");
+{
+  const { sealManifest, manifestProblems } = await import("../src/ops/manifest.js");
+  const pending = [{ name: "074_access_scope.sql", checksum: "aa" }, { name: "075_job_fencing.sql", checksum: "bb" }];
+  const now = new Date("2027-02-01T12:00:00Z");
+  const m = sealManifest({ createdAt: "2027-02-01T09:00:00Z", operator: "test", database: { identity: "railway|16384|2026-01-01|", name: "railway" }, targetCommit: "abc123", pending,
+    backup: { file: "b.dump.enc", sha256: "s", inventorySha256: "i", schemaLast: "073" }, rehearsal: { restoredVerified: true, migratedPreserved: true, at: "2027-02-01T09:30:00Z", problems: [], notes: 3 }, expected: { sha256: "e", changes: 2 } });
+  const live = { identity: "railway|16384|2026-01-01|", pending, commit: "abc123", now };
+  t("a fresh manifest for this database, these migrations and this commit authorises the release", manifestProblems(m, live), []);
+  t("…another database (a restored copy) is refused", manifestProblems(m, { ...live, identity: "railway_copy|99999|2026-01-01|" }).length > 0, true);
+  t("…a changed or extra migration is refused", [manifestProblems(m, { ...live, pending: [pending[0]!, { name: "075_job_fencing.sql", checksum: "CHANGED" }] }).length > 0, manifestProblems(m, { ...live, pending: [...pending, { name: "076_x.sql", checksum: "cc" }] }).length > 0], [true, true]);
+  t("…stale evidence (two days old), another commit, or an edited manifest is refused", [
+    manifestProblems(m, { ...live, now: new Date("2027-02-03T12:00:00Z") }).some((p) => p.includes("old")),
+    manifestProblems(m, { ...live, commit: "def456" }).some((p) => p.includes("commit")),
+    manifestProblems({ ...m, rehearsal: { ...m.rehearsal, migratedPreserved: true, restoredVerified: true }, pending: pending.slice(0, 1) }, live).some((p) => p.includes("edited")),
+  ], [true, true, true]);
+  const failed = sealManifest({ ...m, rehearsal: { ...m.rehearsal, migratedPreserved: false } });
+  t("…and a rehearsal that didn't come back PRESERVED can't authorise anything", manifestProblems(failed, live).some((p) => p.includes("PRESERVED")), true);
 }
 
 section("Home Screen app — manifest and icons, no service worker");
@@ -3584,9 +3622,14 @@ section("Release safety — migrations, environments, the start policy");
   ], ["staging", "production", "staging", "production", "local"]);
   const pending = compareHistory(files, [{ name: "001_a.sql", appliedAt: at, checksum: checksumOf("A") }]);
   t("a production start never applies pending migrations; it refuses with the release steps", [startDecision(pending, { NODE_ENV: "production" }).action, startDecision(pending, { NODE_ENV: "production" }).message.includes("DEPLOYMENT.md")], ["refuse", true]);
-  t("…unless MIGRATE_ON_START=true is set deliberately; a local start migrates as before unless told not to", [
+  t("MIGRATE_ON_START can't make a production start migrate (the release gate does); a local start migrates as before unless told not to", [
     startDecision(pending, { NODE_ENV: "production", MIGRATE_ON_START: "true" }).action, startDecision(pending, {}).action, startDecision(pending, { MIGRATE_ON_START: "false" }).action,
-  ], ["migrate", "migrate", "refuse"]);
+  ], ["refuse", "migrate", "refuse"]);
+  t("a wrong label doesn't migrate production: a remote database, or one marked protected, is refused even with APP_ENV=local", [
+    startDecision(pending, { APP_ENV: "local", DATABASE_URL: "postgres://u:p@db.railway.internal:5432/railway" }).action,
+    startDecision(pending, { APP_ENV: "local", DATABASE_URL: "postgres://localhost/specular" }, { marked: "production" }).action,
+    startDecision(pending, { APP_ENV: "local", DATABASE_URL: "postgres://localhost/specular" }, { marked: "rehearsal" }).action,
+  ], ["refuse", "refuse", "migrate"]);
   t("a start with drifted history refuses everywhere, even locally", startDecision(s2, {}).action, "refuse");
   t("a current schema starts", startDecision(compareHistory(files, files.map((f) => ({ name: f.name, appliedAt: at, checksum: f.checksum }))), { NODE_ENV: "production" }).action, "ok");
   const prod = { NODE_ENV: "production", DATABASE_URL: "postgres://u:p@db.internal:5432/railway" };

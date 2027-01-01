@@ -23,7 +23,21 @@ export interface TableInventory {
   fingerprint: string;
   /** The columns the fingerprint covers (all, or a given legacy list). */
   fingerprintColumns: string[];
+  /** One fingerprint per column (rows in primary-key order): changes are found column by column. */
+  columnFingerprints?: Record<string, string>;
 }
+
+/**
+ * Relationships the schema doesn't enforce with a foreign key, inventoried
+ * by how many rows point at nothing. A migration must not add orphans.
+ */
+export const LOGICAL_RELATIONS: Array<{ name: string; child: string; column: string; parent: string; key: string }> = [
+  { name: "records.posted_video_id → uploads", child: "records", column: "posted_video_id", parent: "uploads", key: "video_id" },
+  { name: "video_views.video_id → uploads", child: "video_views", column: "video_id", parent: "uploads", key: "video_id" },
+  { name: "edit_assignments.record_id → records", child: "edit_assignments", column: "record_id", parent: "records", key: "id" },
+  { name: "vo_assignments.record_id → records", child: "vo_assignments", column: "record_id", parent: "records", key: "id" },
+  { name: "fin_expenses.person_id → fin_people", child: "fin_expenses", column: "person_id", parent: "fin_people", key: "id" },
+];
 
 export interface Inventory {
   takenAt: string;
@@ -37,6 +51,18 @@ export interface Inventory {
   identifiers: Record<string, string[]>;
   attachments: { count: number; bytes: number; fingerprint: string };
   encryptedSettings: { total: number; readable: number | null; keys: string[] };
+  /** Rows per logical relationship that point at nothing. */
+  orphans?: Record<string, number>;
+}
+
+/** A transformation a release is approved to make, with its invariant (S02 preservation gate). */
+export interface ExpectedChange {
+  table: string;
+  /** How its row count may change: "same" (default), "grow" (never shrink), or an exact delta. */
+  rows?: "same" | "grow" | { delta: number };
+  /** Columns whose content may change (a documented backfill). Every other column must match exactly. */
+  columns?: string[];
+  reason: string;
 }
 
 /** Stable identifiers per table: what must survive any migration. Chosen here, never from input. */
@@ -90,6 +116,16 @@ export async function tableFingerprint(db: pg.ClientBase | pg.Pool, table: strin
   return String(rows[0].f);
 }
 
+/** Each column's fingerprint in one scan: md5 over its values (NULL marked) in primary-key order. */
+export async function columnFingerprints(db: pg.ClientBase | pg.Pool, table: string, columns: string[]): Promise<Record<string, string>> {
+  if (!columns.length) return {};
+  const pk = await primaryKey(db, table);
+  const order = pk.length ? pk.map(ident).join(", ") : `ROW(${columns.map(ident).join(", ")})::text`;
+  const parts = columns.map((c, i) => `coalesce(md5(string_agg(md5(coalesce(${ident(c)}::text, E'\\x01null')), '' ORDER BY ${order})), 'empty') AS c${i}`);
+  const { rows } = await db.query(`SELECT ${parts.join(", ")} FROM public.${ident(table)}`);
+  return Object.fromEntries(columns.map((c, i) => [c, String(rows[0][`c${i}`])]));
+}
+
 export interface InventoryOptions {
   /** Fingerprint only these columns per table (legacy columns from an earlier inventory). */
   columnsFrom?: Inventory;
@@ -119,7 +155,7 @@ export async function takeInventory(db: pg.ClientBase | pg.Pool, opts: Inventory
     const legacy = opts.columnsFrom?.tables[table]?.columns;
     const fpCols = legacy ? legacy.filter((c) => columns.includes(c)) : columns;
     const count = await db.query(`SELECT count(*)::bigint AS n FROM public.${ident(table)}`);
-    out.tables[table] = { columns, rows: Number(count.rows[0].n), fingerprint: await tableFingerprint(db, table, fpCols), fingerprintColumns: fpCols };
+    out.tables[table] = { columns, rows: Number(count.rows[0].n), fingerprint: await tableFingerprint(db, table, fpCols), fingerprintColumns: fpCols, columnFingerprints: await columnFingerprints(db, table, columns) };
   }
   if (out.tables.schema_migrations) {
     const { rows } = await db.query("SELECT name FROM schema_migrations ORDER BY name");
@@ -150,6 +186,12 @@ export async function takeInventory(db: pg.ClientBase | pg.Pool, opts: Inventory
     const { rows } = await db.query(`SELECT ${loc.key}::text AS id, ${loc.column} AS v FROM public.${loc.table} WHERE ${loc.where} ORDER BY 1`);
     for (const r of rows) sealed.push({ id: `${loc.table}:${r.id}`, value: String(r.v) });
   }
+  out.orphans = {};
+  for (const rel of LOGICAL_RELATIONS) {
+    if (!out.tables[rel.child]?.columns.includes(rel.column) || !out.tables[rel.parent]?.columns.includes(rel.key)) continue;
+    const { rows } = await db.query(`SELECT count(*)::int AS n FROM public.${ident(rel.child)} c WHERE c.${ident(rel.column)} IS NOT NULL AND NOT EXISTS (SELECT 1 FROM public.${ident(rel.parent)} p WHERE p.${ident(rel.key)}::text = c.${ident(rel.column)}::text)`);
+    out.orphans[rel.name] = Number(rows[0].n);
+  }
   out.encryptedSettings = {
     total: sealed.length,
     readable: opts.canUnseal ? sealed.filter((x) => opts.canUnseal!(x.value)).length : null,
@@ -172,10 +214,10 @@ export interface Comparison {
  * columns), every identifier still present, attachments and encrypted
  * settings intact, sequences not moved backwards.
  */
-export function compareInventories(before: Inventory, after: Inventory, expected: { changedTables?: string[]; reason?: Record<string, string> } = {}): Comparison {
+export function compareInventories(before: Inventory, after: Inventory, expected: { changes?: ExpectedChange[] } = {}): Comparison {
   const problems: string[] = [];
   const notes: string[] = [];
-  const changed = new Set(expected.changedTables ?? []);
+  const changes = new Map((expected.changes ?? []).map((c) => [c.table, c]));
   const applied = after.migrations.names.filter((n) => !before.migrations.names.includes(n)).length;
   for (const [table, b] of Object.entries(before.tables)) {
     const a = after.tables[table];
@@ -187,38 +229,67 @@ export function compareInventories(before: Inventory, after: Inventory, expected
     if (lost.length) problems.push(`table ${table} lost column(s): ${lost.join(", ")}`);
     const added = a.columns.filter((c) => !b.columns.includes(c));
     if (added.length) notes.push(`table ${table} gained column(s): ${added.join(", ")}`);
-    if (changed.has(table)) {
-      notes.push(`table ${table}: rows ${b.rows} → ${a.rows} (expected change${expected.reason?.[table] ? `: ${expected.reason[table]}` : ""})`);
-      continue;
+    const exp = changes.get(table);
+    // Rows: the same unless an approved change says how they may move.
+    const rule = table === "schema_migrations" ? { delta: applied } : exp?.rows ?? "same";
+    if (rule === "same" && a.rows !== b.rows) problems.push(`table ${table}: ${b.rows} rows before, ${a.rows} after`);
+    else if (rule === "grow" && a.rows < b.rows) problems.push(`table ${table}: rows fell from ${b.rows} to ${a.rows} (only growth was approved)`);
+    else if (typeof rule === "object" && a.rows - b.rows !== rule.delta) problems.push(`table ${table}: ${a.rows - b.rows >= 0 ? "+" : ""}${a.rows - b.rows} rows, the approved change was ${rule.delta >= 0 ? "+" : ""}${rule.delta}`);
+    else if (exp && rule !== "same") notes.push(`table ${table}: rows ${b.rows} → ${a.rows} (approved: ${exp.reason})`);
+    // Content, column by column over the earlier columns. Missing fingerprints are a problem, never a pass.
+    const mayChange = new Set(exp?.columns ?? (table === "schema_migrations" ? ["checksum", "duration_ms", "applied_by"] : []));
+    if (rule !== "same" && a.rows !== b.rows) {
+      notes.push(`table ${table}: content not compared column by column (its row count changed as approved); identifiers below still checked`);
+    } else if (b.columnFingerprints && a.columnFingerprints) {
+      const changed = b.columns.filter((c) => a.columns.includes(c) && !mayChange.has(c) && b.columnFingerprints![c] !== a.columnFingerprints![c]);
+      if (changed.length) problems.push(`table ${table}: content changed in column(s) ${changed.join(", ")}`);
+      const approved = [...mayChange].filter((c) => b.columnFingerprints![c] !== undefined && b.columnFingerprints![c] !== a.columnFingerprints![c]);
+      if (approved.length && exp) notes.push(`table ${table}: ${approved.join(", ")} changed (approved: ${exp.reason})`);
+    } else if (a.fingerprintColumns.join(",") === b.fingerprintColumns.join(",")) {
+      if (a.fingerprint !== b.fingerprint && !mayChange.size) problems.push(`table ${table}: content changed (fingerprint over its earlier columns differs)`);
+    } else {
+      problems.push(`table ${table}: content can't be compared (the fingerprints cover different columns: take the later inventory with --columns-from the earlier one)`);
     }
-    // The migration history grows by exactly the migrations applied, and its rows gain checksums: expected, not a loss.
-    if (table === "schema_migrations" && a.rows === b.rows + applied && before.migrations.names.every((n) => after.migrations.names.includes(n))) continue;
-    if (a.rows !== b.rows) problems.push(`table ${table}: ${b.rows} rows before, ${a.rows} after`);
-    else if (a.fingerprintColumns.join(",") === b.fingerprintColumns.join(",") && a.fingerprint !== b.fingerprint) problems.push(`table ${table}: content changed (fingerprint over its earlier columns differs)`);
   }
   for (const table of Object.keys(after.tables)) if (!before.tables[table]) notes.push(`new table ${table} (${after.tables[table]!.rows} rows)`);
   for (const [key, ids] of Object.entries(before.identifiers)) {
-    const now = new Set(after.identifiers[key] ?? []);
-    const missing = ids.filter((id) => !now.has(id));
+    const now = after.identifiers[key];
+    if (!now) { problems.push(`identifiers of ${key} weren't inventoried after`); continue; }
+    const have = new Set(now);
+    const missing = ids.filter((id) => !have.has(id));
     if (missing.length) problems.push(`${missing.length} identifier(s) of ${key} missing after (first: ${missing.slice(0, 3).join(", ")})`);
   }
   if (after.attachments.count !== before.attachments.count || after.attachments.fingerprint !== before.attachments.fingerprint) problems.push("attachments differ (count or bytes)");
   const lostKeys = before.encryptedSettings.keys.filter((k) => !after.encryptedSettings.keys.includes(k));
   if (lostKeys.length) problems.push(`encrypted settings missing: ${lostKeys.join(", ")}`);
-  if (before.encryptedSettings.readable !== null && after.encryptedSettings.readable !== null && after.encryptedSettings.readable < before.encryptedSettings.readable) {
+  if (before.encryptedSettings.total > 0 && (before.encryptedSettings.readable === null || after.encryptedSettings.readable === null)) {
+    problems.push("encrypted settings couldn't be verified (take both inventories with the key available, so each value is opened)");
+  } else if (before.encryptedSettings.readable !== null && after.encryptedSettings.readable !== null && after.encryptedSettings.readable < before.encryptedSettings.readable) {
     problems.push(`encrypted settings readable: ${before.encryptedSettings.readable} before, ${after.encryptedSettings.readable} after`);
   }
   for (const [seq, v] of Object.entries(before.sequences)) {
+    if (!(seq in after.sequences)) { problems.push(`sequence ${seq} is gone`); continue; }
     const w = after.sequences[seq];
     if (v !== null && w !== undefined && w !== null && w < v) problems.push(`sequence ${seq} moved backwards (${v} → ${w})`);
+    if (v !== null && w === null) problems.push(`sequence ${seq} was reset`);
+  }
+  for (const [rel, n] of Object.entries(before.orphans ?? {})) {
+    const m = after.orphans?.[rel];
+    if (m === undefined) problems.push(`relationship ${rel} wasn't inventoried after`);
+    else if (m > n) problems.push(`relationship ${rel}: ${m - n} more row(s) point at nothing`);
   }
   const missingMigrations = before.migrations.names.filter((n) => !after.migrations.names.includes(n));
   if (missingMigrations.length) problems.push(`migration records missing: ${missingMigrations.join(", ")}`);
   const newMigrations = after.migrations.names.filter((n) => !before.migrations.names.includes(n));
   if (newMigrations.length) notes.push(`migrations applied: ${newMigrations.join(", ")}`);
   const lostConstraints = before.constraints.filter((c) => !after.constraints.includes(c));
-  if (lostConstraints.length) problems.push(`${lostConstraints.length} constraint(s) gone or changed (first: ${lostConstraints[0]})`);
+  // A constraint an applied migration deliberately widened (named in an approved change) is a note; any other is a problem.
+  for (const c of lostConstraints) {
+    const table = c.split(" ")[0] ?? "";
+    if (changes.get(table)?.reason && (changes.get(table)?.columns ?? []).some((col) => c.includes(col))) notes.push(`constraint changed as approved: ${c}`);
+    else problems.push(`constraint gone or changed: ${c}`);
+  }
   const lostIndexes = before.indexes.filter((i) => !after.indexes.includes(i));
-  if (lostIndexes.length) notes.push(`${lostIndexes.length} index definition(s) changed (first: ${lostIndexes[0]})`);
+  if (lostIndexes.length) problems.push(`${lostIndexes.length} index definition(s) gone or changed (first: ${lostIndexes[0]})`);
   return { ok: problems.length === 0, problems, notes };
 }

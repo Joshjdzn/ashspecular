@@ -180,8 +180,15 @@ export async function migrate(opts: MigrateOptions = {}): Promise<string[]> {
 if (process.argv[1] && /migrate\.(js|ts)$/.test(process.argv[1])) {
   const args = process.argv.slice(2);
   (async () => {
-    const { assertSafeTarget } = await import("./release.js");
+    const { assertSafeTarget, appEnv, isProtectedEnv } = await import("./release.js");
     assertSafeTarget("migrate");
+    if (!args.includes("--status") && !args.includes("--dry-run")) {
+      const marked = (await pool.query("SELECT to_regclass('public.db_identity') AS t")).rows[0]?.t ? (await pool.query("SELECT role FROM db_identity LIMIT 1")).rows[0]?.role : null;
+      if (isProtectedEnv(appEnv()) || marked === "production" || marked === "staging") {
+        console.error(`[migrate] this is a protected database (${marked ?? appEnv()}): migrate it with the release gate — npm run ops -- gate, then npm run ops -- release --manifest <file> (DEPLOYMENT.md).`);
+        process.exit(2);
+      }
+    }
     if (args.includes("--status")) {
       const s = await migrationStatus();
       console.log(JSON.stringify({ applied: s.applied.length, pending: s.pending, unknown: s.unknown, drift: s.drift, unchecked: s.unchecked.length }, null, 2));
