@@ -3,7 +3,7 @@
  * the VO Queue and recording mode, and Forgotten work.
  */
 import { type QueueItem, type Slot, dayName, standing } from "../production.js";
-import { assignHref, assignVideoForm } from "./production.js";
+import { assignHref, assignVideoForm, waitingOnVo } from "./production.js";
 import { CHANNELS } from "../../catalog.js";
 import { type DayEnd, type DayLoad, type FocusPick, type Workday, type Forgotten, LOG_RANGES, type LogRange, type LoggedDay, MYDAY_GROUPS, TYPE_BY_ID, VO_WPM, WORK_TYPES, type WorkItem, type WorkType, aheadFor, batchType, channelEstimate, isBatch, isRequired, isVo, itemKey, readMinutes, remaining, typeEstimate, whyNow } from "../work.js";
 import { ORG_TZ, dateIn, instantIn, usDate } from "../../parse/derive.js";
@@ -586,7 +586,7 @@ function assignSection(items: QueueItem[], narrators: Narrator[], editors: strin
     if (q.kind === "edit") {
       return `<div class="pqrow fassign h-${q.health}" style="--ch:${channelColour(q.channel)}"><div class="fassignin"><i class="pqbar"></i>
         <span class="pqwhat"><b>Give to an editor:</b> <a href="/r/${q.id}">${esc(q.title)}</a><small>${esc(q.channel)} · ${q.voIn ? "VO in" : "VO not in yet"} · uploads ${esc(dayName(q.airDate))} · ${esc(standing(q))}</small></span>
-        <span class="fassignact">${assignVideoForm(q.id, editors, back)}</span></div>${why(q.reasons, keyOf(q))}</div>`;
+        <span class="fassignact">${q.voIn ? assignVideoForm(q.id, editors, back) : waitingOnVo}</span></div>${why(q.reasons, keyOf(q))}</div>`;
     }
     if (q.kind === "slot") {
       return `<div class="pqrow fassign h-${q.health}" style="--ch:${channelColour(q.channel)}"><div class="fassignin"><i class="pqbar"></i>

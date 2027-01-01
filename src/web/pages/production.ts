@@ -94,6 +94,9 @@ function featured(s: Slot, today: string, margin: number): string {
  * Assign video: who's editing it, typed (with the editors used before
  * offered), and the button. A form, so it works without scripts.
  */
+/** Assign video's place for a video whose VO isn't in yet: no editor box, just what it's waiting on. */
+export const waitingOnVo = `<span class="pqwait" title="A video goes to an editor once its VO is in: recorded, or the narrator's submitted">Waiting on the VO</span>`;
+
 export function assignVideoForm(id: number, editors: string[], back: string): string {
   const list = `ed-${id}`;
   return `<form method="post" action="/assign-video/${id}" class="pqedit"><input type="hidden" name="back" value="${esc(back)}">
@@ -110,7 +113,7 @@ function queueRow(x: QueueItem, editors: string[]): string {
         <i class="pqbar"></i>
         <span class="pqwhat"><b>${esc(short(x.channel))}</b> <a class="pqtitle" href="/r/${x.id}">${esc(x.title)}</a><small>${x.voIn ? `<span class="pqissue ok">VO in</span>` : `<span class="pqissue">VO not in yet</span>`} uploads ${esc(dayName(x.airDate))}</small></span>
         <span class="pqwhen"><b>${esc(standing(x))}</b><small>by ${esc(dayName(x.by))}</small></span>
-        ${assignVideoForm(x.id, editors, "/#queue")}
+        ${x.voIn ? assignVideoForm(x.id, editors, "/#queue") : waitingOnVo}
       </div><details class="pqwhyd" data-keep="q-ew-${x.id}"><summary>Why now?</summary>${whyList(x.reasons)}</details></div>`;
   }
   if (x.kind === "slot") {

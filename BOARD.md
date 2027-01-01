@@ -138,9 +138,11 @@ remembered in this browser.
 **6 days before its upload** (the VO buffer: the editor's time to cut it).
 Like a script to assign, it comes up your margin before that day and counts
 down: *give it out by Sun 10/4*, then *give it out now · 2 days left*, *give
-it out today*, then *N days overdue*. It's there whether or not the VO is in
-yet (*VO not in yet*: line the editor up so they can start the day it lands);
-one whose VO is in (you approve a narrator's VO, or mark your own done) asks
+it out today*, then *N days overdue*. It's shown on that countdown whether
+or not the VO is in, but **it can only go to an editor once the VO is in**:
+you've marked your own done, or the narrator has submitted theirs (or you've
+approved it). Until then it says *Waiting on the VO* instead of the Editor
+box, and the board refuses it even from an old page. One whose VO is in asks
 straight away. It's in the queue, and in My Day's To assign once it's due or
 its VO is in, with an **Editor** box (the editors you've used before are
 offered). Once given out it leaves both. A VO finished before editors were

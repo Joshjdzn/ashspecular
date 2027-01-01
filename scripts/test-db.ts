@@ -1357,9 +1357,17 @@ const { CHANNELS: CHANNELS_E2E } = await import("../src/catalog.js");
     const md = await app.inject({ method: "GET", url: "/my-day", headers: { cookie } });
     const q = (await productionView())!.plan.queue;
     const job = q.find((x) => x.kind === "edit" && x.id === soon);
-    t("Give to an editor: a video with its VO not in yet comes up on the 6-day schedule (by its upload − 6 days, counting down), in the queue and My Day; one a month off isn't due yet", [
-      job?.kind === "edit" ? [job.by, job.voIn, job.health] : null, md.body.includes(`action="/assign-video/${soon}"`), md.body.includes("VO not in yet"), md.body.includes(`action="/assign-video/${far}"`),
-    ], [[shiftDate(today, 1), false, "now"], true, true, false]);
+    const tried = await post(`/assign-video/${soon}`, { editor: "Rohan", back: "/my-day#assign" });
+    const given = (await pool.query("SELECT 1 FROM edit_assignments WHERE record_id = $1", [soon])).rowCount;
+    t("Give to an editor: a video with its VO not in yet is shown on the 6-day schedule (by its upload − 6 days, counting down), waiting on the VO with no editor box, and can't be given one; one a month off isn't due yet", [
+      job?.kind === "edit" ? [job.by, job.voIn, job.health] : null, md.body.includes(`action="/assign-video/${soon}"`), md.body.includes("Waiting on the VO"), md.body.includes(`action="/assign-video/${far}"`), tried.location, given,
+    ], [[shiftDate(today, 1), false, "now"], false, true, false, "/my-day#assign", 0]);
+    // A narrator's VO submitted (awaiting your review) is in: now it can go to an editor.
+    await pool.query("INSERT INTO vo_assignments (record_id, override, state, submitted_at) VALUES ($1, 'delegated', 'submitted', now()) ON CONFLICT (record_id) DO UPDATE SET state = 'submitted'", [soon]);
+    const mdIn = await app.inject({ method: "GET", url: "/my-day", headers: { cookie } });
+    await post(`/assign-video/${soon}`, { editor: "Rohan", back: "/my-day#assign" });
+    t("…once the narrator's submitted the VO it gets the editor box, and can be given one", [mdIn.body.includes(`action="/assign-video/${soon}"`), (await pool.query("SELECT editor FROM edit_assignments WHERE record_id = $1", [soon])).rows[0]?.editor], [true, "Rohan"]);
+    await pool.query("DELETE FROM edit_assignments WHERE record_id = $1", [soon]);
     await pool.query("UPDATE records SET status = 'removed' WHERE id = ANY($1)", [[soon, far]]);
   }
   await pool.query("UPDATE records SET done_at = '2000-01-01' WHERE id = $1", [thanos]);

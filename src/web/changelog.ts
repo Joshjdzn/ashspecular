@@ -19,6 +19,13 @@ export interface Release {
 
 export const RELEASES: Release[] = [
   {
+    id: "2027-01-01-editor-needs-vo",
+    title: "A video goes to an editor only once its VO is in",
+    changes: [
+      { text: "A video whose VO isn't in yet still shows on its editor countdown, but says Waiting on the VO instead of the Editor box, and can't be given to an editor until you've recorded it or the narrator has submitted theirs.", href: "/my-day#assign" },
+    ],
+  },
+  {
     id: "2026-12-30-editor-schedule",
     title: "My Day: give to an editor, on the 6-day schedule",
     changes: [

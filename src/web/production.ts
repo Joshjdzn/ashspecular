@@ -143,7 +143,7 @@ export interface EditInput {
   airDate: string;
   /** The day its VO was due (ET), else null. */
   voDay: string | null;
-  /** Its VO is in (recorded, or a narrator's approved): it can go to an editor now. Left out: it is. */
+  /** Its VO is in (recorded, or a narrator's submitted or approved): only then can it go to an editor. Left out: it is. */
   voIn?: boolean;
 }
 
@@ -158,7 +158,7 @@ export interface EditJob {
   by: string;
   buffer: number;
   health: Health;
-  /** Its VO is in: it can go now. Not in yet: line the editor up, ready for it. */
+  /** Its VO is in: it can go now. Not in yet: it's shown on its countdown, but can't go to an editor until it is. */
   voIn: boolean;
   reasons: string[];
 }
@@ -306,9 +306,9 @@ export function riskOf(r: RiskInput, today: string, margin: number, turnaround: 
 /**
  * A video to give an editor, on the 6-day schedule: an editor is due the VO
  * buffer (VO_BUFFER_DAYS) before its upload, so they have those days to cut
- * it. It comes up the margin before that, like a script to assign, whether
- * or not its VO is in yet (line the editor up so they're ready when it
- * lands); one whose VO is in can go now.
+ * it. It comes up the margin before that, like a script to assign, so it's
+ * seen on its countdown whether or not its VO is in; it can only go to an
+ * editor once the VO is in.
  */
 export function editJob(e: EditInput, today: string, margin = 2): EditJob {
   const voIn = e.voIn ?? true;
@@ -320,7 +320,7 @@ export function editJob(e: EditInput, today: string, margin = 2): EditJob {
   const reasons = [
     voIn
       ? `Its VO is in. ${e.title} goes up ${dayName(e.airDate)} on ${e.channel}, so an editor has ${days(Math.max(0, editDays))} if it goes to one today.`
-      : `${e.title} goes up ${dayName(e.airDate)} on ${e.channel}; its VO is due ${dayName(voDay)}. Line an editor up now so they can start the day it lands.`,
+      : `${e.title} goes up ${dayName(e.airDate)} on ${e.channel}; its VO is due ${dayName(voDay)}. It can go to an editor once the VO's in (recorded, or the narrator's submitted): until then it waits.`,
     `An editor's due ${days(VO_BUFFER_DAYS)} before the upload, by ${dayName(by)}, so they have that long to cut it.`,
     buffer < 0 ? `That was ${days(-buffer)} ago: every day it waits comes off their time.` : buffer === 0 ? "That's today." : `That's in ${days(buffer)}${voIn ? "; the sooner, the more time they get" : ""}.`,
   ];

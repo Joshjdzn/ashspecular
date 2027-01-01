@@ -29,12 +29,14 @@ export function registerProduction(app: FastifyInstance): void {
     return reply.type("text/html").send(found ? titleResults(q, found.matches, found.checked) : q ? `<p class="tcverdict">The check couldn't run just now. Try again in a moment.</p>` : "");
   });
 
-  // Assign video: the video whose VO is in goes to an editor; it leaves the queue and To assign.
+  // Assign video: a video whose VO is in (recorded, or the narrator's submitted or approved) goes to an editor; it leaves the queue and To assign.
+  // Before its VO is in it's refused, whatever sent it.
   app.post<{ Params: { id: string }; Body: { editor?: string; back?: string } }>("/assign-video/:id", async (request, reply) => {
     const id = formId(request.params.id);
     const editor = formText(request.body?.editor).slice(0, 80);
     const back = localPath(request.body?.back, "/#queue");
-    if (id && editor) await assignEditor(id, editor);
+    // Refused (its VO isn't in): back to the page, which now shows it waiting on the VO.
+    if (id && editor && !(await assignEditor(id, editor))) console.log(`[production] video ${id} wasn't given to ${editor}: its VO isn't in yet`);
     return reply.redirect(back);
   });
 

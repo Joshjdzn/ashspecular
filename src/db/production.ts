@@ -57,6 +57,13 @@ export async function assignFromBoard(a: BoardAssignment, by = "board"): Promise
 }
 
 /**
+ * A video's VO is in, so it can go to an editor: you recorded it (done), or
+ * the narrator's VO is submitted or approved. Until then no editor can be
+ * given it. One rule, used by the list and by Assign video itself.
+ */
+const VO_READY = (r: string) => `(${r}.status = 'done' OR vo_state(${r}.id) IN ('submitted', 'approved'))`;
+
+/**
  * Videos that need an editor, on the 6-day schedule: not uploaded, not
  * paused, with nobody editing them yet, from `since` to `until`. One whose VO
  * is in (done: recorded, or a narrator's approved) only if it was finished
@@ -66,7 +73,7 @@ export async function assignFromBoard(a: BoardAssignment, by = "board"): Promise
 export async function videosToEdit(since: string, until: string): Promise<Array<{ id: number; channel: string; title: string; code: string | null; airDate: string; voDue: Date | null; voIn: boolean }>> {
   const { rows } = await pool.query(
     `SELECT r.id, r.channel, COALESCE(r.title, r.code, 'Untitled') AS title, r.code, to_char(r.air_date, 'YYYY-MM-DD') AS air, r.vo_due,
-            (r.status = 'done') AS vo_in
+            ${VO_READY("r")} AS vo_in
        FROM records r
       WHERE r.status IN ('done', 'open') AND r.uploaded_at IS NULL AND r.paused_at IS NULL AND r.batch_no IS NULL AND r.kind <> 'review'
         AND r.channel IS NOT NULL AND r.air_date >= $1::date
@@ -79,10 +86,10 @@ export async function videosToEdit(since: string, until: string): Promise<Array<
   return rows.map((r) => ({ id: Number(r.id), channel: String(r.channel), title: String(r.title), code: r.code ?? null, airDate: String(r.air), voDue: r.vo_due ?? null, voIn: Boolean(r.vo_in) }));
 }
 
-/** Give a video to an editor (Assign video). Again replaces who has it. */
+/** Give a video to an editor (Assign video), once its VO is in: false (and nothing saved) before. Again replaces who has it. */
 export async function assignEditor(recordId: number, editor: string, note = ""): Promise<boolean> {
   const { rowCount } = await pool.query(
-    `INSERT INTO edit_assignments (record_id, editor, note) SELECT id, $2, $3 FROM records WHERE id = $1
+    `INSERT INTO edit_assignments (record_id, editor, note) SELECT r.id, $2, $3 FROM records r WHERE r.id = $1 AND ${VO_READY("r")}
      ON CONFLICT (record_id) DO UPDATE SET editor = EXCLUDED.editor, note = EXCLUDED.note, assigned_at = now()`,
     [recordId, editor.slice(0, 80), note.slice(0, 500)],
   );

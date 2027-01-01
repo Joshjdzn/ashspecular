@@ -2943,6 +2943,7 @@ a.wbtn { text-decoration: none; }
 .pqwhat small, .pqwhen small { display: block; color: var(--ink3); font-size: 12.5px; }
 .pqcode { color: var(--ink2); font-weight: 700; font-size: 13px; }
 .pqtitle { color: var(--ink2); }
+.pqwait { display: inline-flex; align-items: center; padding: 6px 12px; border-radius: 999px; border: 1px dashed var(--line); color: var(--ink3); font-size: 12.5px; font-weight: 700; white-space: nowrap; }
 .pqissue { display: inline-block; margin-right: 6px; padding: 0 7px; border-radius: 6px; background: rgba(242,104,94,.16); color: #FFB1AA; font-weight: 700; }
 .pqwhen { text-align: right; white-space: nowrap; }
 .pqwhen b { font-size: 13.5px; }
