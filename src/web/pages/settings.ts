@@ -97,7 +97,7 @@ export function renderSettings(
     /** Undo for the uploads a frequency change just respaced. */
     channelUndo?: string;
     /** The login password: when it was last changed here, and how the last change went; `ended` after Sign out everywhere else. */
-    password?: { changedAt: Date | null; saved: boolean; error: string; ended?: boolean };
+    password?: { changedAt: Date | null; saved: boolean; error: string; ended?: boolean; feedRotated?: boolean };
     /** API keys and daily limits set here instead of on Railway. */
     keys?: KeysView;
     limits?: LimitsView;
@@ -270,7 +270,7 @@ function limitsSettings(l: LimitsView): string {
  * twice. Everyone else is signed out; DASHBOARD_PASSWORD_RESET on the server
  * goes back to DASHBOARD_PASSWORD if it's forgotten.
  */
-function passwordSettings(p: { changedAt: Date | null; saved: boolean; error: string; ended?: boolean }): string {
+function passwordSettings(p: { changedAt: Date | null; saved: boolean; error: string; ended?: boolean; feedRotated?: boolean }): string {
   return `<form class="panel setgroup settings pwset" id="password" method="post" action="/settings/password" style="margin-top:14px">
     <h2>Login password <span class="sub">— ${
       p.changedAt ? `last changed here ${esc(usDate(dayOf(p.changedAt)))}` : "still the one set on Railway (DASHBOARD_PASSWORD)"
@@ -294,6 +294,9 @@ function passwordSettings(p: { changedAt: Date | null; saved: boolean; error: st
     </div>
     <p class="hint">Lost a phone, or signed in on a computer that isn't yours? Sign out everywhere else ends every other sign-in and keeps this one. The password stays the same.</p>
     ${p.ended ? `<p class="saved" role="status">Every other sign-in has ended.</p>` : ""}
+    <form method="post" action="/settings/calendar-feed/rotate" data-confirm="Make a new calendar link? Every calendar subscribed with the old link stops updating until it's subscribed again from the Calendar page."><button class="linkbtn">Make a new calendar feed link</button></form>
+    <p class="hint">The calendar feed link works without signing in. If it was shared with someone who shouldn't have it, or someone who had it has left, make a new one.</p>
+    ${p.feedRotated ? `<p class="saved" role="status">New calendar link made. Subscribe again from the Calendar page.</p>` : ""}
   </section>`;
 }
 

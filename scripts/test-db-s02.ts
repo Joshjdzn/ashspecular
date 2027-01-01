@@ -11,6 +11,7 @@ export async function s02DbTests(ctx: Ctx): Promise<void> {
   await identitySequences(ctx);
   await bridgeSync(ctx);
   await strongSignIn(ctx);
+  await securityReview(ctx);
 }
 
 const PUBLIC_GET = ["/login", "/healthz", "/readyz", "/calendar.ics", "/manifest.webmanifest", "/icon-192.png", "/icon-512.png", "/apple-touch-icon.png", "/invite/:token", "/reset/:token", "/login/mfa"];
@@ -412,4 +413,23 @@ async function strongSignIn({ t, pool, app }: Ctx): Promise<void> {
   await pool.query("UPDATE access_grants SET expires_at = now() - interval '1 minute' WHERE account_id = $1", [viewerId]);
   const after = await app.inject({ method: "GET", url: "/finance", headers: { cookie: viewer } });
   t("a temporary grant opens the page until it expires; owner-only permissions can't be lent", [before.statusCode, granted.statusCode, during.statusCode, (await pool.query("SELECT count(*)::int AS n FROM access_grants WHERE account_id = $1 AND permission = 'security.manage'", [viewerId])).rows[0].n, ownerOnly.statusCode, after.statusCode], [403, 302, 200, 0, 302, 403]);
+}
+
+/** S02-F12 findings: the calendar feed link can be replaced, and the voice note's microphone isn't blocked by our own header. */
+async function securityReview({ t, app }: Ctx): Promise<void> {
+  const acc = await import("../src/db/accounts.js");
+  const { feedKey } = await import("../src/web/ics.js");
+  const owner = await acc.ensureOwner();
+  const cookie = `${acc.SESSION_COOKIE}=${await acc.createSession(owner.id)}`;
+  const oldKey = feedKey();
+  const before = await app.inject({ method: "GET", url: `/calendar.ics?key=${oldKey}` });
+  const rotated = await app.inject({ method: "POST", url: "/settings/calendar-feed/rotate", headers: { cookie } });
+  const stale = await app.inject({ method: "GET", url: `/calendar.ics?key=${oldKey}` });
+  const fresh = await app.inject({ method: "GET", url: `/calendar.ics?key=${feedKey()}` });
+  t("a new calendar link stops the old one", [before.statusCode, rotated.statusCode, feedKey() !== oldKey, stale.statusCode, fresh.statusCode], [200, 302, true, 404, 200]);
+  const viewer = await import("../src/db/pool.js").then(({ pool }) => pool.query("INSERT INTO accounts (email, display_name, role, status) VALUES ('feed@review.example.com', 'Feed viewer', 'viewer', 'active') RETURNING id"));
+  const vc = `${acc.SESSION_COOKIE}=${await acc.createSession(Number(viewer.rows[0].id))}`;
+  t("only Settings managers can replace it", (await app.inject({ method: "POST", url: "/settings/calendar-feed/rotate", headers: { cookie: vc } })).statusCode, 403);
+  const page = await app.inject({ method: "GET", url: "/finance", headers: { cookie } });
+  t("the board's own pages may use the microphone (finance voice notes); other sites' frames may not", String(page.headers["permissions-policy"]).includes("microphone=(self)"), true);
 }

@@ -3,6 +3,9 @@
  * estimates, API keys, limits, the login password, channel names and
  * colours, adding and removing channels.
  */
+import { randomBytes } from "node:crypto";
+import { pool } from "../../db/pool.js";
+import { setFeedEpoch } from "../ics.js";
 import { SESSION_COOKIE, createSession } from "../../db/accounts.js";
 import { audit } from "../../db/audit.js";
 import { CATEGORIES, CHANNELS, categoryChoices } from "../../catalog.js";
@@ -175,6 +178,16 @@ export function registerSettings(app: FastifyInstance): void {
     return signBackIn(request, reply, "/settings?pw=ended#signout");
   });
 
+  // A new calendar feed link: the old one (shared, or held by someone who left) stops working.
+  app.post("/settings/calendar-feed/rotate", async (_request, reply) => {
+    if (!hasDatabase) return reply.redirect("/settings#signout");
+    const epoch = randomBytes(12).toString("base64url");
+    await pool.query("INSERT INTO app_settings (key, value, secret) VALUES ('calendar_feed_epoch', $1, false) ON CONFLICT (key) DO UPDATE SET value = $1", [epoch]);
+    setFeedEpoch(epoch);
+    await audit({ action: "calendar.feed.rotated", entityType: "secrets", entityId: "calendar_feed" });
+    return reply.redirect("/settings?pw=feed#signout");
+  });
+
   app.get<{
     Querystring: { saved?: string; colours?: string; estimates?: string; chmsg?: string; cherr?: string; undo?: string; pw?: string; pwerr?: string; key?: string; keymsg?: string; keyerr?: string; limits?: string };
   }>("/settings", async (request, reply) => {
@@ -215,7 +228,7 @@ export function registerSettings(app: FastifyInstance): void {
         }),
         newColour: distinctColour([...CHANNELS.map((c) => c.color), ...CATEGORIES.map((c) => c.color)]),
         estimatesSaved: request.query.estimates === "saved",
-        password: { changedAt: passwordChangedAt(), saved: request.query.pw === "changed", ended: request.query.pw === "ended", error: (request.query.pwerr ?? "").slice(0, 200) },
+        password: { changedAt: passwordChangedAt(), saved: request.query.pw === "changed", ended: request.query.pw === "ended", feedRotated: request.query.pw === "feed", error: (request.query.pwerr ?? "").slice(0, 200) },
         keys: hasDatabase ? keysView(request.query) : undefined,
         limits: hasDatabase ? await limitsView(request.query.limits === "saved").catch(() => undefined) : undefined,
         coloursSaved:

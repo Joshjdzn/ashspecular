@@ -817,6 +817,25 @@ needs the network; nothing is stored offline).
 videos) come a page at a time, sorted and filtered on the server, so they
 open quickly however many videos there are.
 
+## Stronger sign-in and access (Sprint 02)
+
+- **Two-step sign-in.** On **Your account** (`/account`) set up an authenticator
+  app: scan the key, type the code, and keep the ten recovery codes somewhere
+  safe. Each code works once. After that, signing in asks for the code too.
+  The same page lists every device you're signed in on, and signs out any one.
+- **Retiring the studio password.** While it's on, the shared password signs in
+  as the owner and asks for the owner's code. In Settings → Security the owner
+  can turn it off once their account has an email, a password, two-step sign-in
+  and at least five unused recovery codes. If the owner is ever locked out:
+  `npm run owner -- legacy-login on` (and `mfa-off`) from a shell with the
+  database. Stored API keys are not affected.
+- **Temporary access** lends one permission for 1–30 days and ends by itself.
+  Owner-only permissions can't be lent.
+- **Limited managers.** An account limited to channels or departments sees only
+  those, on every page, export, record and Undo. Giving no channels means none.
+- **Calendar feed link.** Settings → Signed in → *Make a new calendar feed link*
+  stops the old link; subscribe again from the Calendar page.
+
 ## Finance — where money comes from, where it goes, and whether each channel pays
 
 **Finance** in the sidebar is its own section with its own tabs: Overview,

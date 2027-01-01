@@ -19,6 +19,17 @@ export interface Release {
 
 export const RELEASES: Release[] = [
   {
+    id: "2027-01-03-sprint-02-operating-system",
+    title: "Specular HQ: stronger sign-in, limited access that holds, and the studio's operating system",
+    changes: [
+      { text: "Two-step sign-in: add an authenticator app to your account, with recovery codes for a lost phone. See where you're signed in and sign out any one device.", href: "/account" },
+      { text: "The shared studio password can be retired once your own sign-in is strong. It goes through your authenticator in the meantime.", href: "/settings/security#legacy" },
+      { text: "Temporary access: lend someone a permission for 1 to 30 days; it ends by itself.", href: "/settings/security" },
+      { text: "Limited managers see only their channels or departments everywhere: pages, exports, records and Undo. An account with no channels sees none.", href: "/settings/security" },
+      { text: "Make a new calendar feed link if the old one was shared too widely. Finance voice notes can use the microphone again.", href: "/settings#signout" },
+    ],
+  },
+  {
     id: "2027-01-02-sprint-01-foundation",
     title: "Specular HQ: sign-in per person, the executive view, and safer data",
     changes: [

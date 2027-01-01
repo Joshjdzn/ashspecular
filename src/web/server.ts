@@ -266,7 +266,7 @@ export async function buildApp(opts: { everyRoute?: boolean; onRoute?: (method: 
     reply.header("X-Content-Type-Options", "nosniff");
     reply.header("X-Frame-Options", "SAMEORIGIN");
     if (!reply.getHeader("referrer-policy")) reply.header("Referrer-Policy", "same-origin");
-    reply.header("Permissions-Policy", "camera=(), microphone=(), geolocation=(), payment=()");
+    reply.header("Permissions-Policy", "camera=(), microphone=(self), geolocation=(), payment=()");
     if (request.protocol === "https" || config.publicUrl.startsWith("https://")) reply.header("Strict-Transport-Security", "max-age=31536000");
     // Pages: a fresh nonce for the board's own inline scripts, and the policy naming it (csp.ts).
     if (typeof payload === "string" && String(reply.getHeader("content-type") ?? "").startsWith("text/html")) {
