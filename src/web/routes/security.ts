@@ -3,6 +3,8 @@
  * the public one-time invitation and reset pages, the personal account page,
  * and the contractor workspace (/me) showing only the person's own work.
  */
+import { loadPolicies } from "../../db/people.js";
+import { editingDeadlines } from "../../production/policy.js";
 import type { FastifyInstance } from "fastify";
 import { CHANNELS } from "../../catalog.js";
 import { hasDatabase } from "../../config.js";
@@ -13,7 +15,7 @@ import {
 import { listAudit } from "../../db/audit.js";
 import { pool } from "../../db/pool.js";
 import { PERMISSIONS, roleOf } from "../../auth/permissions.js";
-import { usDate, dateIn, ORG_TZ } from "../../parse/derive.js";
+import { usDate, dateIn, renderIn, ORG_TZ, TEAM_TZ } from "../../parse/derive.js";
 import { baseUrlOf, formId, formText } from "../http.js";
 import { esc } from "../html.js";
 import { layout, pageHeader } from "../page.js";
@@ -191,19 +193,24 @@ export function registerSecurity(app: FastifyInstance): void {
            FROM vo_assignments a JOIN records r ON r.id = a.record_id JOIN people pe ON pe.fin_person_id = a.narrator_id
           WHERE pe.id = $1 AND r.status <> 'removed' AND (a.state IN ('assigned', 'recording', 'revisions', 'submitted') OR r.air_date >= $2::date - 14)
          UNION ALL
-         SELECT r.id, r.title, r.channel, to_char(r.air_date, 'YYYY-MM-DD'), NULL, 'editing', 'editing'
+         SELECT r.id, r.title, r.channel, to_char(r.air_date, 'YYYY-MM-DD'), NULL, 'assigned', 'editing'
            FROM edit_assignments e JOIN records r ON r.id = e.record_id JOIN person_aliases pa ON pa.alias = e.editor AND pa.source = 'editor'
           WHERE pa.person_id = $1 AND r.status <> 'removed' AND r.uploaded_at IS NULL
           ORDER BY 4 NULLS LAST`,
         [p.personId, today],
       );
       rows = r.filter((x) => p.channels === null || (x.channel !== null && p.channels.includes(x.channel)));
+      // An editor's due date is the first cut, from the editing policy in force for that upload.
+      if (rows.some((x) => x.kind === "editing")) {
+        const policies = await loadPolicies();
+        for (const x of rows) if (x.kind === "editing" && x.air) x.due = editingDeadlines(policies, x.air, { channel: x.channel })[0]?.at ?? null;
+      }
     }
     const s = p.permissions.has("production.view") ? await shell("me") : null;
     return reply.type("text/html").send(layout("My assignments", s, `${pageHeader("My assignments", `<a class="clear secondary" href="/account">Account</a>`)}
       <section class="panel"><h2>Your work <span class="n">${rows.length}</span></h2>
       <p class="hint">Only what's assigned to you. ${p.personId ? "" : "Your account isn't linked to a person on the team yet, so nothing can be shown: ask the owner."}</p>
-      ${rows.length ? `<div class="tablewrap"><table class="tbl"><thead><tr><th>Video</th><th>Channel</th><th>Work</th><th>Due</th><th>Airs</th></tr></thead><tbody>${rows.map((r) => `<tr><td>${esc(r.title ?? "Untitled")}</td><td>${esc(r.channel ?? "")}</td><td>${esc(r.kind)} · ${esc(r.state)}</td><td>${r.due ? esc(usDate(dateIn(ORG_TZ, r.due))) : "—"}</td><td>${r.air ? esc(usDate(r.air)) : "—"}</td></tr>`).join("")}</tbody></table></div>` : `<div class="empty">Nothing assigned to you right now.</div>`}
+      ${rows.length ? `<div class="tablewrap"><table class="tbl"><thead><tr><th>Video</th><th>Channel</th><th>Work</th><th>Due</th><th>Airs</th></tr></thead><tbody>${rows.map((r) => `<tr><td>${esc(r.title ?? "Untitled")}</td><td>${esc(r.channel ?? "")}</td><td>${r.kind === "editing" ? "Edit · first cut" : `Voiceover · ${esc(r.state)}`}</td><td>${r.due ? `${esc(renderIn(r.due, ORG_TZ, "ET"))}<br><span class="sub">${esc(renderIn(r.due, TEAM_TZ, "IST"))}</span>` : "—"}</td><td>${r.air ? esc(usDate(r.air)) : "—"}</td></tr>`).join("")}</tbody></table></div>` : `<div class="empty">Nothing assigned to you right now.</div>`}
       </section>`));
   });
 }
