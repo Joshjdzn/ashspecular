@@ -11,7 +11,7 @@
 import cron from "node-cron";
 import { scheduleJob } from "./runner.js";
 import { config } from "../config.js";
-import { ORG_TZ } from "../parse/derive.js";
+import { ORG_TZ, dateIn } from "../parse/derive.js";
 import { openBatchesFor, recurringChannels } from "./batches.js";
 
 /** Every distinct opening time in the catalog: Shorts at 6 AM, Specular just after midnight. */
@@ -48,12 +48,14 @@ function scheduleDigest(): void {
     return;
   }
 
-  scheduleJob("digest", async () => {
+  scheduleJob("digest", async ({ sendOnce }) => {
     const { client } = await import("../bot/client.js");
     const channel = await client.channels.fetch(config.digestChannelId);
     if (!channel?.isSendable()) throw new Error("the digest channel is not one the bot can post in");
-    const posted = await (await import("./digest.js")).postDigest(channel);
-    return posted ? "posted" : "already went out today";
+    // At most once a day, whichever worker gets there (the digest also keeps its own daily marker).
+    let posted = false;
+    const r = await sendOnce(`digest:${dateIn(ORG_TZ)}`, async () => { posted = await (await import("./digest.js")).postDigest(channel); });
+    return r === "already" ? "already went out today (outbox)" : posted ? "posted" : "already went out today";
   }, { cron: config.digestCron });
   console.log(`[digest] ${config.digestCron} ${ORG_TZ} → channel ${config.digestChannelId}`);
 }
@@ -69,10 +71,11 @@ function scheduleNudge(): void {
     return;
   }
 
-  scheduleJob("nudge", async () => {
+  scheduleJob("nudge", async ({ assertOwner }) => {
     const { client } = await import("../bot/client.js");
     const channel = await client.channels.fetch(config.digestChannelId);
     if (!channel?.isSendable()) return "the digest channel isn't available";
+    await assertOwner(); // a stale worker sends nothing; each record is flagged once (its own marker)
     const n = await (await import("./nudge.js")).postNudge(channel);
     return n ? `flagged ${n}` : "nothing new overdue";
   }, { cron: config.nudgeCron });

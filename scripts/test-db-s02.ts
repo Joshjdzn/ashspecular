@@ -7,6 +7,7 @@ import type { Ctx } from "./test-db-sprint.js";
 
 export async function s02DbTests(ctx: Ctx): Promise<void> {
   await authorizationMatrix(ctx);
+  await jobFencing(ctx);
 }
 
 const PUBLIC_GET = ["/login", "/healthz", "/readyz", "/calendar.ics", "/manifest.webmanifest", "/icon-192.png", "/icon-512.png", "/apple-touch-icon.png", "/invite/:token", "/reset/:token"];
@@ -135,4 +136,61 @@ async function authorizationMatrix({ t, pool, app, routes, fill, today, shiftDat
 
   for (const c of cast) await pool.query("UPDATE accounts SET status = 'deactivated' WHERE id = $1", [c.id]);
   await pool.query("UPDATE records SET status = 'removed' WHERE id = ANY($1)", [[mine, theirs]]);
+}
+
+/** S02-F04: job ownership — timeouts, stale workers, delayed heartbeats, at-most-once sends. */
+async function jobFencing({ t, pool }: Ctx): Promise<void> {
+  const { runJob, claim, ownsLease } = await import("../src/jobs/runner.js");
+  const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
+  const name = "competitors";
+  await pool.query("UPDATE job_state SET lease_owner = NULL, lease_until = NULL, lease_token = NULL, paused = false WHERE name = $1", [name]);
+  await pool.query("CREATE TABLE IF NOT EXISTS s02_fence_probe (run BIGINT, note TEXT)");
+
+  // 1. A job that ignores its timeout: the lease stays held until it stops, and its late write is refused.
+  let lateWrite = "not tried";
+  const slow = runJob(name, async ({ assertOwner, runId }) => {
+    await sleep(700); // ignores the abort signal (the hard cap is 2 × the 400 ms timeout beyond it)
+    try { await assertOwner(); await pool.query("INSERT INTO s02_fence_probe VALUES ($1, 'late')", [runId]); lateWrite = "written"; } catch (err) { lateWrite = (err as Error).name; }
+  }, { trigger: "manual", limits: { timeoutMs: 400, leaseMs: 5000, beatMs: 200 } });
+  await sleep(550);
+  const during = await claim(name, "schedule", 5000);
+  const result = await slow;
+  const after = await pool.query("SELECT lease_token FROM job_state WHERE name = $1", [name]);
+  t("a job that ignores its timeout: no other worker gets the job while it's still running, its late write is refused, and the lease is released once it stops", [result.status, "skipped" in during ? during.skipped : "claimed", lateWrite, after.rows[0].lease_token], ["timeout", "held", "StaleWorkerError", null]);
+
+  // 2. Delayed heartbeat: the lease expires, another worker takes over; the first finds out, stops writing, and can't clear the new lease.
+  let firstWrote = false;
+  const first = runJob(name, async ({ assertOwner, signal }) => {
+    await sleep(900);
+    if (!signal.aborted) { await assertOwner(); firstWrote = true; }
+  }, { trigger: "manual", limits: { leaseMs: 300, timeoutMs: 10_000, beatMs: 700 } });
+  await sleep(450);
+  const second = await claim(name, "schedule", 60_000);
+  const firstResult = await first;
+  const secondOwns = "runId" in second ? await ownsLease(name, second.runId) : false;
+  t("delayed heartbeat: a second worker takes the expired lease; the first is marked stale, writes nothing, and the second still owns the job", ["runId" in second, firstResult.status, firstWrote, secondOwns], [true, "stale", false, true]);
+  if ("runId" in second) await pool.query("UPDATE job_state SET lease_owner = NULL, lease_until = NULL, lease_token = NULL, running_run_id = NULL WHERE name = $1", [name]);
+
+  // 3. Manual and scheduled at the same moment: one runs.
+  const pair = await Promise.all([runJob(name, async () => { await sleep(200); return "a"; }, { trigger: "manual" }), runJob(name, async () => "b", { trigger: "schedule" })]);
+  t("a manual and a scheduled run at the same moment: exactly one runs", pair.map((p) => p.status).sort(), ["ok", "skipped"]);
+
+  // 4. At-most-once external sends.
+  let sends = 0;
+  const once = await runJob(name, async ({ sendOnce }) => {
+    const a = await sendOnce("synthetic-notice-1", async () => { sends++; });
+    const b = await sendOnce("synthetic-notice-1", async () => { sends++; });
+    return `${a},${b}`;
+  }, { trigger: "manual" });
+  const again = await runJob(name, async ({ sendOnce }) => sendOnce("synthetic-notice-1", async () => { sends++; }), { trigger: "manual" });
+  t("an external send recorded in the outbox goes out once, whichever run retries it", [once.summary, again.summary, sends], ["sent,already", "already", 1]);
+
+  // 5. A worker that crashed: its lease expires and the next claim records it as abandoned.
+  const crash = await claim(name, "schedule", 100);
+  await sleep(250);
+  const recover = await claim(name, "schedule", 60_000);
+  const crashed = "runId" in crash ? (await pool.query("SELECT status FROM job_runs WHERE id = $1", [crash.runId])).rows[0].status : null;
+  t("after a crash (or a deploy that killed the worker) the next claim takes over and records the run as abandoned", ["runId" in recover, crashed], [true, "abandoned"]);
+  await pool.query("UPDATE job_state SET lease_owner = NULL, lease_until = NULL, lease_token = NULL, running_run_id = NULL WHERE name = $1", [name]);
+  await pool.query("DROP TABLE s02_fence_probe");
 }

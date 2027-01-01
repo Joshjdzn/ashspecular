@@ -27,11 +27,12 @@
  * Idempotency of each job's own effects is documented in JOBS (what stops a
  * re-run doing something twice); the lease stops two runs at once.
  */
+import type pg from "pg";
 import { hostname } from "node:os";
 import { randomBytes } from "node:crypto";
 import cron from "node-cron";
 import { actingAs } from "../context.js";
-import { pool } from "../db/pool.js";
+import { inTransaction, pool } from "../db/pool.js";
 import { ORG_TZ } from "../parse/derive.js";
 import { isShuttingDown, onShutdown } from "../process.js";
 
@@ -77,7 +78,33 @@ export const jobDef = (name: string) => JOBS.find((j) => j.name === name);
 
 export const INSTANCE = `${hostname()}-${process.pid}-${randomBytes(3).toString("hex")}`;
 
-export type JobWork = (ctx: { signal: AbortSignal; dryRun: boolean; trigger: RunTrigger }) => Promise<string | void>;
+export interface JobContext {
+  signal: AbortSignal;
+  dryRun: boolean;
+  trigger: RunTrigger;
+  /** This run's fencing token. */
+  runId: number;
+  /** Throws StaleWorkerError unless this run still holds the lease (call before a consequential write; pass the transaction's client to lock the lease row for it). */
+  assertOwner: (db?: Pick<pg.PoolClient, "query">) => Promise<void>;
+  /**
+   * At-most-once external send: records `key` first, then runs `send`. If
+   * the key was already recorded (by any run, any instance), it isn't sent
+   * again. A send that fails part-way stays recorded as failed and isn't
+   * retried automatically (the owner can see it in the Automation Centre).
+   */
+  sendOnce: (key: string, send: () => Promise<void>) => Promise<"sent" | "already">;
+}
+export type JobWork = (ctx: JobContext) => Promise<string | void>;
+
+export class StaleWorkerError extends Error {
+  constructor(name: string) {
+    super(`${name}: this run no longer holds the job's lease (it timed out or another worker took over); nothing was written`);
+    this.name = "StaleWorkerError";
+  }
+}
+
+/** How long a run that ignored its timeout keeps the lease (and the job) before another worker may take over. */
+const HARD_CAP_FACTOR = 3;
 export type RunTrigger = "schedule" | "boot" | "manual" | "dry-run";
 
 const running = new Map<string, Promise<unknown>>();
@@ -85,35 +112,45 @@ const running = new Map<string, Promise<unknown>>();
 /** Claim the job's lease. Returns the run id, or null when another holds it or it's paused. */
 export async function claim(name: string, trigger: RunTrigger, leaseMs: number, actor: string | null = null): Promise<{ runId: number } | { skipped: "paused" | "held" }> {
   await pool.query("INSERT INTO job_state (name) VALUES ($1) ON CONFLICT DO NOTHING", [name]);
-  const { rows } = await pool.query(
-    `UPDATE job_state SET lease_owner = $2, lease_until = now() + make_interval(secs => $3::double precision / 1000), last_started_at = now(), updated_at = now()
-      WHERE name = $1 AND (NOT paused OR $4) AND (lease_until IS NULL OR lease_until < now())
-      RETURNING running_run_id, paused`,
-    [name, INSTANCE, leaseMs, trigger === "manual" || trigger === "dry-run"],
-  );
-  if (!rows[0]) {
-    const st = await pool.query("SELECT paused FROM job_state WHERE name = $1", [name]);
-    return { skipped: st.rows[0]?.paused ? "paused" : "held" };
-  }
-  // A run left "running" by an instance whose lease expired was interrupted.
-  if (rows[0].running_run_id) {
-    await pool.query("UPDATE job_runs SET status = 'abandoned', finished_at = now(), error = 'the instance running it stopped before it finished' WHERE id = $1 AND status = 'running'", [rows[0].running_run_id]);
-  }
-  const run = await pool.query("INSERT INTO job_runs (name, trigger, instance, status, actor) VALUES ($1, $2, $3, 'running', $4) RETURNING id", [name, trigger, INSTANCE, actor]);
-  const runId = Number(run.rows[0].id);
-  await pool.query("UPDATE job_state SET running_run_id = $2 WHERE name = $1", [name, runId]);
-  return { runId };
+  // One transaction: take the lease, record the run, and make the run's id the lease's fencing token.
+  return inTransaction(async (c) => {
+    const { rows } = await c.query(
+      `UPDATE job_state SET lease_owner = $2, lease_until = now() + make_interval(secs => $3::double precision / 1000), last_started_at = now(), updated_at = now()
+        WHERE name = $1 AND (NOT paused OR $4) AND (lease_until IS NULL OR lease_until < now())
+        RETURNING running_run_id, paused`,
+      [name, INSTANCE, leaseMs, trigger === "manual" || trigger === "dry-run"],
+    );
+    if (!rows[0]) {
+      const st = await c.query("SELECT paused FROM job_state WHERE name = $1", [name]);
+      return { skipped: st.rows[0]?.paused ? ("paused" as const) : ("held" as const) };
+    }
+    // A run left "running" by a worker whose lease expired was interrupted.
+    if (rows[0].running_run_id) {
+      await c.query("UPDATE job_runs SET status = 'abandoned', finished_at = now(), error = 'its worker stopped or lost the lease before it finished' WHERE id = $1 AND status IN ('running', 'timeout')", [rows[0].running_run_id]);
+    }
+    const run = await c.query("INSERT INTO job_runs (name, trigger, instance, status, actor) VALUES ($1, $2, $3, 'running', $4) RETURNING id", [name, trigger, INSTANCE, actor]);
+    const runId = Number(run.rows[0].id);
+    await c.query("UPDATE job_state SET running_run_id = $2, lease_token = $2 WHERE name = $1", [name, runId]);
+    return { runId };
+  });
 }
 
-async function finish(name: string, runId: number, status: "ok" | "failed" | "timeout", started: number, summary: string | null, error: string | null): Promise<void> {
+/** Whether this run still holds the lease (optionally locking the lease row in the caller's transaction). */
+export async function ownsLease(name: string, runId: number, db: Pick<pg.PoolClient, "query"> = pool, lock = false): Promise<boolean> {
+  const { rows } = await db.query(`SELECT 1 FROM job_state WHERE name = $1 AND lease_token = $2 AND lease_until > now()${lock ? " FOR UPDATE" : ""}`, [name, runId]);
+  return rows.length > 0;
+}
+
+async function finish(name: string, runId: number, status: "ok" | "failed" | "timeout" | "stale", started: number, summary: string | null, error: string | null, release = true): Promise<void> {
   const ms = Date.now() - started;
-  await pool.query("UPDATE job_runs SET status = $2, finished_at = now(), summary = $3, error = $4, duration_ms = $5 WHERE id = $1", [runId, status, summary?.slice(0, 500) ?? null, error?.slice(0, 1000) ?? null, ms]);
+  await pool.query("UPDATE job_runs SET status = $2, finished_at = now(), summary = $3, error = $4, duration_ms = $5 WHERE id = $1 AND status IN ('running', 'timeout')", [runId, status === "stale" ? "abandoned" : status, summary?.slice(0, 500) ?? null, error?.slice(0, 1000) ?? null, ms]);
+  // Only the run that holds the token may release it or record the job's state: a stale run never clears a newer run's lease.
   await pool.query(
-    `UPDATE job_state SET lease_owner = NULL, lease_until = NULL, running_run_id = NULL, last_finished_at = now(), last_status = $2, last_error = $3,
+    `UPDATE job_state SET ${release ? "lease_owner = NULL, lease_until = NULL, running_run_id = NULL, lease_token = NULL," : ""} last_finished_at = now(), last_status = $2, last_error = $3,
             last_duration_ms = $4, last_ok_at = CASE WHEN $2 = 'ok' THEN now() ELSE last_ok_at END,
             consecutive_failures = CASE WHEN $2 = 'ok' THEN 0 ELSE consecutive_failures + 1 END, updated_at = now()
-      WHERE name = $1 AND lease_owner = $5`,
-    [name, status, error?.slice(0, 1000) ?? null, ms, INSTANCE],
+      WHERE name = $1 AND lease_token = $5`,
+    [name, status === "stale" ? "failed" : status, error?.slice(0, 1000) ?? null, ms, runId],
   );
 }
 
@@ -121,8 +158,9 @@ async function finish(name: string, runId: number, status: "ok" | "failed" | "ti
  * Run a job now, if its lease can be claimed. Returns what happened. Never
  * throws: failures are recorded and logged with the job's name.
  */
-export async function runJob(name: string, work: JobWork, opts: { trigger?: RunTrigger; actor?: string | null } = {}): Promise<{ status: string; summary?: string; error?: string }> {
-  const def = jobDef(name);
+export async function runJob(name: string, work: JobWork, opts: { trigger?: RunTrigger; actor?: string | null; /** Tests only: shorter lease, timeout and heartbeat. */ limits?: { leaseMs?: number; timeoutMs?: number; beatMs?: number } } = {}): Promise<{ status: string; summary?: string; error?: string }> {
+  const base = jobDef(name);
+  const def = base && opts.limits ? { ...base, leaseMs: opts.limits.leaseMs ?? base.leaseMs, timeoutMs: opts.limits.timeoutMs ?? base.timeoutMs } : base;
   const trigger = opts.trigger ?? "schedule";
   if (!def) return { status: "failed", error: `unknown job ${name}` };
   if (isShuttingDown()) return { status: "skipped", summary: "shutting down" };
@@ -141,37 +179,77 @@ export async function runJob(name: string, work: JobWork, opts: { trigger?: RunT
   const { runId } = claimed;
   const started = Date.now();
   const ctrl = new AbortController();
-  const beat = setInterval(() => {
-    void pool.query("UPDATE job_state SET lease_until = now() + make_interval(secs => $3::double precision / 1000) WHERE name = $1 AND lease_owner = $2", [name, INSTANCE, def.leaseMs]).catch((err) => console.error(`[jobs] ${name}: heartbeat failed:`, err));
-  }, Math.max(1_000, Math.floor(def.leaseMs / 3)));
+  let lost = false;
+  const renew = async () => {
+    const r = await pool.query("UPDATE job_state SET lease_until = now() + make_interval(secs => $3::double precision / 1000) WHERE name = $1 AND lease_token = $2 RETURNING 1", [name, runId, def.leaseMs]);
+    if (!r.rows.length && !lost) {
+      lost = true;
+      ctrl.abort();
+      console.error(`[jobs] ${name}: run ${runId} lost its lease; asking it to stop`);
+    }
+  };
+  let beat: NodeJS.Timeout | undefined = setInterval(() => void renew().catch((err) => console.error(`[jobs] ${name}: heartbeat failed:`, err)), opts.limits?.beatMs ?? Math.max(1_000, Math.floor(def.leaseMs / 3)));
   beat.unref();
+  const stopBeat = () => { if (beat) clearInterval(beat); beat = undefined; };
+  const ctx: JobContext = {
+    signal: ctrl.signal,
+    dryRun: trigger === "dry-run",
+    trigger,
+    runId,
+    assertOwner: async (db) => {
+      if (ctrl.signal.aborted || !(await ownsLease(name, runId, db ?? pool, Boolean(db)))) throw new StaleWorkerError(name);
+    },
+    sendOnce: async (key, send) => {
+      await ctx.assertOwner();
+      const claimedKey = await pool.query("INSERT INTO job_outbox (job, key, run_id) VALUES ($1, $2, $3) ON CONFLICT (job, key) DO NOTHING RETURNING id", [name, key.slice(0, 200), runId]);
+      if (!claimedKey.rows.length) return "already";
+      try {
+        await send();
+        await pool.query("UPDATE job_outbox SET status = 'sent', finished_at = now() WHERE id = $1", [claimedKey.rows[0].id]);
+        return "sent";
+      } catch (err) {
+        await pool.query("UPDATE job_outbox SET status = 'failed', finished_at = now(), detail = $2 WHERE id = $1", [claimedKey.rows[0].id, String(err).slice(0, 500)]).catch(() => undefined);
+        throw err;
+      }
+    },
+  };
   let timer: NodeJS.Timeout | undefined;
   const timeout = new Promise<"timeout">((resolve) => {
     timer = setTimeout(() => (ctrl.abort(), resolve("timeout")), def.timeoutMs);
     timer.unref();
   });
   const actor = { type: "automation" as const, id: null, label: `job:${name}` };
-  const task = actingAs(actor, `job:${name}`, () => work({ signal: ctrl.signal, dryRun: trigger === "dry-run", trigger }), `run-${runId}`);
-  running.set(name, task.catch(() => undefined));
+  const task = actingAs(actor, `job:${name}`, () => work(ctx), `run-${runId}`);
+  const settled = task.then(() => undefined, () => undefined);
+  running.set(name, settled);
   try {
     const outcome = await Promise.race([task.then((s) => ({ s })), timeout]);
     if (outcome === "timeout") {
-      await finish(name, runId, "timeout", started, null, `didn't finish within ${Math.round(def.timeoutMs / 60_000)} minutes`);
-      console.error(`[jobs] ${name}: timed out`);
+      // The run was asked to stop. It keeps the lease (and its heartbeat) until it actually does, up to a hard cap,
+      // so no other worker starts the same job underneath it; its consequential writes are fenced by assertOwner.
+      console.error(`[jobs] ${name}: timed out; waiting for it to stop`);
+      await finish(name, runId, "timeout", started, null, `didn't finish within ${Math.round(def.timeoutMs / 60_000)} minutes`, false);
+      const cap = new Promise<"cap">((r) => setTimeout(() => r("cap"), def.timeoutMs * (HARD_CAP_FACTOR - 1)).unref());
+      const after = await Promise.race([settled.then(() => "stopped" as const), cap]);
+      stopBeat();
+      if (after === "stopped") await pool.query("UPDATE job_state SET lease_owner = NULL, lease_until = NULL, running_run_id = NULL, lease_token = NULL WHERE name = $1 AND lease_token = $2", [name, runId]);
+      else console.error(`[jobs] ${name}: run ${runId} ignored its timeout; its lease is left to expire, and it can no longer write`);
       return { status: "timeout" };
     }
     const summary = typeof outcome.s === "string" ? outcome.s : null;
-    await finish(name, runId, "ok", started, summary, null);
-    return { status: "ok", summary: summary ?? undefined };
+    await finish(name, runId, lost ? "stale" : "ok", started, summary, lost ? "finished after losing its lease" : null);
+    return { status: lost ? "stale" : "ok", summary: summary ?? undefined };
   } catch (err) {
     const msg = err instanceof Error ? err.message : String(err);
-    console.error(`[jobs] ${name} failed:`, err);
-    await finish(name, runId, "failed", started, null, msg).catch((e) => console.error(`[jobs] ${name}: couldn't record its failure:`, e));
-    return { status: "failed", error: msg };
+    const stale = err instanceof StaleWorkerError;
+    console.error(`[jobs] ${name} ${stale ? "stopped (stale worker)" : "failed"}:`, err);
+    await finish(name, runId, stale ? "stale" : "failed", started, null, msg).catch((e) => console.error(`[jobs] ${name}: couldn't record its failure:`, e));
+    return { status: stale ? "stale" : "failed", error: msg };
   } finally {
-    clearInterval(beat);
+    stopBeat();
     if (timer) clearTimeout(timer);
-    running.delete(name);
+    // The same instance won't start the job again until this run has really stopped.
+    void settled.then(() => running.delete(name));
   }
 }
 
@@ -194,7 +272,7 @@ export function scheduleJob(name: string, work: JobWork, when: { cron?: string; 
 onShutdown("background jobs", async () => {
   await Promise.all([...running.values()]);
   // Anything still held by this instance is released so another can take over at once.
-  await pool.query("UPDATE job_state SET lease_owner = NULL, lease_until = NULL WHERE lease_owner = $1", [INSTANCE]).catch(() => undefined);
+  await pool.query("UPDATE job_state SET lease_owner = NULL, lease_until = NULL, lease_token = NULL WHERE lease_owner = $1", [INSTANCE]).catch(() => undefined);
 }, 20);
 
 // ── reading, for the Automation Centre ─────────────────────────────────────

@@ -170,12 +170,13 @@ export async function startWeb(): Promise<void> {
     startNarrationJobs();
     startDaysOffJobs();
     // Recurring bills that have come due, posted by a job — never by opening a Finance page.
-    scheduleJob("finance-bills", async ({ dryRun }) => {
+    scheduleJob("finance-bills", async ({ dryRun, assertOwner }) => {
       const today = dateIn(ORG_TZ);
       if (dryRun) {
         const due = await dueBillsPreview(today);
         return `would post ${due.length} bill${due.length === 1 ? "" : "s"}${due.length ? `: ${due.slice(0, 5).map((d) => `${d.vendor} ${d.date}`).join(", ")}` : ""}`;
       }
+      await assertOwner(); // a stale worker posts nothing (each bill is also unique per period)
       const n = await postDueBills(today);
       if (n) await audit({ action: "finance.bills.posted", entityType: "fin_recurring", after: { posted: n } });
       return n ? `posted ${n} bill${n === 1 ? "" : "s"}` : "nothing due";
