@@ -69,6 +69,7 @@ import { registerExecutive } from "./routes/executive.js";
 import { registerOperations } from "./routes/operations.js";
 import { registerProductionControl } from "./routes/productioncontrol.js";
 import { registerEcosystem } from "./routes/ecosystem.js";
+import { registerPeople } from "./routes/people.js";
 import { startNarrationJobs } from "../jobs/narration.js";
 import { scheduleJob } from "../jobs/runner.js";
 import { dueBillsPreview, postDueBills } from "../db/finance.js";
@@ -336,6 +337,7 @@ export async function buildApp(opts: { everyRoute?: boolean; onRoute?: (method: 
     registerOperations(app);
     registerProductionControl(app);
     registerEcosystem(app);
+    registerPeople(app);
   }
 
   app.get<{ Querystring: { out?: string; next?: string } }>("/login", async (request, reply) =>

@@ -61,7 +61,7 @@ CREATE UNIQUE INDEX IF NOT EXISTS short_items_video ON short_items (video_id) WH
 
 -- Ecosystem Bridge: connections to Ash HQ and Entertainment OS. Every
 -- connection starts disabled; live traffic also needs ECOSYSTEM_BRIDGE_LIVE=on.
--- Credentials are stored only as a hash (the peer holds the secret).
+-- Credentials are stored sealed (crypto.ts); the owner sees the secret once.
 CREATE TABLE IF NOT EXISTS eco_connections (
   id                 BIGSERIAL PRIMARY KEY,
   peer               TEXT NOT NULL CHECK (peer IN ('ash-hq', 'entertainment-os')),

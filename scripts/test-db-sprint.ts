@@ -30,6 +30,7 @@ export async function sprintDbTests(ctx: Ctx): Promise<void> {
   await accountsAndPermissions(ctx);
   await financeVoiding(ctx);
   await ecosystemBridge(ctx);
+  await peopleShortsPolicies(ctx);
 }
 
 async function releaseSafety({ t, pool }: Ctx): Promise<void> {
@@ -427,4 +428,59 @@ async function ecosystemBridge({ t, pool, app, cookie }: Ctx): Promise<void> {
     await bridge.setConnection("ash-hq", { status: "disabled", scopes: [] }, "test");
     await pool.query("UPDATE accounts SET status = 'suspended' WHERE id = $1", [adminId]);
   }
+}
+
+/** Team & workload (Scenario F), the Shorts reserve (Scenario G) and production policies, through the routes. */
+async function peopleShortsPolicies({ t, pool, app, cookie, today, shiftDate }: Ctx): Promise<void> {
+  const form = (url: string, body: Record<string, string>) => app.inject({ method: "POST", url, headers: { cookie, "content-type": "application/x-www-form-urlencoded" }, payload: new URLSearchParams(body).toString() });
+  const due = shiftDate(today, 4);
+  const rec = Number((await pool.query(
+    `INSERT INTO records (kind, category, channel, title, air_date, vo_due, status, parsed_by, confidence, source_message_id, raw_content)
+     VALUES ('assignment', 'stories', 'Specular Anime', 'Synthetic VO During Time Off', $1::date + 3, ($1::date + 12 * interval '1 hour') AT TIME ZONE 'America/New_York', 'open', 'test', 1, 'people-1', '') RETURNING id`,
+    [due],
+  )).rows[0].id);
+  const before = await app.inject({ method: "GET", url: "/people", headers: { cookie } });
+  t("Team & workload opens and lists your voiceover with no conflict yet", [before.statusCode, before.body.includes("Workload"), before.body.includes("Synthetic VO During Time Off")], [200, true, false]);
+  const bad = await form("/people/availability", { personId: "", kind: "time_off", startsOn: "2027-02-31", endsOn: "2027-03-02", confidence: "confirmed" });
+  const backwards = await form("/people/availability", { personId: "", kind: "time_off", startsOn: shiftDate(today, 5), endsOn: shiftDate(today, 2), confidence: "confirmed" });
+  t("availability: an impossible date and an end before the start are refused", [String(bad.headers.location).includes("real%20dates"), String(backwards.headers.location).includes("before%20the%20start")], [true, true]);
+  await form("/people/availability", { personId: "", kind: "time_off", startsOn: shiftDate(today, 3), endsOn: shiftDate(today, 5), confidence: "confirmed" });
+  const after = await app.inject({ method: "GET", url: "/people", headers: { cookie } });
+  t("Scenario F: time off over your VO's due day shows it under Conflicts, with what to do", [after.body.includes("Synthetic VO During Time Off"), after.body.includes("is on time off"), after.body.includes("move the work, reassign it")], [true, true, true]);
+  const win = Number((await pool.query("SELECT id FROM availability_windows WHERE person_id IS NULL AND source = 'manual' ORDER BY id DESC LIMIT 1")).rows[0].id);
+  await form(`/people/availability/${win}/remove`, {});
+  const gone = await app.inject({ method: "GET", url: "/people", headers: { cookie } });
+  const audits = Number((await pool.query("SELECT count(*)::int AS n FROM audit_events WHERE action IN ('availability.add', 'availability.remove')")).rows[0].n);
+  t("removing the window clears the conflict; both changes are audited", [gone.body.includes("Synthetic VO During Time Off"), audits >= 2], [false, true]);
+  await pool.query("UPDATE records SET status = 'removed' WHERE id = $1", [rec]);
+
+  // Scenario G: the Shorts reserve.
+  await pool.query(
+    `INSERT INTO uploads (video_id, channel, title, url, published_at, format) SELECT 'shG' || g, 'Specular Comics', 'Short ' || g, 'https://www.youtube.com/shorts/shG' || g, now() - (g || ' hours')::interval, 'short' FROM generate_series(1, 56) g
+     ON CONFLICT DO NOTHING`,
+  ).catch(async (err) => { console.error("[test] uploads fixture:", err.message); });
+  for (let i = 0; i < 3; i++) await form("/production/shorts", { channel: "Specular Comics", title: `Synthetic Short ${i}`, state: "ready" });
+  const bogus = await form("/production/shorts", { channel: "Not A Channel", title: "x", state: "ready" });
+  const page = await app.inject({ method: "GET", url: "/production/shorts", headers: { cookie } });
+  t("Scenario G: 3 ready Shorts at 2 a day cover 1.5 days and warn (under 3); an unknown channel is refused", [page.statusCode, page.body.includes("⚠ 1.5 days"), String(bogus.headers.location).includes("Choose%20a%20channel")], [200, true, true]);
+  const sid = Number((await pool.query("SELECT id FROM short_items WHERE title = 'Synthetic Short 0'")).rows[0].id);
+  await form(`/production/shorts/${sid}/state`, { state: "assigned" });
+  const moved = (await pool.query("SELECT state FROM short_items WHERE id = $1", [sid])).rows[0].state;
+  t("giving a Short a slot takes it out of the reserve (audited)", [moved, Number((await pool.query("SELECT count(*)::int AS n FROM audit_events WHERE action = 'short.state' AND entity_id = $1", [String(sid)])).rows[0].n)], ["assigned", 1]);
+
+  // Production policies.
+  const past = await form("/settings/policies", { key: "edit.initial_deadline", scope: "studio", scopeKey: "", daysBefore: "2", time: "09:00", value: "", effectiveFrom: shiftDate(today, -3) });
+  const outOfBounds = await form("/settings/policies", { key: "edit.initial_deadline", scope: "studio", scopeKey: "", daysBefore: "40", time: "09:00", value: "", effectiveFrom: today });
+  const wrongChannel = await form("/settings/policies", { key: "edit.initial_deadline", scope: "channel", scopeKey: "Nope", daysBefore: "2", time: "09:00", value: "", effectiveFrom: today });
+  t("policies: a start in the past, a value out of bounds, and an unknown channel are refused", [String(past.headers.location).includes("past%20deadlines"), String(outOfBounds.headers.location).includes("outside"), String(wrongChannel.headers.location).includes("isn't%20a%20channel")], [true, true, true]);
+  const from = shiftDate(today, 1);
+  await form("/settings/policies", { key: "edit.initial_deadline", scope: "channel", scopeKey: "Specular Anime", daysBefore: "2", time: "09:00", value: "", effectiveFrom: from });
+  const upload = shiftDate(today, 10);
+  const prev = await app.inject({ method: "GET", url: `/settings/policies?channel=${encodeURIComponent("Specular Anime")}&upload=${upload}`, headers: { cookie } });
+  const { usDate } = await import("../src/parse/derive.js");
+  t("a channel policy shows in the preview: the first cut 2 days before at 9:00 AM ET", prev.body.includes(`${usDate(shiftDate(upload, -2))} @ 9:00 AM ET`), true);
+  const pid = Number((await pool.query("SELECT id FROM production_policies WHERE scope_key = 'Specular Anime' ORDER BY id DESC LIMIT 1")).rows[0].id);
+  await form(`/settings/policies/${pid}/end`, {});
+  const ended = (await pool.query("SELECT effective_to IS NOT NULL AS e FROM production_policies WHERE id = $1", [pid])).rows[0].e;
+  t("ending a policy keeps it in the history with an end date", ended, true);
 }

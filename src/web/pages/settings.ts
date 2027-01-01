@@ -12,6 +12,7 @@ import { dayOf } from "../cadence.js";
 import { esc } from "../html.js";
 import { LEAD_BOUNDS } from "../targets.js";
 import { usDate } from "../../parse/derive.js";
+import { currentPrincipal } from "../../auth/permissions.js";
 
 /**
  * Settings: what the sidebar shows, what the dashboard shows, and the days
@@ -173,6 +174,10 @@ function settingsMenu(data: { keys?: KeysView; limits?: LimitsView; password?: {
   const keysSet = data.keys ? data.keys.services.filter((s) => s.source !== "none").length : 0;
   const tile = (href: string, icon: string, label: string, sub: string) =>
     `<a class="setmenu-i" href="#${href}"><span class="ic" aria-hidden="true">${icon}</span><span><b>${esc(label)}</b><em>${esc(sub)}</em></span></a>`;
+  const link = (href: string, icon: string, label: string, sub: string) =>
+    `<a class="setmenu-i" href="${href}"><span class="ic" aria-hidden="true">${icon}</span><span><b>${esc(label)}</b><em>${esc(sub)}</em></span></a>`;
+  const p = currentPrincipal();
+  const owner = !p || p.permissions.has("security.manage");
   return `<nav class="setmenu" aria-label="Settings sections">
     ${data.keys ? tile("keys", "🔑", "Connections & API keys", `${keysSet} of ${data.keys.services.length} connected`) : ""}
     ${data.limits ? tile("limits", "💸", "Limits & spending", "Daily caps on Claude, YouTube and Tumblr") : ""}
@@ -182,6 +187,8 @@ function settingsMenu(data: { keys?: KeysView; limits?: LimitsView; password?: {
     ${tile("estimates", "⏱", "Time estimates", "How long each kind of work takes")}
     ${tile("daysoff", "🌴", "Days off", data.daysOff.length ? `${data.daysOff.length} set` : "None set")}
     ${tile("layout", "🧭", "Sidebar & dashboard", "What shows, and where")}
+    ${link("/settings/policies", "📐", "Production policies", "Deliverable deadlines and the Shorts reserve warning")}
+    ${owner ? `${link("/settings/security", "🛡", "Security & accounts", "Sign-in, people, roles and sessions")}${link("/settings/ecosystem", "🔗", "Ecosystem Bridge", "Ash HQ and Entertainment OS (off)")}${link("/settings/data", "🗄", "Data & recovery", "Backups, restores and preservation checks")}` : ""}
   </nav>`;
 }
 

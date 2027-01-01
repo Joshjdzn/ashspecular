@@ -3422,6 +3422,33 @@ section("Production policy engine — the studio's editing deadlines, DST-correc
   ], [{ daysBefore: 1, time: "00:00" }, { daysBefore: 2, time: "00:00" }, { daysBefore: 3, time: "09:00" }, { daysBefore: 2, time: "00:00" }]);
 }
 
+section("Availability and conflicts — work that lands on someone's time off (Scenario F)");
+{
+  const { findConflicts, workload } = await import("../src/web/people.js");
+  const w = (id: number, who: string, kind: "time_off" | "unavailable" | "working_hours", s: string, e: string, confidence: "confirmed" | "tentative" = "confirmed") => ({ id, who, label: who, kind, startsOn: s, endsOn: e, source: "manual", confidence });
+  const item = (who: string, due: string, id = 1) => ({ who, recordId: id, title: `Job ${id}`, channel: "Specular Anime", due, what: "First cut" });
+  const windows = [w(1, "editor:Sam", "time_off", "2027-03-02", "2027-03-06"), w(2, "owner", "unavailable", "2027-03-10", "2027-03-10", "tentative"), w(3, "editor:Lee", "working_hours", "2027-03-01", "2027-03-31")];
+  const items = [item("editor:Sam", "2027-03-04", 1), item("editor:Sam", "2027-03-07", 2), item("owner", "2027-03-10", 3), item("editor:Lee", "2027-03-05", 4), item("editor:Kim", "2027-03-20", 5)];
+  const c = findConflicts(items, windows, new Set(["2027-03-20"]));
+  t("a first cut due inside an editor's time off conflicts; the day after doesn't", c.filter((x) => x.item.who === "editor:Sam").map((x) => x.item.recordId), [1]);
+  t("your tentative unavailability is flagged as tentative", c.find((x) => x.item.who === "owner")?.tentative, true);
+  t("working hours never count as a conflict", c.some((x) => x.item.who === "editor:Lee"), false);
+  t("work due on a studio day off is flagged as that", c.find((x) => x.item.recordId === 5)?.why, "studio_day_off");
+  t("a window only matches its own person", findConflicts([item("editor:Other", "2027-03-04")], windows, new Set()).length, 0);
+  const loads = workload([{ who: "editor:Sam", label: "Sam", role: "editor" }], [item("editor:Sam", "2027-02-27"), item("editor:Sam", "2027-03-04"), item("editor:Sam", "2027-03-12")], windows, "2027-03-01", "2027-03-08", "2027-03-15");
+  t("workload counts overdue, the next 7 and 14 days, and days off ahead", loads[0], { who: "editor:Sam", label: "Sam", role: "editor", overdue: 1, next7: 1, next14: 2, offDays: 5 });
+}
+
+section("Shorts reserve — days of posting covered, never guessed");
+{
+  const { reserve } = await import("../src/web/shorts.js");
+  const r = reserve([{ channel: "A", state: "ready", n: 4 }, { channel: "A", state: "editing", n: 2 }, { channel: "B", state: "ready", n: 20 }, { channel: "C", state: "ready", n: 5 }], new Map([["A", 56], ["B", 28]]), 3);
+  t("A posts 2 a day with 4 ready: 2 days covered, under the 3-day warning, listed first", [r[0]!.channel, r[0]!.perDay, r[0]!.daysCovered, r[0]!.tone, r[0]!.inProgress], ["A", 2, 2, "short", 2]);
+  t("B posts 1 a day with 20 ready: fine", r.find((x) => x.channel === "B")?.tone, "ok");
+  t("C has no posting history: days covered is unknown, not invented", [r.find((x) => x.channel === "C")?.daysCovered, r.find((x) => x.channel === "C")?.tone], [null, "unknown"]);
+  t("a channel that posts but has nothing tracked shows with zero ready", reserve([], new Map([["D", 28]]), 3)[0], { channel: "D", counts: {}, ready: 0, inProgress: 0, perDay: 1, daysCovered: 0, tone: "short" });
+}
+
 section("Release safety — migrations, environments, the start policy");
 {
   const { compareHistory, historyProblem, checksumOf, isTransactional } = await import("../src/db/migrate.js");

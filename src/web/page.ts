@@ -202,6 +202,7 @@ export const NAV: Array<{ id: string; label: string; items: NavItem[] }> = [
     { key: "vo", label: "VO Queue", href: "/vo", perm: "production.view", badge: (s) => count(s.nav.vo ?? null) },
     { key: "narration", label: "Narration", href: "/narration", perm: "narration.manage", badge: (s) => flag(s.nav.narration, `${s.nav.narration} narration thing(s) need you`) },
     { key: "reviews", label: "Revisions", href: "/revisions", perm: "revisions.use", badge: (s) => count(s.nav.reviews) },
+    { key: "shorts", label: "Shorts reserve", href: "/production/shorts", perm: "production.view" },
     { key: "recurring", label: "Recurring", href: "/recurring", perm: "production.view", badge: (s) => count(s.nav.recurring) },
     { key: "scripts", label: "Scripts", href: "/scripts", perm: "scripts.use", when: (s) => Boolean(s.scripts) },
     { key: "publications", label: "Publications", href: "/publications", perm: "publications.review", badge: (s) => flag(s.nav.publications, `${s.nav.publications} upload match(es) to review`) },
