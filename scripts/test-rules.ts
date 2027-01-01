@@ -3711,6 +3711,34 @@ section("Scheduling service — capacity, conflicts, recommendations, scenarios 
   t("a what-if shows only the clashes it would create", what.map((x) => `${x.item.id}:${x.why}`).sort(), ["10:away", "11:away", "12:away"]);
 }
 
+section("Invoices — payment window, verification, evidence (Sprint 02 §21–§22)");
+{
+  const inv = await import("../src/finance/invoices.js");
+  const w = { start: 22, end: 25 };
+  t("the payment window: this month's if it hasn't ended, else next month's (and over the year end)", [inv.nextPayWindow("2027-01-10", w), inv.nextPayWindow("2027-01-25", w), inv.nextPayWindow("2027-01-26", w), inv.nextPayWindow("2027-12-28", w)], [
+    { start: "2027-01-22", end: "2027-01-25" }, { start: "2027-01-22", end: "2027-01-25" }, { start: "2027-02-22", end: "2027-02-25" }, { start: "2028-01-22", end: "2028-01-25" },
+  ]);
+  t("the window setting stays in bounds (22nd–25th unless set)", [inv.payWindowOf({ start: 1, end: 5 }), inv.payWindowOf({ start: 30, end: 31 }), inv.payWindowOf({ start: 10, end: 5 }), inv.payWindowOf(null)], [{ start: 1, end: 5 }, { start: 22, end: 25 }, { start: 22, end: 25 }, { start: 22, end: 25 }]);
+  const p = { start: "2027-01-01", end: "2027-01-31" };
+  const work = [
+    { amountCents: 10000, status: "unpaid", invoiced: false, date: "2027-01-05" },
+    { amountCents: 20000, status: "unpaid", invoiced: false, date: "2027-01-20" },
+    { amountCents: 5000, status: "unpaid", invoiced: true, date: "2027-01-21" },
+    { amountCents: 7000, status: "paid", invoiced: false, date: "2027-01-22" },
+    { amountCents: 9000, status: "unpaid", invoiced: false, date: "2027-02-02" },
+  ];
+  const exact = inv.verifyInvoice(30000, work, p);
+  t("an invoice equal to the unpaid, uninvoiced work in its period matches; already-invoiced and paid work is named", [exact.level, exact.calculatedCents, exact.varianceCents, exact.notes.length], ["match", 30000, 0, 2]);
+  t("within $5 is a match; within 10% small; beyond, large", [inv.verifyInvoice(30400, work, p).level, inv.verifyInvoice(32000, work, p).level, inv.verifyInvoice(40000, work, p).level, inv.verifyInvoice(40000, work, p).variancePct], ["match", "small", "large", 33.3]);
+  t("nothing logged says so instead of guessing", [inv.verifyInvoice(1000, [], p).level, inv.verifyInvoice(1000, [], p).variancePct], ["nothing_logged", null]);
+  t("recording a payment needs approval, a date that's not in the future, and a reference", [
+    inv.paymentEvidenceProblems({ paidOn: "2027-01-23", reference: "TX-12345", today: "2027-01-24", approved: true }),
+    inv.paymentEvidenceProblems({ paidOn: null, reference: "", today: "2027-01-24", approved: false }).length,
+    inv.paymentEvidenceProblems({ paidOn: "2027-02-01", reference: "TX-1", today: "2027-01-24", approved: true }).length,
+  ], [[], 3, 1]);
+  t("paid and void are final; approved can only be paid or disputed", [inv.invoiceMoves("paid"), inv.invoiceMoves("void"), inv.invoiceMoves("approved")], [[], [], ["paid", "disputed"]]);
+}
+
 section("Release safety — test isolation, database TLS, proxies, audit redaction");
 {
   const { databaseProblem } = await import("./isolation.js");

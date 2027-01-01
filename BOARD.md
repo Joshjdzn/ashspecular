@@ -885,6 +885,27 @@ shows the top three under **Needs you**.
 
 ## Finance — where money comes from, where it goes, and whether each channel pays
 
+### Invoices and the payment queue (Sprint 02)
+
+- **Sending**: a contractor whose account is linked to their Finance person sends
+  an invoice from My assignments (period, amount, a link to the PDF). Finance can
+  also add one they received by email (Finance → Invoices → *Add an invoice*).
+- **Checking**: each invoice is compared with the contractor work logged for that
+  person in its period that isn't paid or on another invoice. Within $5 (or 1%)
+  is a match, within 10% a small difference, beyond that a large one, with what
+  to look at. Nothing is changed automatically.
+- **Deciding**: *Approve for payment* links that work to the invoice and puts it
+  in the payment queue for the next window (the 22nd–25th of each month; change
+  it at the bottom of the page, days 1–28). *Dispute* needs a reason, which the
+  contractor sees on My assignments. *Void* keeps it on record.
+- **Paying**: the board never sends money. Pay as usual, then *Record payment*
+  with the date and the payment reference (transfer ID, transaction number). That
+  marks the invoice and its work paid. Without a reference it can't be recorded —
+  the database refuses it too. The audit history notes the payment but not the
+  reference.
+- Invoices to check, and approved ones whose window has opened, appear in the
+  Inbox for anyone with Finance access.
+
 **Finance** in the sidebar is its own section with its own tabs: Overview,
 Income, Expenses, Subscriptions, Contractors, Channels, Reports and Settings.
 Every tab is a view of the same tables, so nothing is entered twice.

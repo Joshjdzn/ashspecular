@@ -4,7 +4,7 @@ import { channelScope } from "../../auth/scope.js";
 import { hasDatabase } from "../../config.js";
 import { ORG_TZ, dateIn } from "../../parse/derive.js";
 import { decisions } from "../executive.js";
-import { deliverableItems, keyed, setItemState, visible, type InboxItem } from "../inbox.js";
+import { deliverableItems, invoiceItems, keyed, setItemState, visible, type InboxItem } from "../inbox.js";
 import { formText } from "../http.js";
 import { renderInbox } from "../pages/inbox.js";
 import { productionView } from "../productiondata.js";
@@ -21,6 +21,7 @@ export async function inboxFor(request: FastifyRequest): Promise<{ shown: InboxI
     const view = await productionView().catch((err) => (console.error("[inbox] production plan failed:", err), null));
     // decisions() already includes the deliverable and scheduling items for an unrestricted account.
     items = (await decisions(view?.plan ?? null, today)).map((d) => ("key" in d ? (d as InboxItem) : keyed(d)));
+    if (p.permissions.has("finance.view")) items.push(...(await invoiceItems(today).catch((err) => (console.error("[inbox] invoices failed:", err), []))));
   } else {
     items = await deliverableItems(scope, today);
   }

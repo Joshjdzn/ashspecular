@@ -78,3 +78,16 @@ export async function setItemState(accountId: number, key: string, state: "done"
     [accountId, key, state, hours],
   );
 }
+
+/** Finance's items: invoices to check, and approved ones whose payment window has opened. Only for finance managers. */
+export async function invoiceItems(today: string): Promise<InboxItem[]> {
+  const { rows } = await pool.query(
+    `SELECT i.id, i.status, i.amount_cents, p.name, to_char(i.pay_window_start, 'YYYY-MM-DD') AS pws, i.submitted_at
+       FROM fin_invoices i JOIN fin_people p ON p.id = i.person_id
+      WHERE i.status = 'submitted' OR (i.status = 'approved' AND i.pay_window_start <= $1::date) ORDER BY i.submitted_at LIMIT 40`, [today]);
+  return rows.map((r) => r.status === "submitted"
+    ? { key: itemKey(["invoice-check", String(r.id)]), channel: null, area: "Finance", kind: "decision" as const, tone: "warn" as const, title: `Check an invoice: ${r.name}`,
+        why: "Sent and waiting to be checked against the logged work.", source: "Invoices", deadline: null, confidence: "certain" as const, impact: "It can't be paid until it's approved.", actions: [{ label: "Check", href: `/finance/invoices/${r.id}#check` }], rank: 6 }
+    : { key: itemKey(["invoice-pay", String(r.id)]), channel: null, area: "Finance", kind: "decision" as const, tone: "late" as const, title: `Pay ${r.name}: the payment window is open`,
+        why: "Approved and in this month's payment window. Pay outside the board, then record it with the reference.", source: "Invoices (payment queue)", deadline: String(r.pws), confidence: "certain" as const, impact: "", actions: [{ label: "Record payment", href: `/finance/invoices/${r.id}` }], rank: 4 });
+}

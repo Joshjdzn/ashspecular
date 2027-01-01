@@ -85,6 +85,7 @@ src/
     routes/deliverables.ts + pages/deliverables.ts   the Deliverables board (kanban with drag and drop, timeline), each deliverable's review, a video's deliverables
     inbox.ts          the unified inbox: live items from executive decisions, deliverables and scheduling, per-person done/snooze (routes/pages inbox.ts; My Day's Needs you)
     pages/portal.ts   the contractor's side: their deliverables, handing in versions, asking for more time, time away (routes in deliverables.ts and security.ts /me)
+    routes/invoices.ts + pages/invoices.ts   invoices: finance's checks, decisions and payment records; the contractor's /me/invoices (rules in src/finance/invoices.ts, queries in db/invoices.ts)
     finance/ bitsfeed/ competitors/   larger areas with their own routes.ts + pages.ts
     stories/          Story Lab's lore, dice, blueprints, idea scoring
   competitors/ finance/ ideas/ revisions/ tasks/ compilations/   each area's pure logic

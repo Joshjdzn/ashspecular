@@ -14,6 +14,7 @@ export async function s02DbTests(ctx: Ctx): Promise<void> {
   await securityReview(ctx);
   await productionOs(ctx);
   await inbox(ctx);
+  await invoices(ctx);
 }
 
 const PUBLIC_GET = ["/login", "/healthz", "/readyz", "/calendar.ics", "/manifest.webmanifest", "/icon-192.png", "/icon-512.png", "/apple-touch-icon.png", "/invite/:token", "/reset/:token", "/login/mfa"];
@@ -572,4 +573,66 @@ async function inbox({ t, pool, app }: Ctx): Promise<void> {
   await app.inject({ method: "POST", url: `/inbox/${keyOf((await get(boss)).body) || k}/delete`, headers: { cookie: boss } });
   t("a malformed inbox key or an unknown action changes nothing", Number((await pool.query("SELECT count(*)::int AS n FROM inbox_state")).rows[0].n), rowsBefore);
   t("…and a limited manager can't post to a malformed inbox path at all", (await app.inject({ method: "POST", url: "/inbox/short/done", headers: { cookie: anime } })).statusCode, 403);
+}
+
+/**
+ * Sprint 02 §21/§22: a contractor sends an invoice from My assignments; finance
+ * checks it against the logged work, approves it into the payment window, and
+ * records the payment only with evidence. No money moves.
+ */
+async function invoices({ t, pool, app, today, shiftDate }: Ctx): Promise<void> {
+  const acc = await import("../src/db/accounts.js");
+  const form = { "content-type": "application/x-www-form-urlencoded" };
+  const post = (url: string, body: Record<string, string>, cookie: string) => app.inject({ method: "POST", url, headers: { ...form, cookie }, payload: new URLSearchParams(body).toString() });
+  const get = (url: string, cookie: string) => app.inject({ method: "GET", url, headers: { cookie } });
+  const fin = Number((await pool.query("INSERT INTO fin_people (name, role) VALUES ('Synthetic Narrator', 'narrator') RETURNING id")).rows[0].id);
+  const person = Number((await pool.query("INSERT INTO people (display_name, fin_person_id, roles) VALUES ('Synthetic Narrator', $1, ARRAY['narrator']) RETURNING id", [fin])).rows[0].id);
+  const other = Number((await pool.query("INSERT INTO fin_people (name) VALUES ('Synthetic Other') RETURNING id")).rows[0].id);
+  const start = shiftDate(today, -20);
+  for (const [d, c] of [[shiftDate(today, -15), 12000], [shiftDate(today, -10), 8000]] as Array<[string, number]>) {
+    await pool.query("INSERT INTO fin_expenses (amount_cents, date, person_id, type, status) VALUES ($1, $2, $3, 'contractor', 'unpaid')", [c, d, fin]);
+  }
+  await pool.query("INSERT INTO fin_expenses (amount_cents, date, person_id, type, status) VALUES (5000, $1, $2, 'contractor', 'unpaid')", [shiftDate(today, -12), other]);
+  const { rows } = await pool.query("INSERT INTO accounts (email, display_name, role, status, person_id) VALUES ('narr@inv.example.com', 'Synthetic Narrator', 'narrator', 'active', $1) RETURNING id", [person]);
+  const contractor = `${acc.SESSION_COOKIE}=${await acc.createSession(Number(rows[0].id))}`;
+  const owner = await acc.ensureOwner();
+  const boss = `${acc.SESSION_COOKIE}=${await acc.createSession(owner.id)}`;
+  const viewer = Number((await pool.query("INSERT INTO accounts (email, display_name, role, status) VALUES ('fv@inv.example.com', 'FV', 'production_manager', 'active') RETURNING id")).rows[0].id);
+  const pm = `${acc.SESSION_COOKIE}=${await acc.createSession(viewer)}`;
+
+  const me = await get("/me", contractor);
+  t("a contractor linked to Finance can send an invoice from My assignments", [me.statusCode, me.body.includes('action="/me/invoices"')], [200, true]);
+  const future = await post("/me/invoices", { from: start, to: shiftDate(today, 3), amount: "200" }, contractor);
+  t("…not for work in the future", [decodeURIComponent(String(future.headers.location)).includes("Check the dates"), Number((await pool.query("SELECT count(*)::int AS n FROM fin_invoices")).rows[0].n)], [true, 0]);
+  await post("/me/invoices", { from: start, to: today, amount: "230.00", number: "INV-7", link: "https://example.com/inv.pdf" }, contractor);
+  const id = Number((await pool.query("SELECT id FROM fin_invoices WHERE person_id = $1", [fin])).rows[0].id);
+  t("the invoice is stored for their own finance person only", Number((await pool.query("SELECT count(*)::int AS n FROM fin_invoices WHERE person_id = $1", [other])).rows[0].n), 0);
+  const page = await get(`/finance/invoices/${id}`, boss);
+  t("finance sees the difference from the logged work ($230 vs $200 logged: large)", [page.statusCode, page.body.includes("Large difference"), page.body.includes("+$30.00")], [200, true, true]);
+  t("someone without Finance can't see invoices; a contractor can't open finance pages", [(await get(`/finance/invoices/${id}`, pm)).statusCode, (await get("/finance/invoices", contractor)).statusCode], [403, 403]);
+  const inbox = await get("/inbox", boss);
+  t("the invoice to check is in finance's inbox", inbox.body.includes("Check an invoice: Synthetic Narrator"), true);
+  await post(`/finance/invoices/${id}/decide`, { to: "disputed" }, boss);
+  t("disputing needs a reason", (await pool.query("SELECT status FROM fin_invoices WHERE id = $1", [id])).rows[0].status, "submitted");
+  await post(`/finance/invoices/${id}/decide`, { to: "disputed", reason: "Two videos logged, not three." }, boss);
+  t("the contractor sees the question on My assignments", (await get("/me", contractor)).body.includes("Two videos logged, not three."), true);
+  const early = await post(`/finance/invoices/${id}/paid`, { paidOn: today, reference: "TX-99999" }, boss);
+  t("a disputed invoice can't be recorded as paid", [decodeURIComponent(String(early.headers.location)).includes("Approve the invoice first"), (await pool.query("SELECT status FROM fin_invoices WHERE id = $1", [id])).rows[0].status], [true, "disputed"]);
+  await post(`/finance/invoices/${id}/decide`, { to: "approved" }, boss);
+  const approved = (await pool.query("SELECT status, calculated_cents, to_char(pay_window_start, 'YYYY-MM-DD') AS w FROM fin_invoices WHERE id = $1", [id])).rows[0];
+  const { nextPayWindow } = await import("../src/finance/invoices.js");
+  t("approving links the logged work and places it in the next 22nd–25th window", [approved.status, Number(approved.calculated_cents), approved.w, Number((await pool.query("SELECT count(*)::int AS n FROM fin_invoice_expenses WHERE invoice_id = $1", [id])).rows[0].n)], ["approved", 20000, nextPayWindow(today, { start: 22, end: 25 }).start, 2]);
+  const noRef = await post(`/finance/invoices/${id}/paid`, { paidOn: today, reference: "x" }, boss);
+  const tomorrow = await post(`/finance/invoices/${id}/paid`, { paidOn: shiftDate(today, 1), reference: "TX-12345" }, boss);
+  t("recording a payment needs a reference and a date that isn't in the future", [decodeURIComponent(String(noRef.headers.location)).includes("payment reference"), decodeURIComponent(String(tomorrow.headers.location)).includes("future"), (await pool.query("SELECT status FROM fin_invoices WHERE id = $1", [id])).rows[0].status], [true, true, "approved"]);
+  await post(`/finance/invoices/${id}/paid`, { paidOn: today, reference: "TX-12345" }, boss);
+  const paid = await pool.query("SELECT i.status, i.payment_reference, (SELECT count(*)::int FROM fin_expenses e WHERE e.person_id = $2 AND e.status = 'paid') AS paid_work FROM fin_invoices i WHERE i.id = $1", [id, fin]);
+  t("with evidence it's recorded as paid, and its work is marked paid too", [paid.rows[0].status, paid.rows[0].payment_reference, paid.rows[0].paid_work], ["paid", "TX-12345", 2]);
+  const audit = await pool.query("SELECT after FROM audit_events WHERE action = 'invoice.paid_recorded' AND entity_id = $1", [String(id)]);
+  t("the audit trail records the payment without copying the reference", JSON.stringify(audit.rows[0]?.after ?? {}).includes("TX-12345"), false);
+  let refused = false;
+  try { await pool.query("UPDATE fin_invoices SET status = 'paid', payment_reference = NULL WHERE id = $1", [id]); } catch { refused = true; }
+  t("the database itself refuses a paid invoice without a reference", refused, true);
+  await post("/finance/invoices/window", { start: "31", end: "40" }, boss);
+  t("the payment window stays in bounds", ((v) => [v.start, v.end])((await pool.query("SELECT value FROM fin_settings WHERE key = 'pay_window'")).rows[0].value), [22, 25]);
 }
