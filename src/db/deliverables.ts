@@ -1,0 +1,199 @@
+/**
+ * Deliverables, their versions, reviews and extension requests; review
+ * templates; Shorts batches. Rules are in production/deliverables.ts.
+ * Every list takes a channel scope, so a limited manager only loads their own.
+ */
+import type { ChannelScope } from "../auth/scope.js";
+import { scopeClause } from "../auth/scope.js";
+import { canMove, type DeliverableKind, type DeliverableState } from "../production/deliverables.js";
+import { audit } from "./audit.js";
+import { inTransaction, pool } from "./pool.js";
+
+export interface Deliverable {
+  id: number; recordId: number | null; shortItemId: number | null; channel: string; kind: DeliverableKind; title: string;
+  personId: number | null; personName: string | null; dueAt: Date | null; state: DeliverableState; rank: number;
+  versions: number; pendingExtension: boolean; createdAt: Date; updatedAt: Date; recordTitle: string | null; airDate: string | null;
+}
+export interface Version { id: number; version: number; link: string; note: string; submittedBy: string; submittedAt: Date; review: "pending" | "approved" | "changes"; feedback: string; checklist: unknown; reviewedBy: string | null; reviewedAt: Date | null }
+export interface Extension { id: number; requestedDue: Date; previousDue: Date | null; reason: string; state: "pending" | "approved" | "declined"; requestedBy: string; decidedBy: string | null; createdAt: Date }
+
+const SELECT = `SELECT d.*, pe.display_name AS person_name, r.title AS record_title, to_char(r.air_date, 'YYYY-MM-DD') AS air,
+    (SELECT count(*)::int FROM deliverable_versions v WHERE v.deliverable_id = d.id) AS versions,
+    EXISTS (SELECT 1 FROM deliverable_extensions x WHERE x.deliverable_id = d.id AND x.state = 'pending') AS pending_ext
+  FROM deliverables d LEFT JOIN people pe ON pe.id = d.person_id LEFT JOIN records r ON r.id = d.record_id`;
+
+const toDeliverable = (r: Record<string, unknown>): Deliverable => ({
+  id: Number(r.id), recordId: r.record_id === null ? null : Number(r.record_id), shortItemId: r.short_item_id === null ? null : Number(r.short_item_id),
+  channel: String(r.channel), kind: r.kind as DeliverableKind, title: String(r.title ?? ""), personId: r.person_id === null ? null : Number(r.person_id),
+  personName: (r.person_name as string) ?? null, dueAt: (r.due_at as Date) ?? null, state: r.state as DeliverableState, rank: Number(r.rank ?? 0),
+  versions: Number(r.versions ?? 0), pendingExtension: Boolean(r.pending_ext), createdAt: r.created_at as Date, updatedAt: r.updated_at as Date,
+  recordTitle: (r.record_title as string) ?? null, airDate: (r.air as string) ?? null,
+});
+
+export interface DeliverableFilter { channel?: string; kind?: string; personId?: number; includeDone?: boolean; recordId?: number }
+
+export async function listDeliverables(scope: ChannelScope, f: DeliverableFilter = {}, limit = 400): Promise<Deliverable[]> {
+  const params: unknown[] = [];
+  let where = "WHERE true";
+  if (!f.includeDone) where += " AND (d.state IN ('open', 'submitted', 'changes') OR d.updated_at > now() - interval '14 days')";
+  if (f.channel) { params.push(f.channel); where += ` AND d.channel = $${params.length}`; }
+  if (f.kind) { params.push(f.kind); where += ` AND d.kind = $${params.length}`; }
+  if (f.personId) { params.push(f.personId); where += ` AND d.person_id = $${params.length}`; }
+  if (f.recordId) { params.push(f.recordId); where += ` AND d.record_id = $${params.length}`; }
+  where += scopeClause(scope, "d.channel", params);
+  params.push(limit);
+  const { rows } = await pool.query(`${SELECT} ${where} ORDER BY d.rank, d.due_at NULLS LAST, d.id LIMIT $${params.length}`, params);
+  return rows.map(toDeliverable);
+}
+
+export async function getDeliverable(id: number): Promise<Deliverable | null> {
+  const { rows } = await pool.query(`${SELECT} WHERE d.id = $1`, [id]);
+  return rows[0] ? toDeliverable(rows[0]) : null;
+}
+
+export async function deliverableDetail(id: number): Promise<{ versions: Version[]; extensions: Extension[] }> {
+  const [v, x] = await Promise.all([
+    pool.query("SELECT * FROM deliverable_versions WHERE deliverable_id = $1 ORDER BY version DESC", [id]),
+    pool.query("SELECT * FROM deliverable_extensions WHERE deliverable_id = $1 ORDER BY created_at DESC", [id]),
+  ]);
+  return {
+    versions: v.rows.map((r) => ({ id: Number(r.id), version: Number(r.version), link: String(r.link), note: String(r.note), submittedBy: String(r.submitted_by), submittedAt: r.submitted_at, review: r.review, feedback: String(r.feedback), checklist: r.checklist, reviewedBy: r.reviewed_by, reviewedAt: r.reviewed_at })),
+    extensions: x.rows.map((r) => ({ id: Number(r.id), requestedDue: r.requested_due, previousDue: r.previous_due, reason: String(r.reason), state: r.state, requestedBy: String(r.requested_by), decidedBy: r.decided_by, createdAt: r.created_at })),
+  };
+}
+
+export async function createDeliverable(d: { recordId: number | null; shortItemId?: number | null; channel: string; kind: DeliverableKind; title: string; personId: number | null; dueAt: Date | null; by: string }): Promise<number> {
+  return inTransaction(async (c) => {
+    const { rows } = await c.query(
+      "INSERT INTO deliverables (record_id, short_item_id, channel, kind, title, person_id, due_at, created_by) VALUES ($1, $2, $3, $4, $5, $6, $7, $8) RETURNING id",
+      [d.recordId, d.shortItemId ?? null, d.channel, d.kind, d.title, d.personId, d.dueAt, d.by],
+    );
+    const id = Number(rows[0].id);
+    await audit({ action: "deliverable.created", entityType: "deliverable", entityId: id, after: { kind: d.kind, channel: d.channel, personId: d.personId, dueAt: d.dueAt } }, c);
+    return id;
+  });
+}
+
+/** The person hands in a version. Only from To do or Changes asked; the deliverable goes to review. */
+export async function submitVersion(id: number, v: { link: string; note: string; by: string }): Promise<{ ok: true; version: number } | { ok: false; reason: string }> {
+  return inTransaction(async (c) => {
+    const { rows } = await c.query("SELECT state FROM deliverables WHERE id = $1 FOR UPDATE", [id]);
+    if (!rows[0]) return { ok: false, reason: "Not found." };
+    if (!canMove(rows[0].state, "submitted", "assignee")) return { ok: false, reason: rows[0].state === "submitted" ? "It's already waiting for review." : "This can't take a new version now." };
+    const n = await c.query("SELECT COALESCE(max(version), 0) + 1 AS n FROM deliverable_versions WHERE deliverable_id = $1", [id]);
+    const version = Number(n.rows[0].n);
+    await c.query("INSERT INTO deliverable_versions (deliverable_id, version, link, note, submitted_by) VALUES ($1, $2, $3, $4, $5)", [id, version, v.link, v.note, v.by]);
+    await c.query("UPDATE deliverables SET state = 'submitted', updated_at = now() WHERE id = $1", [id]);
+    await audit({ action: "deliverable.submitted", entityType: "deliverable", entityId: id, after: { version } }, c);
+    return { ok: true, version };
+  });
+}
+
+/** A reviewer approves the latest version or asks for changes (with feedback and the checklist they ticked). */
+export async function reviewVersion(id: number, r: { decision: "approved" | "changes"; feedback: string; checklist: unknown; by: string }): Promise<string | null> {
+  return inTransaction(async (c) => {
+    const { rows } = await c.query("SELECT state FROM deliverables WHERE id = $1 FOR UPDATE", [id]);
+    if (!rows[0]) return "Not found.";
+    if (rows[0].state !== "submitted") return "There's no version waiting for review.";
+    const v = await c.query("SELECT id, version FROM deliverable_versions WHERE deliverable_id = $1 ORDER BY version DESC LIMIT 1", [id]);
+    if (!v.rows[0]) return "There's no version waiting for review.";
+    if (r.decision === "changes" && !r.feedback.trim()) return "Say what needs to change.";
+    await c.query("UPDATE deliverable_versions SET review = $2, feedback = $3, checklist = $4, reviewed_by = $5, reviewed_at = now() WHERE id = $1", [v.rows[0].id, r.decision, r.feedback, r.checklist === null ? null : JSON.stringify(r.checklist), r.by]);
+    await c.query("UPDATE deliverables SET state = $2, updated_at = now() WHERE id = $1", [id, r.decision]);
+    await audit({ action: `deliverable.${r.decision === "approved" ? "approved" : "changes_requested"}`, entityType: "deliverable", entityId: id, after: { version: Number(v.rows[0].version) } }, c);
+    return null;
+  });
+}
+
+/** A manager moves a card on the board (drag and drop or the Move menu), optionally to a new position. */
+export async function moveDeliverable(id: number, to: DeliverableState, rank: number | null, by: string): Promise<{ from: DeliverableState } | null> {
+  return inTransaction(async (c) => {
+    const { rows } = await c.query("SELECT state FROM deliverables WHERE id = $1 FOR UPDATE", [id]);
+    if (!rows[0]) return null;
+    const from = rows[0].state as DeliverableState;
+    await c.query("UPDATE deliverables SET state = $2, rank = COALESCE($3, rank), updated_at = now() WHERE id = $1", [id, to, rank]);
+    if (from !== to) await audit({ action: "deliverable.moved", entityType: "deliverable", entityId: id, before: { state: from }, after: { state: to, by } }, c);
+    return { from };
+  });
+}
+
+export async function requestExtension(id: number, e: { requestedDue: Date; reason: string; by: string }): Promise<string | null> {
+  return inTransaction(async (c) => {
+    const { rows } = await c.query("SELECT due_at, state FROM deliverables WHERE id = $1 FOR UPDATE", [id]);
+    if (!rows[0]) return "Not found.";
+    if (rows[0].state === "approved" || rows[0].state === "cancelled") return "This is finished.";
+    const pending = await c.query("SELECT 1 FROM deliverable_extensions WHERE deliverable_id = $1 AND state = 'pending'", [id]);
+    if (pending.rows.length) return "You've already asked; the manager will answer.";
+    if (rows[0].due_at && e.requestedDue <= rows[0].due_at) return "Pick a date after the current deadline.";
+    await c.query("INSERT INTO deliverable_extensions (deliverable_id, requested_due, previous_due, reason, requested_by) VALUES ($1, $2, $3, $4, $5)", [id, e.requestedDue, rows[0].due_at, e.reason, e.by]);
+    await audit({ action: "deliverable.extension_requested", entityType: "deliverable", entityId: id, after: { requestedDue: e.requestedDue } }, c);
+    return null;
+  });
+}
+
+export async function decideExtension(extId: number, approve: boolean, by: string): Promise<{ deliverableId: number } | null> {
+  return inTransaction(async (c) => {
+    const { rows } = await c.query("SELECT deliverable_id, requested_due FROM deliverable_extensions WHERE id = $1 AND state = 'pending' FOR UPDATE", [extId]);
+    if (!rows[0]) return null;
+    const did = Number(rows[0].deliverable_id);
+    await c.query("UPDATE deliverable_extensions SET state = $2, decided_by = $3, decided_at = now() WHERE id = $1", [extId, approve ? "approved" : "declined", by]);
+    if (approve) await c.query("UPDATE deliverables SET due_at = $2, updated_at = now() WHERE id = $1", [did, rows[0].requested_due]);
+    await audit({ action: approve ? "deliverable.extension_approved" : "deliverable.extension_declined", entityType: "deliverable", entityId: did }, c);
+    return { deliverableId: did };
+  });
+}
+
+export async function pendingExtensions(scope: ChannelScope): Promise<Array<{ id: number; deliverableId: number; title: string; channel: string; person: string | null; requestedDue: Date; previousDue: Date | null; reason: string }>> {
+  const params: unknown[] = [];
+  const { rows } = await pool.query(
+    `SELECT x.id, x.deliverable_id, COALESCE(NULLIF(d.title, ''), r.title, d.kind) AS title, d.channel, pe.display_name AS person, x.requested_due, x.previous_due, x.reason
+       FROM deliverable_extensions x JOIN deliverables d ON d.id = x.deliverable_id LEFT JOIN records r ON r.id = d.record_id LEFT JOIN people pe ON pe.id = d.person_id
+      WHERE x.state = 'pending'${scopeClause(scope, "d.channel", params)} ORDER BY x.created_at`, params);
+  return rows.map((r) => ({ id: Number(r.id), deliverableId: Number(r.deliverable_id), title: String(r.title), channel: String(r.channel), person: r.person, requestedDue: r.requested_due, previousDue: r.previous_due, reason: String(r.reason) }));
+}
+
+// ── review templates ──────────────────────────────────────────────────────
+
+export interface ReviewTemplate { id: number; slug: string; name: string; appliesTo: string; items: string[] }
+export async function listTemplates(): Promise<ReviewTemplate[]> {
+  const { rows } = await pool.query("SELECT id, slug, name, applies_to, items FROM review_templates WHERE archived_at IS NULL ORDER BY name");
+  return rows.map((r) => ({ id: Number(r.id), slug: String(r.slug), name: String(r.name), appliesTo: String(r.applies_to), items: r.items as string[] }));
+}
+
+// ── Shorts batches ─────────────────────────────────────────────────────────
+
+export interface ShortBatch { id: number; channel: string; format: string; title: string; target: number; dueDate: string | null; state: string; states: string[] }
+export async function listBatches(scope: ChannelScope): Promise<ShortBatch[]> {
+  const params: unknown[] = [];
+  const { rows } = await pool.query(
+    `SELECT b.id, b.channel, b.format, b.title, b.target, to_char(b.due_date, 'YYYY-MM-DD') AS due, b.state,
+            COALESCE((SELECT array_agg(s.state) FROM short_items s WHERE s.batch_id = b.id), '{}') AS states
+       FROM short_batches b WHERE b.state IN ('planned', 'active') OR b.updated_at > now() - interval '30 days'${scopeClause(scope, "b.channel", params)}
+      ORDER BY b.due_date NULLS LAST, b.id`, params);
+  return rows.map((r) => ({ id: Number(r.id), channel: String(r.channel), format: String(r.format), title: String(r.title), target: Number(r.target), dueDate: r.due, state: String(r.state), states: r.states as string[] }));
+}
+
+export async function createBatch(b: { channel: string; format: string; title: string; target: number; dueDate: string | null }): Promise<number> {
+  const { rows } = await pool.query("INSERT INTO short_batches (channel, format, title, target, due_date) VALUES ($1, $2, $3, $4, $5) RETURNING id", [b.channel, b.format, b.title, b.target, b.dueDate]);
+  const id = Number(rows[0].id);
+  await audit({ action: "shorts.batch.created", entityType: "short_batch", entityId: id, after: b });
+  return id;
+}
+
+/** Put a Short in a batch (same channel only), or take it out (batch null). */
+export async function setShortBatch(shortId: number, batchId: number | null): Promise<string | null> {
+  if (batchId !== null) {
+    const { rows } = await pool.query("SELECT (SELECT channel FROM short_items WHERE id = $1) = (SELECT channel FROM short_batches WHERE id = $2) AS same", [shortId, batchId]);
+    if (!rows[0]?.same) return "A Short can only join a batch for its own channel.";
+  }
+  const r = await pool.query("UPDATE short_items SET batch_id = $2, updated_at = now() WHERE id = $1 RETURNING id", [shortId, batchId]);
+  if (!r.rows.length) return "Not found.";
+  await audit({ action: "shorts.batch.assigned", entityType: "short", entityId: shortId, after: { batchId } });
+  return null;
+}
+
+export async function setBatchState(id: number, state: string): Promise<boolean> {
+  const r = await pool.query("UPDATE short_batches SET state = $2, updated_at = now() WHERE id = $1 RETURNING id", [id, state]);
+  if (r.rows.length) await audit({ action: "shorts.batch.state", entityType: "short_batch", entityId: id, after: { state } });
+  return r.rows.length > 0;
+}

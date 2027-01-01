@@ -3657,6 +3657,26 @@ section("Two-step sign-in — TOTP (RFC 4226 / RFC 6238), recovery codes (S02-F1
   t("the authenticator link names the issuer and carries the secret", totp.otpauthUrl(rfc, "a@b.c").startsWith("otpauth://totp/Specular%20HQ:a%40b.c?secret=" + rfc), true);
 }
 
+section("Production OS — deliverables, Bits format, timeline, batches (Sprint 02 §11–§14)");
+{
+  const d = await import("../src/production/deliverables.js");
+  t("the person doing the work can only hand in, from To do or Changes asked", [d.canMove("open", "submitted", "assignee"), d.canMove("changes", "submitted", "assignee"), d.canMove("submitted", "approved", "assignee"), d.canMove("open", "approved", "assignee"), d.canMove("approved", "submitted", "assignee")], [true, true, false, false, false]);
+  t("a manager can review, reopen and cancel; a cancelled card only reopens", [d.canMove("submitted", "approved", "manager"), d.canMove("approved", "open", "manager"), d.canMove("open", "cancelled", "manager"), d.canMove("cancelled", "approved", "manager"), d.canMove("cancelled", "open", "manager")], [true, true, true, false, true]);
+  t("the board can't approve or send back something never handed in", [d.boardMoveProblem("open", "approved", 0), d.boardMoveProblem("open", "changes", 0), d.boardMoveProblem("submitted", "approved", 1), d.boardMoveProblem("open", "cancelled", 0)], ["Nothing has been handed in yet.", "Nothing has been handed in yet.", null, null]);
+  const now = new Date("2027-01-10T12:00:00Z");
+  t("due state: late, today, soon, later; finished work is never late", [d.dueState(new Date("2027-01-10T11:00:00Z"), "open", now), d.dueState(new Date("2027-01-10T20:00:00Z"), "open", now), d.dueState(new Date("2027-01-12T12:00:00Z"), "changes", now), d.dueState(new Date("2027-01-20T12:00:00Z"), "open", now), d.dueState(new Date("2027-01-01T12:00:00Z"), "approved", now), d.dueState(null, "open", now)], ["late", "today", "soon", "later", "done", "none"]);
+  const words = (n: number) => Array.from({ length: n }, (_, i) => `word${i}`).join(" ");
+  t("Bits: about 110 words and 13–15 panels passes", d.bitsProblems({ script: words(112), panels: 14, aiImagery: false }), []);
+  t("Bits: too long, too few panels, and AI imagery are each named", d.bitsProblems({ script: words(160), panels: 9, aiImagery: true }).length, 3);
+  t("Bits: AI imagery is always a problem (company policy)", d.bitsProblems({ script: words(110), panels: 14, aiImagery: true }).some((p) => p.includes("AI imagery")), true);
+  t("word count handles apostrophes and punctuation", d.wordCount("It's a cat — isn't it? Yes."), 6);
+  t("checklist: all ticked passes, otherwise lists what's missing", [d.checklistResult(["a", "b"], new Set([0, 1])), d.checklistResult(["a", "b", "c"], new Set([1]))], [{ passed: true, missing: [] }, { passed: false, missing: ["a", "c"] }]);
+  t("timeline bars clip to the window and skip what's outside", d.timelineBars([{ id: 1, start: "2027-01-01", end: "2027-01-05" }, { id: 2, start: "2027-01-04", end: "2027-01-04" }, { id: 3, start: "2027-02-01", end: "2027-02-03" }, { id: 4, start: "2027-01-09", end: "2027-01-06" }], "2027-01-03", "2027-01-10"), [
+    { id: 1, col: 1, span: 3, clippedStart: true, clippedEnd: false }, { id: 2, col: 2, span: 1, clippedStart: false, clippedEnd: false }, { id: 4, col: 4, span: 4, clippedStart: false, clippedEnd: false },
+  ]);
+  t("batch progress counts ready and posted against the target", [d.batchProgress(10, ["ready", "posted", "editing", "assigned"]), d.batchProgress(0, [])], [{ made: 3, ready: 2, posted: 1, left: 7, pct: 30 }, { made: 0, ready: 0, posted: 0, left: 0, pct: 0 }]);
+}
+
 section("Release safety — test isolation, database TLS, proxies, audit redaction");
 {
   const { databaseProblem } = await import("./isolation.js");

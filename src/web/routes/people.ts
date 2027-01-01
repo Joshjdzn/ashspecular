@@ -13,6 +13,7 @@ import { formId, formText, safeDate } from "../http.js";
 import { findConflicts, workload } from "../people.js";
 import { renderPeople, renderPolicies, renderShorts } from "../pages/people.js";
 import { shell } from "../shell.js";
+import { createBatch, listBatches, setBatchState, setShortBatch } from "../../db/deliverables.js";
 import { channelScope, seesChannel } from "../../auth/scope.js";
 import { SHORT_STATES, reserve } from "../shorts.js";
 
@@ -71,11 +72,11 @@ export function registerPeople(app: FastifyInstance): void {
     const s = await shell("shorts");
     const allowed = channelNames().filter((c) => !request.principal?.channels || request.principal.channels.includes(c));
     const channel = request.query.channel && allowed.includes(request.query.channel) ? request.query.channel : null;
-    const [facts, items, policies] = hasDatabase ? await Promise.all([shortsReserveFacts(), listShorts(channel), loadPolicies()]) : [{ rows: [], posted28: new Map<string, number>() }, [], [] as PolicyRow[]];
+    const [facts, items, policies, batches] = hasDatabase ? await Promise.all([shortsReserveFacts(), listShorts(channel), loadPolicies(), listBatches(channelScope(request.principal))]) : [{ rows: [], posted28: new Map<string, number>() }, [], [] as PolicyRow[], []];
     const warnDays = resolvePolicy<number>(policies, "shorts.reserve_days_warn", { day: dateIn(ORG_TZ) }).value;
     const keep = (c: string) => allowed.includes(c);
     const rows = reserve(facts.rows.filter((r) => keep(r.channel)), new Map([...facts.posted28].filter(([c]) => keep(c))), warnDays);
-    return reply.type("text/html").send(renderShorts(s, { reserve: rows, items: items.filter((i) => keep(i.channel)), channels: allowed, warnDays, channel, msg: request.query.msg ? formText(request.query.msg) : undefined }));
+    return reply.type("text/html").send(renderShorts(s, { reserve: rows, items: items.filter((i) => keep(i.channel)), batches: batches.filter((b) => keep(b.channel) && (!channel || b.channel === channel)), channels: allowed, warnDays, channel, msg: request.query.msg ? formText(request.query.msg) : undefined }));
   });
 
   app.post<{ Body: Record<string, string> }>("/production/shorts", async (request, reply) => {
@@ -100,6 +101,36 @@ export function registerPeople(app: FastifyInstance): void {
     }
     const changed = await setShortState(id, state);
     return reply.redirect(to("/production/shorts", changed ? "Updated." : "That Short is gone."));
+  });
+
+  // ---- Shorts batches (Sprint 02 §13) ----
+  app.post<{ Body: Record<string, string> }>("/production/shorts/batches", async (request, reply) => {
+    const b = request.body ?? {};
+    const channel = formText(b.channel);
+    if (!channelNames().includes(channel)) return reply.redirect(to("/production/shorts", "Choose a channel."));
+    if (!seesChannel(channelScope(request.principal), channel)) return reply.code(403).send("That channel isn't one you have access to.");
+    const format = ["reading", "bits", "gaming", "other"].includes(b.format ?? "") ? String(b.format) : "other";
+    const target = Math.min(500, Math.max(1, Math.round(Number(b.target) || 0)));
+    await createBatch({ channel, format, title: formText(b.title).slice(0, 120), target, dueDate: safeDate(b.due) });
+    return reply.redirect(`/production/shorts?channel=${encodeURIComponent(channel)}&msg=${encodeURIComponent("Batch planned.")}#batches`);
+  });
+  app.post<{ Params: { id: string }; Body: { state?: string } }>("/production/shorts/batches/:id/state", async (request, reply) => {
+    const id = formId(request.params.id);
+    const state = formText(request.body?.state);
+    if (!id || !["planned", "active", "done", "cancelled"].includes(state)) return reply.redirect(to("/production/shorts", "Unknown state."));
+    const ok = await setBatchState(id, state);
+    return reply.redirect(to("/production/shorts", ok ? "Batch updated." : "That batch is gone."));
+  });
+  app.post<{ Params: { id: string }; Body: { batch?: string } }>("/production/shorts/:id/batch", async (request, reply) => {
+    const id = formId(request.params.id);
+    if (!id) return reply.redirect(to("/production/shorts", "That Short is gone."));
+    const batchId = formId(request.body?.batch);
+    if (batchId && request.principal?.channels) {
+      const own = (await listBatches(channelScope(request.principal))).some((b) => b.id === batchId);
+      if (!own) return reply.code(403).send("Not yours");
+    }
+    const problem = await setShortBatch(id, batchId);
+    return reply.redirect(to("/production/shorts", problem ?? "Batch set."));
   });
 
   // ---- Production policies ----

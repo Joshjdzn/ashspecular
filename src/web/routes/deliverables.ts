@@ -1,0 +1,168 @@
+/**
+ * Deliverables (pages/deliverables.ts) for managers, and the contractor's
+ * own side of them on My assignments (/me/deliverables/:id).
+ *
+ * Who may do what:
+ * - Managers (production.view to look, production.edit to change) see the
+ *   deliverables of the channels in their scope.
+ * - A contractor sees only deliverables assigned to their own person, hands
+ *   in versions and asks for more time. Anyone else's answers 404, so ids
+ *   can't be probed.
+ */
+import type { FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
+import { CHANNELS } from "../../catalog.js";
+import { channelScope, seesChannel } from "../../auth/scope.js";
+import { hasDatabase } from "../../config.js";
+import {
+  createDeliverable, decideExtension, deliverableDetail, getDeliverable, listDeliverables, listTemplates, moveDeliverable,
+  pendingExtensions, requestExtension, reviewVersion, submitVersion,
+} from "../../db/deliverables.js";
+import { loadOne, scriptReview } from "../../db/lifecycle.js";
+import { pool } from "../../db/pool.js";
+import { ORG_TZ, instantIn } from "../../parse/derive.js";
+import { DELIVERABLE_KINDS, DELIVERABLE_STATES, boardMoveProblem, checklistResult, type DeliverableKind, type DeliverableState } from "../../production/deliverables.js";
+import { safeUrl } from "../html.js";
+import { formId, formText, safeDate } from "../http.js";
+import { renderError } from "../page.js";
+import { renderDeliverable, renderDeliverables, videoDeliverables, type BoardFilters } from "../pages/deliverables.js";
+import { renderPortalDeliverable } from "../pages/portal.js";
+import { renderVideoStages } from "../pages/productioncontrol.js";
+import { shell } from "../shell.js";
+
+async function directory(): Promise<Array<{ id: number; label: string }>> {
+  const { rows } = await pool.query("SELECT id, display_name FROM people WHERE status = 'active' ORDER BY display_name");
+  return rows.map((r) => ({ id: Number(r.id), label: String(r.display_name) }));
+}
+
+const notFound = async (reply: FastifyReply) => reply.code(404).type("text/html").send(renderError(404));
+const who = (request: FastifyRequest) => request.principal?.label ?? "owner";
+const back = (id: number | null, msg: string) => `/production/deliverables/${id ?? ""}?msg=${encodeURIComponent(msg)}`;
+
+/** A manager's deliverable: null when it doesn't exist or is outside their channels. */
+async function managed(request: FastifyRequest, id: number | null) {
+  const d = id && hasDatabase ? await getDeliverable(id) : null;
+  return d && seesChannel(channelScope(request.principal), d.channel) ? d : null;
+}
+
+export function registerDeliverables(app: FastifyInstance): void {
+  app.get<{ Querystring: Record<string, string | undefined> }>("/production/deliverables", async (request, reply) => {
+    const q = request.query;
+    const scope = channelScope(request.principal);
+    const f: BoardFilters = {
+      view: q.view === "timeline" ? "timeline" : "board",
+      channel: CHANNELS.some((c) => c.name === q.channel) ? String(q.channel) : "",
+      kind: (DELIVERABLE_KINDS as readonly string[]).includes(q.kind ?? "") ? String(q.kind) : "",
+      person: formId(q.person) ? String(formId(q.person)) : "",
+      only: request.principal?.channels ?? null,
+    };
+    const [list, people, ext] = hasDatabase
+      ? await Promise.all([listDeliverables(scope, { channel: f.channel || undefined, kind: f.kind || undefined, personId: f.person ? Number(f.person) : undefined }), directory(), pendingExtensions(scope)])
+      : [[], [], []];
+    return reply.type("text/html").send(renderDeliverables(await shell("deliverables"), list, f, people, ext.length, Boolean(request.principal?.permissions.has("production.edit")), formText(q.msg).slice(0, 200)));
+  });
+
+  app.get<{ Params: { id: string }; Querystring: { msg?: string } }>("/production/deliverables/:id", async (request, reply) => {
+    const d = await managed(request, formId(request.params.id));
+    if (!d) return notFound(reply);
+    const [detail, templates] = await Promise.all([deliverableDetail(d.id), listTemplates()]);
+    return reply.type("text/html").send(renderDeliverable(await shell("deliverables"), d, detail, templates, formText(request.query.msg).slice(0, 200)));
+  });
+
+  // Board moves: drag and drop and the Move menu post here.
+  app.post<{ Params: { id: string }; Body: { to?: string } }>("/production/deliverables/:id/move", async (request, reply) => {
+    const d = await managed(request, formId(request.params.id));
+    if (!d) return notFound(reply);
+    const to = formText(request.body?.to) as DeliverableState;
+    if (!(DELIVERABLE_STATES as readonly string[]).includes(to)) return reply.redirect(back(null, "That isn't a column on the board."));
+    const problem = boardMoveProblem(d.state, to, d.versions);
+    if (problem) return reply.redirect(`/production/deliverables?msg=${encodeURIComponent(problem)}`);
+    await moveDeliverable(d.id, to, null, who(request));
+    return reply.redirect(request.headers.referer?.includes(`/production/deliverables/${d.id}`) ? back(d.id, "Moved.") : `/production/deliverables?msg=${encodeURIComponent("Moved.")}`);
+  });
+
+  app.post<{ Params: { id: string }; Body: Record<string, string | string[] | undefined> }>("/production/deliverables/:id/review", async (request, reply) => {
+    const d = await managed(request, formId(request.params.id));
+    if (!d) return notFound(reply);
+    const b = request.body ?? {};
+    const decision = b.decision === "approved" ? "approved" : b.decision === "changes" ? "changes" : null;
+    if (!decision) return reply.redirect(back(d.id, "Choose Approve or Ask for changes."));
+    const ticks = new Set((Array.isArray(b.tick) ? b.tick : b.tick ? [b.tick] : []).map(String));
+    const templates = (await listTemplates()).filter((t) => (Array.isArray(b.template) ? b.template : [b.template]).includes(t.slug));
+    const checklist = templates.map((t) => ({ template: t.slug, ...checklistResult(t.items, new Set(t.items.map((_, i) => i).filter((i) => ticks.has(`${t.slug}:${i}`)))) }));
+    let feedback = formText(b.feedback).slice(0, 4000);
+    const missing = checklist.flatMap((c) => c.missing);
+    if (decision === "changes" && missing.length) feedback = `${feedback}${feedback ? "\n\n" : ""}Still to do: ${missing.join("; ")}.`;
+    const problem = await reviewVersion(d.id, { decision, feedback, checklist: checklist.length ? checklist : null, by: who(request) });
+    return reply.redirect(back(d.id, problem ?? (decision === "approved" ? "Approved." : "Sent back with your feedback.")));
+  });
+
+  app.post<{ Params: { id: string }; Body: { approve?: string } }>("/production/deliverables/extensions/:id/decide", async (request, reply) => {
+    const extId = formId(request.params.id);
+    if (!extId || !hasDatabase) return notFound(reply);
+    const { rows } = await pool.query("SELECT d.id, d.channel FROM deliverable_extensions x JOIN deliverables d ON d.id = x.deliverable_id WHERE x.id = $1", [extId]);
+    if (!rows[0] || !seesChannel(channelScope(request.principal), rows[0].channel)) return notFound(reply);
+    const r = await decideExtension(extId, request.body?.approve === "1", who(request));
+    return reply.redirect(back(Number(rows[0].id), r ? (request.body?.approve === "1" ? "Deadline moved." : "Deadline kept.") : "That request was already answered."));
+  });
+
+  // A video's page shows its deliverables, with a form to add one.
+  app.get<{ Params: { id: string }; Querystring: { saved?: string } }>("/production/video/:id", async (request, reply) => {
+    const id = formId(request.params.id);
+    const r = id && hasDatabase ? await loadOne(id) : null;
+    if (!r || (request.principal?.channels && !request.principal.channels.includes(r.channel ?? ""))) return notFound(reply);
+    const [review, list, people] = await Promise.all([scriptReview(r.id), listDeliverables(channelScope(request.principal), { recordId: r.id, includeDone: true }), directory()]);
+    return reply.type("text/html").send(renderVideoStages(await shell("control"), r, review, formText(request.query.saved).slice(0, 120), videoDeliverables(r.id, list, people)));
+  });
+
+  app.post<{ Params: { id: string }; Body: Record<string, string | undefined> }>("/production/video/:id/deliverable", async (request, reply) => {
+    const id = formId(request.params.id);
+    const r = id && hasDatabase ? await loadOne(id) : null;
+    if (!r || !r.channel) return notFound(reply);
+    const b = request.body ?? {};
+    const kind = formText(b.kind) as DeliverableKind;
+    if (!(DELIVERABLE_KINDS as readonly string[]).includes(kind)) return reply.redirect(`/production/video/${r.id}?saved=${encodeURIComponent("Choose a kind.")}#deliverables`);
+    const personId = formId(b.person);
+    if (personId && !(await directory()).some((p) => p.id === personId)) return reply.redirect(`/production/video/${r.id}?saved=${encodeURIComponent("That person isn't on the team.")}#deliverables`);
+    const due = safeDate(b.due);
+    const time = /^([01]\d|2[0-3]):[0-5]\d$/.test(b.time ?? "") ? String(b.time) : "18:00";
+    await createDeliverable({ recordId: r.id, channel: r.channel, kind, title: formText(b.title).slice(0, 160), personId, dueAt: due ? instantIn(due, time, ORG_TZ) : null, by: who(request) });
+    return reply.redirect(`/production/video/${r.id}?saved=${encodeURIComponent("Deliverable added.")}#deliverables`);
+  });
+
+  // ── the contractor's side ─────────────────────────────────────────────────
+  async function mine(request: FastifyRequest, id: number | null) {
+    const p = request.principal;
+    const d = id && hasDatabase ? await getDeliverable(id) : null;
+    if (!d || !p?.personId || d.personId !== p.personId || !seesChannel(channelScope(p), d.channel)) return null;
+    return d;
+  }
+
+  app.get<{ Params: { id: string }; Querystring: { msg?: string } }>("/me/deliverables/:id", async (request, reply) => {
+    const d = await mine(request, formId(request.params.id));
+    if (!d) return notFound(reply);
+    return reply.type("text/html").header("Cache-Control", "private, no-store").send(renderPortalDeliverable(d, await deliverableDetail(d.id), formText(request.query.msg).slice(0, 200)));
+  });
+
+  app.post<{ Params: { id: string }; Body: { link?: string; note?: string } }>("/me/deliverables/:id/submit", async (request, reply) => {
+    const d = await mine(request, formId(request.params.id));
+    if (!d) return notFound(reply);
+    const raw = formText(request.body?.link).slice(0, 1000);
+    const link = safeUrl(raw);
+    if (raw && !link) return reply.redirect(`/me/deliverables/${d.id}?msg=${encodeURIComponent("The link has to start with https:// (Frame.io, Google Drive, Dropbox…).")}`);
+    const note = formText(request.body?.note).slice(0, 2000);
+    if (!link && !note) return reply.redirect(`/me/deliverables/${d.id}?msg=${encodeURIComponent("Add a link to your work, or a note.")}`);
+    const r = await submitVersion(d.id, { link, note, by: request.principal?.label ?? "" });
+    return reply.redirect(`/me/deliverables/${d.id}?msg=${encodeURIComponent(r.ok ? `Version ${r.version} handed in. You'll see the feedback here.` : r.reason)}`);
+  });
+
+  app.post<{ Params: { id: string }; Body: { date?: string; time?: string; reason?: string } }>("/me/deliverables/:id/extension", async (request, reply) => {
+    const d = await mine(request, formId(request.params.id));
+    if (!d) return notFound(reply);
+    const date = safeDate(request.body?.date);
+    const time = /^([01]\d|2[0-3]):[0-5]\d$/.test(request.body?.time ?? "") ? String(request.body?.time) : "18:00";
+    const at = date ? instantIn(date, time, ORG_TZ) : null;
+    if (!at) return reply.redirect(`/me/deliverables/${d.id}?msg=${encodeURIComponent("Pick the date you need.")}`);
+    const problem = await requestExtension(d.id, { requestedDue: at, reason: formText(request.body?.reason).slice(0, 1000), by: request.principal?.label ?? "" });
+    return reply.redirect(`/me/deliverables/${d.id}?msg=${encodeURIComponent(problem ?? "Asked. The manager will answer here.")}`);
+  });
+}

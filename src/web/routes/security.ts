@@ -4,9 +4,12 @@
  * and the contractor workspace (/me) showing only the person's own work.
  */
 import type { FastifyReply } from "fastify";
+import { listDeliverables } from "../../db/deliverables.js";
+import { channelScope } from "../../auth/scope.js";
+import { portalAvailability, portalDeliverables } from "../pages/portal.js";
 import { legacyLoginEnabled, checkSecondFactor, confirmEnrolment, disableMfa, legacyRetirementBlockers, mfaState, regenerateRecovery, setLegacyLogin, startEnrolment } from "../../db/mfa.js";
 import { otpauthUrl } from "../../auth/totp.js";
-import { loadPolicies } from "../../db/people.js";
+import { addWindow, loadPolicies, removeWindow } from "../../db/people.js";
 import { editingDeadlines } from "../../production/policy.js";
 import type { FastifyInstance } from "fastify";
 import { CATEGORY_IDS, CHANNELS } from "../../catalog.js";
@@ -19,7 +22,7 @@ import { audit, listAudit } from "../../db/audit.js";
 import { pool } from "../../db/pool.js";
 import { OWNER_ONLY, PERMISSIONS, roleOf, type Permission } from "../../auth/permissions.js";
 import { usDate, dateIn, renderIn, ORG_TZ, TEAM_TZ } from "../../parse/derive.js";
-import { baseUrlOf, formId, formText } from "../http.js";
+import { baseUrlOf, formId, formText, safeDate } from "../http.js";
 import { esc } from "../html.js";
 import { layout, pageHeader } from "../page.js";
 import { renderInvite, renderReset, renderSecurity } from "../pages/security.js";
@@ -281,6 +284,27 @@ export function registerSecurity(app: FastifyInstance): void {
     return reply.redirect(back(`${a.displayName} has ${perm} for ${days} day${days === 1 ? "" : "s"}.`));
   });
 
+  // Your own time away: dates only, no reasons (availability_windows, person = you).
+  app.post<{ Body: { from?: string; to?: string; tentative?: string } }>("/me/availability", async (request, reply) => {
+    const p = request.principal!;
+    const from = safeDate(request.body?.from);
+    let to = safeDate(request.body?.to) ?? from;
+    if (!p.personId || !from || !to || !hasDatabase) return reply.redirect("/me#availability");
+    if (to < from) to = from;
+    if (Date.parse(to) - Date.parse(from) > 366 * 86_400_000) return reply.redirect("/me#availability");
+    await addWindow({ personId: p.personId, kind: "time_off", startsOn: from, endsOn: to, confidence: request.body?.tentative === "1" ? "tentative" : "confirmed" });
+    return reply.redirect("/me#availability");
+  });
+  app.post<{ Params: { id: string } }>("/me/availability/:id/remove", async (request, reply) => {
+    const p = request.principal!;
+    const id = formId(request.params.id);
+    if (id && p.personId && hasDatabase) {
+      const own = await pool.query("SELECT 1 FROM availability_windows WHERE id = $1 AND person_id = $2 AND source = 'manual'", [id, p.personId]);
+      if (own.rows.length) await removeWindow(id);
+    }
+    return reply.redirect("/me#availability");
+  });
+
   app.get("/me", async (request, reply) => {
     const p = request.principal!;
     const today = dateIn(ORG_TZ);
@@ -306,11 +330,18 @@ export function registerSecurity(app: FastifyInstance): void {
         for (const x of rows) if (x.kind === "editing" && x.air) x.due = editingDeadlines(policies, x.air, { channel: x.channel })[0]?.at ?? null;
       }
     }
+    const [mineDeliverables, away] = hasDatabase && p.personId
+      ? await Promise.all([
+          listDeliverables(channelScope(p), { personId: p.personId }),
+          pool.query("SELECT id, kind, to_char(starts_on, 'YYYY-MM-DD') AS s, to_char(ends_on, 'YYYY-MM-DD') AS e, confidence FROM availability_windows WHERE person_id = $1 AND ends_on >= $2::date AND kind IN ('time_off', 'unavailable') ORDER BY starts_on", [p.personId, today]).then((r) => r.rows.map((w) => ({ id: Number(w.id), kind: String(w.kind), startsOn: String(w.s), endsOn: String(w.e), confidence: String(w.confidence) }))),
+        ])
+      : [[], []];
     const s = p.permissions.has("production.view") ? await shell("me") : null;
     return reply.type("text/html").send(layout("My assignments", s, `${pageHeader("My assignments", `<a class="clear secondary" href="/account">Account</a>`)}
       <section class="panel"><h2>Your work <span class="n">${rows.length}</span></h2>
       <p class="hint">Only what's assigned to you. ${p.personId ? "" : "Your account isn't linked to a person on the team yet, so nothing can be shown: ask the owner."}</p>
       ${rows.length ? `<div class="tablewrap"><table class="tbl"><thead><tr><th>Video</th><th>Channel</th><th>Work</th><th>Due</th><th>Airs</th></tr></thead><tbody>${rows.map((r) => `<tr><td>${esc(r.title ?? "Untitled")}</td><td>${esc(r.channel ?? "")}</td><td>${r.kind === "editing" ? "Edit · first cut" : `Voiceover · ${esc(r.state)}`}</td><td>${r.due ? `${esc(renderIn(r.due, ORG_TZ, "ET"))}<br><span class="sub">${esc(renderIn(r.due, TEAM_TZ, "IST"))}</span>` : "—"}</td><td>${r.air ? esc(usDate(r.air)) : "—"}</td></tr>`).join("")}</tbody></table></div>` : `<div class="empty">Nothing assigned to you right now.</div>`}
-      </section>`));
+      </section>
+      ${p.personId ? portalDeliverables(mineDeliverables) + portalAvailability(away) : ""}`));
   });
 }

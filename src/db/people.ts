@@ -168,13 +168,13 @@ export async function shortsReserveFacts(): Promise<{ rows: Array<{ channel: str
   return { rows: items.rows.map((r) => ({ channel: String(r.channel), state: String(r.state), n: Number(r.n) })), posted28: new Map(posted.rows.map((r) => [String(r.channel), Number(r.n)])) };
 }
 
-export async function listShorts(channel: string | null, limit = 200): Promise<Array<{ id: number; channel: string; title: string; state: string; slotDate: string | null; updatedAt: Date }>> {
+export async function listShorts(channel: string | null, limit = 200): Promise<Array<{ id: number; channel: string; title: string; state: string; slotDate: string | null; updatedAt: Date; batchId: number | null }>> {
   const { rows } = await pool.query(
-    `SELECT id, channel, title, state, to_char(slot_date, 'YYYY-MM-DD') AS slot, updated_at FROM short_items
+    `SELECT id, channel, title, state, to_char(slot_date, 'YYYY-MM-DD') AS slot, updated_at, batch_id FROM short_items
       WHERE ($1::text IS NULL OR channel = $1) AND state NOT IN ('posted', 'unsuitable') ORDER BY channel, updated_at DESC LIMIT $2`,
     [channel, limit],
   );
-  return rows.map((r) => ({ id: Number(r.id), channel: String(r.channel), title: String(r.title), state: String(r.state), slotDate: r.slot ?? null, updatedAt: r.updated_at }));
+  return rows.map((r) => ({ id: Number(r.id), channel: String(r.channel), title: String(r.title), state: String(r.state), slotDate: r.slot ?? null, updatedAt: r.updated_at, batchId: r.batch_id === null ? null : Number(r.batch_id) }));
 }
 
 export async function addShort(s: { channel: string; title: string; state: string }): Promise<number> {

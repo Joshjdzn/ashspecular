@@ -1,10 +1,10 @@
 /** Production Control (pages/productioncontrol.ts) and each video's stages. */
 import type { FastifyInstance } from "fastify";
 import { hasDatabase } from "../../config.js";
-import { loadLifecycle, loadOne, scriptReview, setMilestone, setScriptReviewStage } from "../../db/lifecycle.js";
+import { loadLifecycle, setMilestone, setScriptReviewStage } from "../../db/lifecycle.js";
 import { ORG_TZ, dateIn, instantIn, shiftDate } from "../../parse/derive.js";
 import { formId, formText, safeDate } from "../http.js";
-import { renderControl, renderVideoStages, type ControlFilters, type ControlView } from "../pages/productioncontrol.js";
+import { renderControl, type ControlFilters, type ControlView } from "../pages/productioncontrol.js";
 import { productionView } from "../productiondata.js";
 import { shell } from "../shell.js";
 import { BOARD_COLUMNS } from "../lifecycle.js";
@@ -31,13 +31,7 @@ export function registerProductionControl(app: FastifyInstance): void {
     return reply.type("text/html").send(renderControl(await shell("control"), list, { ...f, only: request.principal?.channels ?? null }, channels));
   });
 
-  app.get<{ Params: { id: string }; Querystring: { saved?: string } }>("/production/video/:id", async (request, reply) => {
-    const id = formId(request.params.id);
-    const r = id && hasDatabase ? await loadOne(id) : null;
-    if (!r || (request.principal?.channels && !request.principal.channels.includes(r.channel ?? ""))) return reply.code(404).type("text/html").send((await import("../page.js")).renderError(404));
-    return reply.type("text/html").send(renderVideoStages(await shell("control"), r, await scriptReview(r.id), formText(request.query.saved).slice(0, 120)));
-  });
-
+  // The video's page itself is in routes/deliverables.ts (it shows the video's deliverables too).
   app.post<{ Params: { id: string }; Body: { milestone?: string; state?: string; assignee?: string; due?: string; note?: string } }>("/production/video/:id/stage", async (request, reply) => {
     const id = formId(request.params.id);
     const b = request.body ?? {};

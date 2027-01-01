@@ -836,6 +836,32 @@ open quickly however many videos there are.
 - **Calendar feed link.** Settings → Signed in → *Make a new calendar feed link*
   stops the old link; subscribe again from the Calendar page.
 
+## Deliverables, reviews and the contractor's side (Sprint 02)
+
+- **A deliverable** is one piece of work one person owes: a script, a VO, an
+  illustration, a first cut, a revision, a thumbnail, the final, a Short. Add
+  one from a video's page (Production Control → a video → *Add a deliverable*),
+  with who and when (New York time; the person also sees India time).
+- **The board** (`/production/deliverables`) has a column per state: To do,
+  Waiting for review, Changes asked, Approved. Drag a card to move it, or use its
+  Move menu (works with a keyboard and on a phone). It won't approve something
+  nobody handed in. **Timeline** shows each deliverable from when it was set to
+  its deadline.
+- **Reviewing**: open a card waiting for review, tick the checklist that fits
+  (Stories script, Bits, Reading Short, Final QA) and Approve or Ask for changes.
+  Asking for changes needs feedback; unticked items are added to it. Every
+  version is kept. Nothing here changes anyone's pay or standing.
+- **Bits** are about 110 words and 13–15 panels, and the artwork is hand-made:
+  no AI imagery, per company policy. The Bits checklist says so.
+- **Contractors** see only their own deliverables on My assignments: they hand in
+  a link (https only) and a note, read your feedback, hand in again, and ask for
+  more time. The deadline moves only when a manager agrees. They can add their
+  own time away (dates only, no reason needed).
+- **Shorts batches** (Shorts reserve → Batches): plan a run, say 20 Bits due at
+  the end of the month, then put each Short in it. The bar shows how many are
+  ready or posted against the target. A Short can only join its own channel's batch.
+- Limited managers see and change these only for their channels.
+
 ## Finance — where money comes from, where it goes, and whether each channel pays
 
 **Finance** in the sidebar is its own section with its own tabs: Overview,

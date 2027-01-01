@@ -3245,4 +3245,33 @@ ul.plain { list-style: none; padding: 0; margin: 8px 0; display: flex; flex-dire
 }
 /* Team & workload: columns a phone can do without */
 @media (max-width: 760px) { .hide-phone { display: none; } }
+/* Deliverables (Sprint 02): board cards, drag targets, timeline, versions, batches */
+.pill.bad { background: rgba(242,104,94,.16); color: #F7A49D; }
+.dcard { cursor: grab; }
+.dcard.dragging { opacity: .45; }
+.dcard .t { display: block; color: var(--ink); text-decoration: none; }
+.dcard .dmove { margin-top: 6px; display: flex; gap: 6px; align-items: center; }
+.dcard .dmove select { font-size: 12px; max-width: 100%; }
+.kcol.over { outline: 2px dashed var(--accent, #8ab4ff); outline-offset: -4px; }
+.kempty { margin: 4px 6px; }
+.warnflash { border-left: 3px solid #EE9A55; }
+.facts { display: grid; grid-template-columns: repeat(auto-fill, minmax(180px, 1fr)); gap: 10px 18px; margin: 0; }
+.facts dt { font-size: 11px; letter-spacing: .1em; text-transform: uppercase; color: var(--ink3); }
+.facts dd { margin: 2px 0 0; }
+.versions li, .dlist li, .batches li { padding: 8px 0; border-bottom: 1px solid var(--line); }
+.panel blockquote { margin: 6px 0; padding: 8px 12px; border-left: 3px solid var(--line); background: var(--sunk); border-radius: 8px; white-space: pre-wrap; }
+.gantt { display: grid; gap: 4px; }
+.gantt .grow { display: grid; grid-template-columns: minmax(140px, 220px) 1fr; gap: 8px; align-items: center; min-width: 760px; }
+.gantt .glabel { font-size: 13px; line-height: 1.25; }
+.gantt .glabel .sub { display: block; }
+.gantt .gdays { display: grid; grid-template-columns: repeat(var(--n), minmax(18px, 1fr)); font-size: 10px; color: var(--ink3); }
+.gantt .ghead .gdays span { text-align: center; }
+.gantt .ghead .gdays span.today { color: var(--ink); font-weight: 700; }
+.gantt .gbar { background: var(--ch, var(--line)); color: #111; border-radius: 6px; padding: 3px 6px; font-size: 11px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; opacity: .85; }
+.gantt .gbar.s-approved { opacity: .45; }
+.gantt .gbar.late { box-shadow: inset 0 0 0 2px #F2685E; }
+.meter { height: 6px; background: var(--sunk); border-radius: 999px; overflow: hidden; margin: 6px 0 2px; max-width: 360px; }
+.meter span { display: block; height: 100%; background: #6FCF97; }
+fieldset { border: 1px solid var(--line); border-radius: 12px; padding: 8px 12px; margin: 0 0 10px; }
+fieldset legend { font-size: 12px; color: var(--ink3); padding: 0 4px; }
 `;

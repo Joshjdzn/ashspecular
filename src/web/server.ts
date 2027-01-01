@@ -71,6 +71,7 @@ import { registerSecurity } from "./routes/security.js";
 import { registerExecutive } from "./routes/executive.js";
 import { registerOperations } from "./routes/operations.js";
 import { registerProductionControl } from "./routes/productioncontrol.js";
+import { registerDeliverables } from "./routes/deliverables.js";
 import { registerEcosystem } from "./routes/ecosystem.js";
 import { registerPeople } from "./routes/people.js";
 import { MANIFEST, icon } from "./icons.js";
@@ -372,6 +373,7 @@ export async function buildApp(opts: { everyRoute?: boolean; onRoute?: (method: 
     registerExecutive(app);
     registerOperations(app);
     registerProductionControl(app);
+    registerDeliverables(app);
     registerEcosystem(app);
     registerPeople(app);
   }

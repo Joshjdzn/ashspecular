@@ -31,7 +31,10 @@ src/
   process.ts          guardProcess (a stray rejection is logged, not fatal) and graceful shutdown: onShutdown(name, fn, order) on SIGTERM/SIGINT
   context.ts          AsyncLocalStorage: who is acting (person, job, command, integration), the signed-in principal, a correlation id
   auth/permissions.ts permissions, role presets, ROUTE_RULES (route → permission, deny by default), OWNER_ONLY, homeFor
+  auth/scope.ts       channel/department scope (deny by default): SCOPED_ROUTES, entity channel checks, scopeClause for queries
+  auth/totp.ts        RFC 6238 one-time codes and recovery codes (no library); db/mfa.ts holds the sign-in side
   production/policy.ts production policies: scoped, dated deliverable deadlines (resolvePolicy, editingDeadlines), DST checks
+  production/deliverables.ts deliverable rules (pure): who may move what, Bits format check, review checklists, timeline bars, batch progress
   ecosystem/          the Ecosystem Bridge (foundation only, off): contracts.ts (provisional protocol, scopes, zod schemas,
                       forbidden private fields), bridge.ts (connections, HMAC signing, inbound checks, exports)
   ops/inventory.ts    the preservation inventory: row counts and fingerprints compared before/after a restore or release
@@ -44,6 +47,8 @@ src/
     audit.ts          the append-only audit trail (audit(), redact()); crypto.ts sealed values (v2 keys, rotation)
     accounts.ts       accounts, sessions (hashed), invitations, resets, lockout; people.ts team, availability, policies, Shorts
     publications.ts   publication matches and their review queue; lifecycle.ts milestones; finvoid.ts finance voiding
+    deliverables.ts   deliverables, versions, reviews, extension requests, review templates, Shorts batches (every list takes a scope)
+    mfa.ts            two-step sign-in, recovery codes, temporary grants, the shared password's retirement switch
     migrations/       NNN_name.sql, applied in order, each in a transaction unless marked `-- migrate: no-transaction`
   jobs/               background work, every job through jobs/runner.ts (leases, heartbeat, timeouts, pause, history): schedule (batches, digest, nudge), hourly (YouTube + posting check),
                       ideas, competitors, storyideas, youtube, avatars, breakouts, postcheck,
@@ -76,6 +81,8 @@ src/
     production.ts     the production plan: each empty upload's latest safe and recommended assign-by days, videos at risk, the ranking, the coverage timeline's cells (pure)
     titlecheck.ts     the title check: each title read for who's in it and what happens between them (premise, roles), scored 0–100 with a reason (pure; names from stories/lore.ts)
     productiondata.ts gathers what the plan needs (schedule, prep days, narration, margin) — one call for the dashboard, /production and My Day's Focus
+    routes/deliverables.ts + pages/deliverables.ts   the Deliverables board (kanban with drag and drop, timeline), each deliverable's review, a video's deliverables
+    pages/portal.ts   the contractor's side: their deliverables, handing in versions, asking for more time, time away (routes in deliverables.ts and security.ts /me)
     finance/ bitsfeed/ competitors/   larger areas with their own routes.ts + pages.ts
     stories/          Story Lab's lore, dice, blueprints, idea scoring
   competitors/ finance/ ideas/ revisions/ tasks/ compilations/   each area's pure logic

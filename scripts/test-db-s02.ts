@@ -12,6 +12,7 @@ export async function s02DbTests(ctx: Ctx): Promise<void> {
   await bridgeSync(ctx);
   await strongSignIn(ctx);
   await securityReview(ctx);
+  await productionOs(ctx);
 }
 
 const PUBLIC_GET = ["/login", "/healthz", "/readyz", "/calendar.ics", "/manifest.webmanifest", "/icon-192.png", "/icon-512.png", "/apple-touch-icon.png", "/invite/:token", "/reset/:token", "/login/mfa"];
@@ -38,6 +39,7 @@ async function authorizationMatrix({ t, pool, app, routes, fill, today, shiftDat
   )).rows[0].id);
   const mine = await rec("Specular Anime", "Matrix Mine");
   const theirs = await rec("Specular Manga", "Matrix Theirs");
+  const deliverableMine = Number((await pool.query("INSERT INTO deliverables (record_id, channel, kind) VALUES ($1, 'Specular Anime', 'first_cut') RETURNING id", [mine])).rows[0].id);
   const shortTheirs = Number((await pool.query("INSERT INTO short_items (channel, title, state) VALUES ('Specular Gaming Bits', 'Matrix Short', 'ready') RETURNING id")).rows[0].id);
 
   const roles = ["administrator", "department_manager", "production_manager", "finance_manager", "editor", "narrator", "viewer"];
@@ -62,7 +64,7 @@ async function authorizationMatrix({ t, pool, app, routes, fill, today, shiftDat
   const wrong: string[] = [];
   const matrix: string[] = [`| Route | ${cast.map((c) => c.label).join(" | ")} |`, `|---|${cast.map(() => ":-:").join("|")}|`];
   for (const u of paths) {
-    const url = fill(u).replace(/\/1(\/|$)/, (m) => (u.includes("/production/video/") || u.startsWith("/r/") ? m.replace("1", String(mine)) : m));
+    const url = fill(u).replace(/\/1(\/|$)/, (m) => (u.includes("/production/video/") || u.startsWith("/r/") ? m.replace("1", String(mine)) : u.includes("/deliverables/") ? m.replace("1", String(deliverableMine)) : m));
     const cells: string[] = [];
     for (const c of cast) {
       const res = await app.inject({ method: "GET", url, headers: { cookie: c.cookie } });
@@ -432,4 +434,88 @@ async function securityReview({ t, app }: Ctx): Promise<void> {
   t("only Settings managers can replace it", (await app.inject({ method: "POST", url: "/settings/calendar-feed/rotate", headers: { cookie: vc } })).statusCode, 403);
   const page = await app.inject({ method: "GET", url: "/finance", headers: { cookie } });
   t("the board's own pages may use the microphone (finance voice notes); other sites' frames may not", String(page.headers["permissions-policy"]).includes("microphone=(self)"), true);
+}
+
+/**
+ * Sprint 02 §11/§13/§16: a manager sets a deliverable on a video, the
+ * contractor hands in a version, gets feedback, hands in again, asks for more
+ * time; the manager approves. Nobody else can see or touch it.
+ */
+async function productionOs({ t, pool, app, today, shiftDate }: Ctx): Promise<void> {
+  const acc = await import("../src/db/accounts.js");
+  const form = { "content-type": "application/x-www-form-urlencoded" };
+  const post = (url: string, body: Record<string, string | string[]>, cookie: string) => {
+    const p = new URLSearchParams();
+    for (const [k, v] of Object.entries(body)) for (const x of Array.isArray(v) ? v : [v]) p.append(k, x);
+    return app.inject({ method: "POST", url, headers: { ...form, cookie }, payload: p.toString() });
+  };
+  const get = (url: string, cookie: string) => app.inject({ method: "GET", url, headers: { cookie } });
+  const rec = Number((await pool.query("INSERT INTO records (kind, category, channel, title, air_date, status, parsed_by, confidence, source_message_id, raw_content) VALUES ('assignment', 'stories', 'Specular Anime', 'OS Video', $1::date, 'open', 'test', 1, 'os-video', '') RETURNING id", [shiftDate(today, 10)])).rows[0].id);
+  const other = Number((await pool.query("INSERT INTO records (kind, category, channel, title, air_date, status, parsed_by, confidence, source_message_id, raw_content) VALUES ('assignment', 'stories', 'Specular Manga', 'OS Other', $1::date, 'open', 'test', 1, 'os-other', '') RETURNING id", [shiftDate(today, 10)])).rows[0].id);
+  const person = Number((await pool.query("INSERT INTO people (display_name, roles) VALUES ('Synthetic Editor', ARRAY['editor']) RETURNING id")).rows[0].id);
+  const stranger = Number((await pool.query("INSERT INTO people (display_name, roles) VALUES ('Synthetic Stranger', ARRAY['editor']) RETURNING id")).rows[0].id);
+  const mkAcct = async (email: string, role: string, personId: number | null, channels: string[] | null = null) => {
+    const { rows } = await pool.query("INSERT INTO accounts (email, display_name, role, status, person_id, channels) VALUES ($1, $1, $2, 'active', $3, $4) RETURNING id", [email, role, personId, channels]);
+    return `${acc.SESSION_COOKIE}=${await acc.createSession(Number(rows[0].id))}`;
+  };
+  const owner = await acc.ensureOwner();
+  const boss = `${acc.SESSION_COOKIE}=${await acc.createSession(owner.id)}`;
+  const editor = await mkAcct("editor@os.example.com", "editor", person);
+  const nosy = await mkAcct("nosy@os.example.com", "editor", stranger);
+  const manga = await mkAcct("manga@os.example.com", "production_manager", null, ["Specular Manga"]);
+
+  const added = await post(`/production/video/${rec}/deliverable`, { kind: "first_cut", person: String(person), due: shiftDate(today, 5), time: "18:00", title: "First cut" }, boss);
+  const id = Number((await pool.query("SELECT id FROM deliverables WHERE record_id = $1", [rec])).rows[0]?.id ?? 0);
+  const page = await get(`/production/video/${rec}`, boss);
+  t("a manager adds a deliverable on a video's page, and it's listed there", [added.statusCode, id > 0, page.body.includes(`/production/deliverables/${id}`)], [302, true, true]);
+  const board = await get("/production/deliverables", boss);
+  const timeline = await get("/production/deliverables?view=timeline", boss);
+  t("the board shows it in To do, with a Move menu for keyboards; the timeline shows its bar", [board.statusCode, board.body.includes('data-state="open"') && board.body.includes(`data-id="${id}"`), board.body.includes(`aria-label="Move First cut to"`), timeline.statusCode, timeline.body.includes("gbar")], [200, true, true, 200, true]);
+  const early = await post(`/production/deliverables/${id}/move`, { to: "approved" }, boss);
+  t("the board won't approve what was never handed in", [early.statusCode, (await pool.query("SELECT state FROM deliverables WHERE id = $1", [id])).rows[0].state], [302, "open"]);
+
+  // The contractor's side.
+  const me = await get("/me", editor);
+  const mine = await get(`/me/deliverables/${id}`, editor);
+  const theirs = await get(`/me/deliverables/${id}`, nosy);
+  t("the editor sees it on My assignments; another contractor gets 404", [me.body.includes(`/me/deliverables/${id}`), mine.statusCode, theirs.statusCode, (await post(`/me/deliverables/${id}/submit`, { link: "https://frame.io/x" }, nosy)).statusCode], [true, 200, 404, 404]);
+  const bad = await post(`/me/deliverables/${id}/submit`, { link: "javascript:alert(1)" }, editor);
+  t("a link that isn't http(s) is refused", [bad.statusCode, Number((await pool.query("SELECT count(*)::int AS n FROM deliverable_versions WHERE deliverable_id = $1", [id])).rows[0].n)], [302, 0]);
+  await post(`/me/deliverables/${id}/submit`, { link: "https://frame.io/v1", note: "First pass" }, editor);
+  const twice = await post(`/me/deliverables/${id}/submit`, { link: "https://frame.io/v1b" }, editor);
+  t("handing in makes version 1 and waits for review; a second hand-in waits", [(await pool.query("SELECT state FROM deliverables WHERE id = $1", [id])).rows[0].state, decodeURIComponent(String(twice.headers.location)).includes("already waiting")], ["submitted", true]);
+  const changesNoWords = await post(`/production/deliverables/${id}/review`, { decision: "changes" }, boss);
+  t("asking for changes needs feedback", decodeURIComponent(String(changesNoWords.headers.location)).includes("Say what needs to change"), true);
+  await post(`/production/deliverables/${id}/review`, { decision: "changes", feedback: "Tighten the intro.", template: "qa-final", tick: ["qa-final:0", "qa-final:1"] }, boss);
+  const fb = (await pool.query("SELECT review, feedback, checklist FROM deliverable_versions WHERE deliverable_id = $1 AND version = 1", [id])).rows[0];
+  t("feedback is kept on the version, with the checklist and the unticked items", [fb.review, String(fb.feedback).startsWith("Tighten the intro."), String(fb.feedback).includes("Music and assets licensed"), Array.isArray(fb.checklist) && fb.checklist[0].passed === false], ["changes", true, true, true]);
+  const seen = await get(`/me/deliverables/${id}`, editor);
+  t("the editor sees the feedback and can hand in again", [seen.body.includes("Tighten the intro."), seen.body.includes("Hand in a new version")], [true, true]);
+  await post(`/me/deliverables/${id}/submit`, { link: "https://frame.io/v2" }, editor);
+  const asked = await post(`/me/deliverables/${id}/extension`, { date: shiftDate(today, 8), time: "12:00", reason: "Render farm queue" }, editor);
+  const again = await post(`/me/deliverables/${id}/extension`, { date: shiftDate(today, 9) }, editor);
+  t("the editor asks for more time once; a second request waits for the answer", [asked.statusCode, decodeURIComponent(String(again.headers.location)).includes("already asked"), Number((await pool.query("SELECT count(*)::int AS n FROM deliverable_extensions WHERE deliverable_id = $1", [id])).rows[0].n)], [302, true, 1]);
+  const ext = Number((await pool.query("SELECT id FROM deliverable_extensions WHERE deliverable_id = $1", [id])).rows[0].id);
+  t("a manager of another channel can't see or answer it", [(await get(`/production/deliverables/${id}`, manga)).statusCode, (await post(`/production/deliverables/extensions/${ext}/decide`, { approve: "1" }, manga)).statusCode, (await post(`/production/deliverables/${id}/review`, { decision: "approved" }, manga)).statusCode], [403, 403, 403]);
+  const before = (await pool.query("SELECT due_at FROM deliverables WHERE id = $1", [id])).rows[0].due_at as Date;
+  await post(`/production/deliverables/extensions/${ext}/decide`, { approve: "1" }, boss);
+  const after = (await pool.query("SELECT due_at FROM deliverables WHERE id = $1", [id])).rows[0].due_at as Date;
+  t("approving the extension moves the deadline (and keeps the old one on record)", [after.getTime() > before.getTime(), (await pool.query("SELECT previous_due FROM deliverable_extensions WHERE id = $1", [ext])).rows[0].previous_due?.getTime() === before.getTime()], [true, true]);
+  await post(`/production/deliverables/${id}/review`, { decision: "approved", feedback: "Great." }, boss);
+  const done = await post(`/me/deliverables/${id}/submit`, { link: "https://frame.io/v3" }, editor);
+  t("approved; the editor can't hand in over an approved version", [(await pool.query("SELECT state FROM deliverables WHERE id = $1", [id])).rows[0].state, decodeURIComponent(String(done.headers.location)).includes("can't take a new version"), Number((await pool.query("SELECT count(*)::int AS n FROM deliverable_versions WHERE deliverable_id = $1", [id])).rows[0].n)], ["approved", true, 2]);
+  t("every step is in the audit history", Number((await pool.query("SELECT count(*)::int AS n FROM audit_events WHERE entity_type = 'deliverable' AND entity_id = $1", [String(id)])).rows[0].n) >= 7, true);
+  // Channel scope: the Manga manager can't add deliverables to an Anime video, but can to their own.
+  t("a limited manager adds deliverables only on their channels", [(await post(`/production/video/${rec}/deliverable`, { kind: "thumbnail" }, manga)).statusCode, (await post(`/production/video/${other}/deliverable`, { kind: "thumbnail" }, manga)).statusCode, (await get("/production/deliverables", manga)).body.includes("OS Video")], [403, 302, false]);
+
+  // Shorts batches.
+  await post("/production/shorts/batches", { channel: "Specular Gaming Bits", format: "bits", title: "Feb Bits", target: "4", due: shiftDate(today, 20) }, boss);
+  const batch = Number((await pool.query("SELECT id FROM short_batches WHERE title = 'Feb Bits'")).rows[0].id);
+  const s1 = Number((await pool.query("INSERT INTO short_items (channel, title, state) VALUES ('Specular Gaming Bits', 'Bit one', 'ready') RETURNING id")).rows[0].id);
+  const wrongCh = Number((await pool.query("INSERT INTO short_items (channel, title, state) VALUES ('Specular Anime', 'Wrong', 'ready') RETURNING id")).rows[0].id);
+  await post(`/production/shorts/${s1}/batch`, { batch: String(batch) }, boss);
+  const refused = await post(`/production/shorts/${wrongCh}/batch`, { batch: String(batch) }, boss);
+  const shorts = await get("/production/shorts", boss);
+  t("a Short joins a batch of its own channel only; the page shows progress", [(await pool.query("SELECT batch_id FROM short_items WHERE id = $1", [s1])).rows[0].batch_id === String(batch) || Number((await pool.query("SELECT batch_id FROM short_items WHERE id = $1", [s1])).rows[0].batch_id) === batch, decodeURIComponent(String(refused.headers.location)).includes("own channel"), shorts.body.includes("1 of 4 made")], [true, true, true]);
+  t("a manager of other channels can't plan or change batches there", [(await post("/production/shorts/batches", { channel: "Specular Gaming Bits", format: "bits", target: "3" }, manga)).statusCode, (await post(`/production/shorts/batches/${batch}/state`, { state: "done" }, manga)).statusCode], [403, 403]);
 }

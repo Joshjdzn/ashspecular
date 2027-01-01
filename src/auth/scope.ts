@@ -45,7 +45,7 @@ export function expandScope(channels: string[] | null, departments: string[] | n
   return [...out];
 }
 
-type Entity = "record" | "short" | "publication";
+type Entity = "record" | "short" | "publication" | "deliverable" | "extension" | "batch";
 interface ScopedRoute {
   test: RegExp;
   methods: Array<"GET" | "POST">;
@@ -56,7 +56,13 @@ interface ScopedRoute {
 /** The routes a channel-limited account may use. Each filters its own lists by scope. */
 export const SCOPED_ROUTES: ScopedRoute[] = [
   { test: /^\/(me|account|logout|whats-new)(\/|$)/, methods: ["GET", "POST"] },
-  { test: /^\/me\/deliverables\/(\d+)(\/|$)/, methods: ["GET", "POST"] },
+  { test: /^\/me\/deliverables\/(\d+)(\/|$)/, methods: ["GET", "POST"], entity: "deliverable" },
+  { test: /^\/production\/deliverables$/, methods: ["GET"] },
+  { test: /^\/production\/deliverables\/(\d+)(\/(move|review))?$/, methods: ["GET", "POST"], entity: "deliverable" },
+  { test: /^\/production\/deliverables\/extensions\/(\d+)\/decide$/, methods: ["POST"], entity: "extension" },
+  { test: /^\/production\/shorts\/batches$/, methods: ["POST"] },
+  { test: /^\/production\/shorts\/batches\/(\d+)\/state$/, methods: ["POST"], entity: "batch" },
+  { test: /^\/production\/shorts\/(\d+)\/batch$/, methods: ["POST"], entity: "short" },
   { test: /^\/production\/control$/, methods: ["GET"] },
   { test: /^\/production\/video\/(\d+)(\/(stage|review|deliverable))?$/, methods: ["GET", "POST"], entity: "record" },
   { test: /^\/production\/shorts$/, methods: ["GET", "POST"] },
@@ -78,6 +84,9 @@ const ENTITY_SQL: Record<Entity, string> = {
   record: "SELECT channel FROM records WHERE id = $1",
   short: "SELECT channel FROM short_items WHERE id = $1",
   publication: "SELECT r.channel FROM publication_matches m JOIN records r ON r.id = m.record_id WHERE m.id = $1",
+  deliverable: "SELECT channel FROM deliverables WHERE id = $1",
+  extension: "SELECT d.channel FROM deliverable_extensions x JOIN deliverables d ON d.id = x.deliverable_id WHERE x.id = $1",
+  batch: "SELECT channel FROM short_batches WHERE id = $1",
 };
 
 /**

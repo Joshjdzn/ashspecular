@@ -27,6 +27,10 @@ export const RELEASES: Release[] = [
       { text: "Temporary access: lend someone a permission for 1 to 30 days; it ends by itself.", href: "/settings/security" },
       { text: "Limited managers see only their channels or departments everywhere: pages, exports, records and Undo. An account with no channels sees none.", href: "/settings/security" },
       { text: "Make a new calendar feed link if the old one was shared too widely. Finance voice notes can use the microphone again.", href: "/settings#signout" },
+      { text: "Deliverables: set what each person owes for a video (script, VO, first cut, thumbnail…), with a deadline. Drag cards across the board or use each card's Move menu; a timeline shows deadlines.", href: "/production/deliverables" },
+      { text: "Reviews keep every version: approve, or ask for changes with feedback and a checklist (Stories script, Bits, Reading, Final QA).", href: "/production/deliverables" },
+      { text: "Contractors hand in their work on My assignments, see your feedback, ask for more time, and add their time away.", href: "/me" },
+      { text: "Shorts batches: plan a run of Shorts for a channel and see how much of it is made.", href: "/production/shorts#batches" },
     ],
   },
   {

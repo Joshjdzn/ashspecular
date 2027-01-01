@@ -204,6 +204,7 @@ export const NAV: Array<{ id: string; label: string; items: NavItem[] }> = [
   ] },
   { id: "production", label: "Production", items: [
     { key: "control", label: "Production Control", href: "/production/control", perm: "production.view" },
+    { key: "deliverables", label: "Deliverables", href: "/production/deliverables", perm: "production.view" },
     { key: "calendar", label: "Calendar", href: "/calendar", perm: "production.view", badge: (s) => `${s.gaps?.length ? `<span class="gapbadge" title="${s.gaps.length} expected upload${s.gaps.length === 1 ? "" : "s"} in the next 8 days with nothing assigned">${s.gaps.length}</span>` : ""}${count(s.nav.calendar)}` },
     { key: "queue", label: "Queue", href: "/queue", perm: "production.view", badge: (s) => count(s.nav.queue) },
     { key: "vo", label: "VO Queue", href: "/vo", perm: "production.view", badge: (s) => count(s.nav.vo ?? null) },

@@ -6,6 +6,8 @@
 import { POLICY_DEFS, type Deadline, type PolicyRow } from "../../production/policy.js";
 import { usDate } from "../../parse/derive.js";
 import { esc } from "../html.js";
+import type { ShortBatch } from "../../db/deliverables.js";
+import { batchProgress } from "../../production/deliverables.js";
 import { layout, pageHeader, type Shell } from "../page.js";
 import type { Conflict, Load, Window } from "../people.js";
 import { SHORT_LABEL, SHORT_STATES, type ReserveRow } from "../shorts.js";
@@ -60,10 +62,13 @@ export function renderPeople(s: Shell, v: PeopleView): string {
     </section>`);
 }
 
+const FORMAT_LABEL: Record<string, string> = { reading: "Reading", bits: "Bits", gaming: "Gaming", other: "Other" };
+
 export interface ShortsView {
   reserve: ReserveRow[];
-  items: Array<{ id: number; channel: string; title: string; state: string; slotDate: string | null }>;
+  items: Array<{ id: number; channel: string; title: string; state: string; slotDate: string | null; batchId?: number | null }>;
   channels: string[];
+  batches?: ShortBatch[];
   warnDays: number;
   channel: string | null;
   msg?: string;
@@ -76,14 +81,35 @@ export function renderShorts(s: Shell, v: ShortsView): string {
       <td><b>${r.ready}</b></td><td class="hide-phone">${r.inProgress || "—"}</td><td class="hide-phone">${r.perDay ?? "—"}</td>
       <td>${r.tone === "short" ? `<span class="pill late">⚠ ${r.daysCovered} day${r.daysCovered === 1 ? "" : "s"}</span>` : r.tone === "unknown" ? `<span class="pill soft">no posting history</span>` : `${r.daysCovered} days`}</td></tr>`).join("");
   const stateSelect = (id: number, cur: string) => `<form method="post" action="/production/shorts/${id}/state" class="inline"><label class="sr" for="st${id}">State</label><select id="st${id}" name="state" data-autosubmit>${SHORT_STATES.map((k) => `<option value="${k}"${k === cur ? " selected" : ""}>${esc(SHORT_LABEL[k])}</option>`).join("")}</select></form>`;
+  const batches = v.batches ?? [];
+  const batchSelect = (i: { id: number; channel: string; batchId?: number | null }) => {
+    const mine = batches.filter((b) => b.channel === i.channel && (b.state === "planned" || b.state === "active" || b.id === i.batchId));
+    if (!mine.length) return `<span class="sub">—</span>`;
+    return `<form method="post" action="/production/shorts/${i.id}/batch" class="inline"><label class="sr" for="bt${i.id}">Batch</label><select id="bt${i.id}" name="batch" data-autosubmit><option value="">None</option>${mine.map((b) => `<option value="${b.id}"${b.id === i.batchId ? " selected" : ""}>${esc(b.title || FORMAT_LABEL[b.format] || b.format)}</option>`).join("")}</select><noscript><button class="linkbtn">Set</button></noscript></form>`;
+  };
+  const batchPanel = `<section class="panel" aria-labelledby="bt-h" id="batches"><h2 id="bt-h">Batches <span class="n">${batches.length}</span></h2>
+    ${batches.length ? `<ul class="plain batches">${batches.map((b) => { const pr = batchProgress(b.target, b.states); return `<li><strong>${esc(b.title || FORMAT_LABEL[b.format] || b.format)}</strong> · ${esc(b.channel)} · ${esc(FORMAT_LABEL[b.format] ?? b.format)}${b.dueDate ? ` · due ${esc(usDate(b.dueDate))}` : ""}
+      <div class="meter" role="img" aria-label="${pr.made} of ${b.target} made"><span style="width:${pr.pct}%"></span></div>
+      <div class="sub">${pr.made} of ${b.target} made (${pr.ready} ready, ${pr.posted} posted)${pr.left ? ` · ${pr.left} to go` : " · target reached"}${b.states.length - pr.made > 0 ? ` · ${b.states.length - pr.made} in progress` : ""}</div>
+      <form method="post" action="/production/shorts/batches/${b.id}/state" class="inline"><label class="sr" for="bs${b.id}">Batch state</label><select id="bs${b.id}" name="state" data-autosubmit>${["planned", "active", "done", "cancelled"].map((st) => `<option${st === b.state ? " selected" : ""}>${st}</option>`).join("")}</select><noscript><button class="linkbtn">Set</button></noscript></form></li>`; }).join("")}</ul>` : `<p class="sub">No batches yet. A batch is a planned run of Shorts (say, 20 Bits for next month); put each Short in one to track the run.</p>`}
+    <details><summary class="linkbtn">Plan a batch</summary><form method="post" action="/production/shorts/batches" class="acctform">
+      <label>Channel <select name="channel" required>${v.channels.map((c) => `<option${c === v.channel ? " selected" : ""}>${esc(c)}</option>`).join("")}</select></label>
+      <label>Format <select name="format">${Object.entries(FORMAT_LABEL).map(([k, l]) => `<option value="${k}">${esc(l)}</option>`).join("")}</select></label>
+      <label>Name <input name="title" maxlength="120" placeholder="e.g. February Bits"></label>
+      <label>How many <input type="number" name="target" min="1" max="500" value="10" required></label>
+      <label>Due <input type="date" name="due"></label>
+      <button class="btn small">Plan batch</button></form>
+      <p class="hint">Bits are about 110 words and 13–15 hand-made panels: no AI imagery (company policy).</p></details>
+  </section>`;
   return layout("Shorts reserve", s, `${pageHeader("Shorts reserve", v.channel ? `<a class="clear secondary" href="/production/shorts">All channels</a>` : "")}
     ${flash(v.msg)}
     <p class="hint">Finished Shorts not yet given a slot, and how many days of posting they cover at each channel's pace over the last 28 days. Warns under ${v.warnDays} days (Settings → Production policies). Daily batch records and their counts stay as they are; individual Shorts are tracked here from now on, not invented for the past.</p>
     <section class="panel" aria-labelledby="rs-h"><h2 id="rs-h">Reserve</h2>
       ${rows ? `<div class="tablewrap"><table class="tbl"><thead><tr><th>Channel</th><th>Ready</th><th class="hide-phone">In progress</th><th class="hide-phone">Posted per day</th><th>Covers</th></tr></thead><tbody>${rows}</tbody></table></div>` : `<div class="empty">No Shorts tracked individually yet. Add them below as they're made.</div>`}
     </section>
+    ${batchPanel}
     <section class="panel" aria-labelledby="sl-h"><h2 id="sl-h">${v.channel ? esc(v.channel) : "Shorts in the works"}</h2>
-      ${v.items.length ? `<div class="tablewrap"><table class="tbl"><thead><tr><th>Short</th><th>Channel</th><th>State</th></tr></thead><tbody>${v.items.map((i) => `<tr><td>${esc(i.title || "Untitled")}</td><td>${esc(i.channel)}</td><td>${stateSelect(i.id, i.state)}</td></tr>`).join("")}</tbody></table></div>` : `<div class="empty">None in the works.</div>`}
+      ${v.items.length ? `<div class="tablewrap"><table class="tbl"><thead><tr><th>Short</th><th>Channel</th><th>State</th><th class="hide-phone">Batch</th></tr></thead><tbody>${v.items.map((i) => `<tr><td>${esc(i.title || "Untitled")}</td><td>${esc(i.channel)}</td><td>${stateSelect(i.id, i.state)}</td><td class="hide-phone">${batchSelect(i)}</td></tr>`).join("")}</tbody></table></div>` : `<div class="empty">None in the works.</div>`}
       <form method="post" action="/production/shorts" class="acctform">
         <label>Channel <select name="channel" required>${v.channels.map((c) => `<option${c === v.channel ? " selected" : ""}>${esc(c)}</option>`).join("")}</select></label>
         <label>Title <input name="title" maxlength="200" placeholder="Working title"></label>
