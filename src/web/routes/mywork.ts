@@ -71,6 +71,9 @@ async function toAssignNow(now: Date): Promise<{ slots: Slot[]; due: QueueItem[]
   return { slots, due, editors: v?.editors ?? [] };
 }
 
+/** Set while a recording session is on (a session cookie: it ends with the browser). */
+const REC_SESSION = "rec_session";
+
 export function registerMyWork(app: FastifyInstance): void {
   // ×: a daily batch, or a whole group of them (`id` a list), taken off the day (they go to Removed, where Restore puts them back).
   app.post<{ Body: { id?: string; back?: string } }>("/my-day/remove", async (request, reply) => {
@@ -240,9 +243,11 @@ export function registerMyWork(app: FastifyInstance): void {
     return reply.type("text/html").send(renderVoQueue(s, { now, queue: voQueue(work.items, now), running: work.timer }));
   });
 
-  // Recording mode: the first VO not skipped, timed from the moment it's shown.
-  // Opening it changes nothing: the page starts the VO's timer itself with a
-  // POST, so a reload, the back button or a browser's prefetch can't.
+  // Recording mode: the first VO not skipped. Opening it changes nothing. The
+  // owner starts a recording SESSION deliberately (POST /vo/record/session);
+  // within a session each VO's timer starts as soon as it's shown (by a POST
+  // from the page), so ordinary recording needs no extra clicks — but a
+  // visit, reload, prefetch or crawler outside a session never starts one.
   app.get<{ Querystring: { skip?: string; started?: string } }>("/vo/record", async (request, reply) => {
     const now = new Date();
     const skipped = (request.query.skip ?? "").split(",").map(Number).filter((n) => n > 0);
@@ -251,14 +256,26 @@ export function registerMyWork(app: FastifyInstance): void {
     const left = queue.filter((i) => !skipped.includes(i.id!));
     const current = left[0] ?? null;
     const running = current?.id && work.timer?.recordId === current.id ? work.timer : null;
+    const inSession = request.cookies[REC_SESSION] === "1";
     return reply.type("text/html").send(
       renderRecording(s, {
         now, current, position: current ? queue.indexOf(current) + 1 : 0, total: queue.length,
         next: left.slice(1, 4), running, skipped, brief: current?.record?.brief ?? null,
         // Start it on arrival, once: back here with started=<id> and still not running means it didn't take.
-        autoStart: hasDatabase && Boolean(current?.id) && !running && request.query.started !== String(current?.id),
+        autoStart: hasDatabase && inSession && Boolean(current?.id) && !running && request.query.started !== String(current?.id),
+        inSession,
       }),
     );
+  });
+  // Start a recording session: from now, each VO shown starts its own timer; ends with the browser session or End session.
+  app.post("/vo/record/session", async (request, reply) => {
+    reply.setCookie(REC_SESSION, "1", { path: "/vo", httpOnly: true, sameSite: "lax", secure: request.protocol === "https" });
+    return reply.redirect("/vo/record");
+  });
+  app.post("/vo/record/end", async (_request, reply) => {
+    if (hasDatabase) await stopTimer();
+    reply.clearCookie(REC_SESSION, { path: "/vo" });
+    return reply.redirect("/vo");
   });
   app.post<{ Body: { id?: string; skip?: string } }>("/vo/record/done", async (request, reply) => {
     const id = Number(request.body?.id);

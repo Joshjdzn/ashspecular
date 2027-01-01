@@ -489,6 +489,20 @@ export async function postDueBills(today: string): Promise<number> {
   return posted;
 }
 
+/** The bills postDueBills would post now, without posting them (the job's dry run). */
+export async function dueBillsPreview(today: string): Promise<Array<{ recurringId: number; vendor: string; date: string }>> {
+  const out: Array<{ recurringId: number; vendor: string; date: string }> = [];
+  for (const r of await listRecurring()) {
+    if (!r.active || !r.autoPost || !r.nextBill) continue;
+    let bill: string | null = r.nextBill;
+    for (let i = 0; bill && bill <= today && i < 60; i++) {
+      out.push({ recurringId: r.id, vendor: r.vendor, date: bill });
+      bill = nextBill(bill, r.frequency);
+    }
+  }
+  return out;
+}
+
 /** "Billed now": post the next bill by hand, whatever its date. */
 export async function postNextBill(id: number, today: string): Promise<void> {
   const r = (await listRecurring()).find((x) => x.id === id);

@@ -60,6 +60,10 @@ import { registerNarration } from "./routes/narration.js";
 import { registerProduction } from "./routes/production.js";
 import { registerPublications } from "./routes/publications.js";
 import { startNarrationJobs } from "../jobs/narration.js";
+import { scheduleJob } from "../jobs/runner.js";
+import { dueBillsPreview, postDueBills } from "../db/finance.js";
+import { audit } from "../db/audit.js";
+import { ORG_TZ, dateIn } from "../parse/derive.js";
 
 /**
  * Reachable without signing in, each for a reason:
@@ -123,6 +127,17 @@ export async function startWeb(): Promise<void> {
     // Narrators' VOs given out on activated channels.
     startNarrationJobs();
     startDaysOffJobs();
+    // Recurring bills that have come due, posted by a job — never by opening a Finance page.
+    scheduleJob("finance-bills", async ({ dryRun }) => {
+      const today = dateIn(ORG_TZ);
+      if (dryRun) {
+        const due = await dueBillsPreview(today);
+        return `would post ${due.length} bill${due.length === 1 ? "" : "s"}${due.length ? `: ${due.slice(0, 5).map((d) => `${d.vendor} ${d.date}`).join(", ")}` : ""}`;
+      }
+      const n = await postDueBills(today);
+      if (n) await audit({ action: "finance.bills.posted", entityType: "fin_recurring", after: { posted: n } });
+      return n ? `posted ${n} bill${n === 1 ? "" : "s"}` : "nothing due";
+    }, { cron: "17 * * * *", bootDelayMs: 60_000 });
   }
 
   onShutdown("web server", () => app.close(), 10);

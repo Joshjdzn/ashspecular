@@ -5,14 +5,11 @@
  * nothing for a day off goes missing because it was added after the day was
  * marked.
  */
-import cron from "node-cron";
+import { scheduleJob } from "./runner.js";
 import { catchUpDaysOff } from "../web/routes/calendar.js";
 
 export function startDaysOffJobs(): void {
   const run = () =>
-    catchUpDaysOff()
-      .then((n) => n && console.log(`[days off] brought ${n} batch${n === 1 ? "" : "es"} or repeating task${n === 1 ? "" : "s"} ahead`))
-      .catch((err) => console.error("[days off] catching up failed:", err));
-  cron.schedule("7 */4 * * *", run);
-  setTimeout(run, 45_000).unref();
+    catchUpDaysOff().then((n) => (n ? `brought ${n} batch${n === 1 ? "" : "es"} or repeating task${n === 1 ? "" : "s"} ahead` : "nothing to bring ahead"));
+  scheduleJob("days-off", run, { cron: "7 */4 * * *", bootDelayMs: 45_000 });
 }

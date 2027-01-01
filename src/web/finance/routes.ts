@@ -129,7 +129,10 @@ export function registerFinance(app: FastifyInstance, shell: (active: string) =>
   const today = () => dateIn(ORG_TZ);
   const thisMonth = () => today().slice(0, 7);
   const load = async (last: string, t?: Thresholds) => loadFacts(monthsEnding(last, Math.max(13, t?.lossMonths ?? 3, (t?.declineMonths ?? 3) + 1)), ORG_TZ);
-  /** Subscriptions due are posted before any page reads the numbers. */
+  /**
+   * Subscriptions due are posted by the finance-bills job (hourly, jobs/runner.ts),
+   * never by opening a page; a form that changes a subscription posts its due bills too.
+   */
   const catchUp = () => postDueBills(today()).catch((err) => console.error("[finance] couldn't post due bills:", err));
   const fshell = () => shell("finance");
   const html = (reply: FastifyReply, s: string) => reply.type("text/html").send(s);
@@ -144,7 +147,6 @@ export function registerFinance(app: FastifyInstance, shell: (active: string) =>
 
   // ── overview, channels, reports ──────────────────────────────────────
   app.get<{ Querystring: Record<string, string> }>("/finance", async (request, reply) => {
-    await catchUp();
     const [s, lists, t, anyData] = await Promise.all([fshell(), loadLists(), getThresholds(), pool.query("SELECT (SELECT COUNT(*) FROM fin_income) + (SELECT COUNT(*) FROM fin_expenses) AS n")]);
     const month = await monthFor(request.query.m);
     const [facts, rec] = await Promise.all([load(month, t), listRecurring()]);
@@ -152,7 +154,6 @@ export function registerFinance(app: FastifyInstance, shell: (active: string) =>
   });
 
   app.get<{ Querystring: Record<string, string> }>("/finance/channels", async (request, reply) => {
-    await catchUp();
     const [s, t] = await Promise.all([fshell(), getThresholds()]);
     const month = await monthFor(request.query.m);
     const w = [1, 3, 6, 12].includes(Number(request.query.w)) ? Number(request.query.w) : 1;
@@ -162,7 +163,6 @@ export function registerFinance(app: FastifyInstance, shell: (active: string) =>
   app.get<{ Params: { name: string }; Querystring: Record<string, string> }>("/finance/channels/:name", async (request, reply) => {
     const channel = channelOf(request.params.name);
     if (!channel) return reply.redirect("/finance/channels");
-    await catchUp();
     const [s, t, lists] = await Promise.all([fshell(), getThresholds(), loadLists()]);
     const month = await monthFor(request.query.m);
     return html(reply, renderFinanceChannel(s, { channel, month, facts: await load(month, t), lists, thresholds: t, companyId: lists.channelCompany.get(channel) ?? null }));
@@ -179,7 +179,6 @@ export function registerFinance(app: FastifyInstance, shell: (active: string) =>
     return { to, n, facts: await loadFacts(monthsEnding(to, n), ORG_TZ), lists: await loadLists() };
   };
   app.get<{ Querystring: Record<string, string> }>("/finance/reports", async (request, reply) => {
-    await catchUp();
     const [s, args] = await Promise.all([fshell(), reportArgs(request.query)]);
     return html(reply, renderFinanceReports(s, args));
   });
@@ -420,7 +419,6 @@ export function registerFinance(app: FastifyInstance, shell: (active: string) =>
 
   // ── subscriptions ────────────────────────────────────────────────────
   app.get<{ Querystring: Record<string, string> }>("/finance/subscriptions", async (request, reply) => {
-    await catchUp();
     const [s, list, lists, voice, draft] = await Promise.all([fshell(), listRecurring(), loadLists(), listVoiceNotes("subscription"), draftFrom(request.query.voice)]);
     const prefill = draft
       ? {
@@ -479,7 +477,6 @@ export function registerFinance(app: FastifyInstance, shell: (active: string) =>
 
   // ── contractors ──────────────────────────────────────────────────────
   app.get<{ Querystring: Record<string, string> }>("/finance/contractors", async (request, reply) => {
-    await catchUp();
     const [s, people, voice] = await Promise.all([fshell(), listPeople(today()), listVoiceNotes("contractor")]);
     return html(reply, renderContractors(s, { people, msg: request.query.msg ?? "", voice }));
   });

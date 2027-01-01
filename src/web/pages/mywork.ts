@@ -755,8 +755,10 @@ export interface RecordingData {
   running: TimerState | null;
   skipped: number[];
   brief: string | null;
-  /** Start this VO's timer as soon as the page is shown (by a POST from the page). */
+  /** Start this VO's timer as soon as the page is shown (by a POST from the page): only inside a session. */
   autoStart: boolean;
+  /** A recording session is on (started deliberately by the owner). */
+  inSession?: boolean;
 }
 
 /** Recording mode: one VO at a time, timed, and on to the next when it's done. */
@@ -790,9 +792,11 @@ export function renderRecording(shell: Shell, d: RecordingData): string {
       ${hit ? `<a class="clear secondary recscript" href="${esc(safeHref(hit.href))}"${hit.href.startsWith("http") ? ' target="_blank" rel="noreferrer"' : ""}>${SCRIPT_ICON} Open the script <small>(${esc(hit.where.join(" · "))})</small></a>` : `<p class="hint" style="padding:0">No script found for it — not attached, not in Story Lab, not on the Scripts tab.</p>`}
       ${d.brief ? `<details class="recbrief" data-keep="rec-brief"><summary>Story brief</summary><div class="brief">${esc(d.brief)}</div></details>` : ""}
       <div class="recclock"><span class="tclock"${d.running ? ` data-start="${d.running.startedAt.getTime()}"` : ""} data-before="${Math.round((d.running?.spentBefore ?? c.spent) * 60)}">0:00</span><small>of ${c.est} min</small></div>
+      ${d.inSession ? "" : `<div class="recsession"><form method="post" action="/vo/record/session"><button class="clear recbig">● Start recording session</button></form><span class="hint">Each VO's timer starts as it comes up, until you end the session.</span></div>`}
       <div class="recacts">
         <form method="post" action="/vo/record/done"><input type="hidden" name="id" value="${c.id}"><input type="hidden" name="skip" value="${esc(skip)}"><button class="clear recbig">✓ Recorded — next</button></form>
         <a class="clear secondary" href="/vo/record?skip=${esc([...d.skipped, c.id].join(","))}">Skip for now</a>
+        ${d.inSession ? `<form method="post" action="/vo/record/end"><button class="clear secondary">End session</button></form>` : ""}
         ${d.running
           ? `<form method="post" action="/timer/stop"><input type="hidden" name="back" value="/vo"><button class="clear secondary">Stop</button></form>`
           : `<form method="post" action="/timer/start" class="recstart"><input type="hidden" name="id" value="${c.id}"><input type="hidden" name="kind" value="record"><input type="hidden" name="back" value="/vo/record?${skip ? `skip=${esc(skip)}&amp;` : ""}started=${c.id}"><button class="clear secondary">Start timer</button></form>`}

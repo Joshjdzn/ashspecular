@@ -16,6 +16,7 @@
  *   read      once a day per niche: Claude's interpretation of the facts,
  *             every note citing the facts it rests on.
  */
+import { scheduleJob } from "./runner.js";
 import { z } from "zod";
 import { askClaude, canUseClaude, modelFor } from "../ai/claude.js";
 import {
@@ -190,6 +191,5 @@ export async function competitorTick(): Promise<void> {
 
 export function startCompetitorJobs(): void {
   const every = Math.max(5_000, Number(process.env.COMPETITORS_TICK_MS) || 10 * 60_000);
-  setInterval(() => void competitorTick(), every).unref();
-  setTimeout(() => void competitorTick(), Math.min(20_000, every)).unref();
+  scheduleJob("competitors", () => competitorTick(), { everyMs: every, bootDelayMs: Math.min(20_000, every) });
 }

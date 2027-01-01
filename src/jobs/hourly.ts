@@ -4,7 +4,7 @@
  * posting check for yesterday's videos, breakout alerts, and the Shorts
  * avatars' colours.
  */
-import cron from "node-cron";
+import { scheduleJob } from "./runner.js";
 import { moveWithRest } from "../web/moves.js";
 import { syncUploads } from "./youtube.js";
 import { announceBreakouts } from "./breakouts.js";
@@ -34,20 +34,19 @@ export function startHourlyRead(): void {
       .then(() => announceBreakouts())
       .then((n) => n && console.log(`[uploads] announced ${n} breakout${n === 1 ? "" : "s"}`))
       .then(() => sampleAvatars())
-      .then((a) => (a.sampled || a.failed) && console.log(`[colours] ${a.sampled} avatars sampled, ${a.failed} failed`))
-      .catch((err) => console.error("[uploads] read failed:", err));
+      .then((a) => (a.sampled || a.failed) && console.log(`[colours] ${a.sampled} avatars sampled, ${a.failed} failed`));
   // YouTube Analytics needs no API key and doesn't wait on the rest.
   const analytics = () =>
     syncAnalytics()
-      .then((n) => n && console.log(`[analytics] read ${n} channel${n === 1 ? "" : "s"}`))
-      .catch((err) => console.error("[analytics] sync failed:", err));
+      .then((n) => (n ? `read ${n} channel${n === 1 ? "" : "s"}` : "nothing to read"));
   // The batches of the day My Day is on, if it moved on before they'd open (End my day): after a restart too.
   const myDay = () =>
     openMyDayBatches()
-      .then((n) => n && console.log(`[my day] opened ${n} batch${n === 1 ? "" : "es"} for the day My Day is on`))
-      .catch((err) => console.error("[my day] couldn't open its batches:", err));
-  cron.schedule("7 * * * *", () => { void read("hourly"); void analytics(); void myDay(); });
-  setTimeout(() => { void read("boot"); void analytics(); void myDay(); }, 20_000).unref();
+      .then((n) => (n ? `opened ${n} batch${n === 1 ? "" : "es"} for the day My Day is on` : "nothing to open"));
+  // Each through the job runner: one instance at a time, recorded, pausable (jobs/runner.ts).
+  scheduleJob("hourly-read", async ({ trigger }) => { await read(trigger); return "read done"; }, { cron: "7 * * * *", bootDelayMs: 20_000 });
+  scheduleJob("analytics", () => analytics(), { cron: "7 * * * *", bootDelayMs: 25_000 });
+  scheduleJob("my-day-batches", () => myDay(), { cron: "7 * * * *", bootDelayMs: 30_000 });
 }
 
 /**

@@ -24,6 +24,7 @@ export async function sprintDbTests(ctx: Ctx): Promise<void> {
   await publicationScenarios(ctx);
   await channelIdentityScenario(ctx);
   await credentialRotation(ctx);
+  await jobsAndReadOnlyPages(ctx);
 }
 
 async function releaseSafety({ t, pool }: Ctx): Promise<void> {
@@ -186,4 +187,43 @@ async function credentialRotation({ t, pool }: Ctx): Promise<void> {
   await pool.query("DELETE FROM network_analytics_links WHERE youtube_id = 'UCsyntheticAnalytics01'");
   delete process.env.DATA_ENCRYPTION_KEY;
   delete process.env.DATA_ENCRYPTION_KEY_PREVIOUS;
+}
+
+async function jobsAndReadOnlyPages({ t, pool, app, cookie, today }: Ctx): Promise<void> {
+  const { claim, runJob } = await import("../src/jobs/runner.js");
+  const { postDueBills, saveRecurring } = await import("../src/db/finance.js");
+  // Scenario E: two workers claim the same job at once — exactly one gets it.
+  await pool.query("DELETE FROM job_state WHERE name = 'finance-bills'");
+  const both = await Promise.all([claim("finance-bills", "schedule", 60_000), claim("finance-bills", "schedule", 60_000)]);
+  t("Scenario E: two workers claim one job at once — exactly one runs, the other skips", both.map((b) => ("runId" in b ? "run" : b.skipped)).sort(), ["held", "run"]);
+  // The winner "crashes": its lease expires, the next claim takes over and marks the run abandoned.
+  const winner = both.find((b) => "runId" in b) as { runId: number };
+  await pool.query("UPDATE job_state SET lease_until = now() - interval '1 second' WHERE name = 'finance-bills'");
+  const next = await claim("finance-bills", "schedule", 60_000);
+  const left = (await pool.query("SELECT status FROM job_runs WHERE id = $1", [winner.runId])).rows[0].status;
+  t("…an interrupted run's lease expires; the next claim takes over and records the old run as abandoned", ["runId" in next, left], [true, "abandoned"]);
+  await pool.query("UPDATE job_state SET lease_owner = NULL, lease_until = NULL, running_run_id = NULL WHERE name = 'finance-bills'");
+  // Recurring bills: a bill due today, posted by two workers at once, is posted once.
+  const rid = await saveRecurring({ kind: "subscription", vendor: "SYNTHETIC Hosting", personId: null, amount: 1200, frequency: "monthly", nextBill: today, categoryId: null, companyId: null, methodId: null, autoPost: true, postStatus: "unpaid", active: true, notes: "SYNTHETIC", splits: [], review: [], voiceId: null } as never);
+  const bills = await Promise.all([postDueBills(today), postDueBills(today)]);
+  const rows = (await pool.query("SELECT count(*)::int AS n FROM fin_expenses WHERE recurring_id = $1", [rid])).rows[0].n;
+  t("…a recurring bill posted by two workers at the same moment exists once", [bills[0] + bills[1], rows], [1, 1]);
+  // A manual run through the runner is recorded with its outcome; a paused job's scheduled tick is skipped.
+  const manual = await runJob("finance-bills", async () => "nothing due", { trigger: "manual", actor: "test" });
+  await pool.query("UPDATE job_state SET paused = true WHERE name = 'finance-bills'");
+  const paused = await runJob("finance-bills", async () => "should not run", { trigger: "schedule" });
+  await pool.query("UPDATE job_state SET paused = false WHERE name = 'finance-bills'");
+  const failing = await runJob("finance-bills", async () => { throw new Error("synthetic failure"); }, { trigger: "manual" });
+  const state = (await pool.query("SELECT last_status, consecutive_failures, last_error FROM job_state WHERE name = 'finance-bills'")).rows[0];
+  t("…runs are recorded: ok, skipped while paused, failures counted with their error", [manual.status, paused.status, failing.status, state.last_status, state.consecutive_failures, state.last_error], ["ok", "skipped", "failed", "failed", 1, "synthetic failure"]);
+  // F07: opening Finance posts nothing; only the job does.
+  const rid2 = await saveRecurring({ kind: "subscription", vendor: "SYNTHETIC Storage", personId: null, amount: 500, frequency: "monthly", nextBill: today, categoryId: null, companyId: null, methodId: null, autoPost: true, postStatus: "unpaid", active: true, notes: "SYNTHETIC", splits: [], review: [], voiceId: null } as never);
+  for (const url of ["/finance", "/finance/subscriptions", "/finance/reports", "/finance/channels", "/finance/contractors"]) await app.inject({ method: "GET", url, headers: { cookie } });
+  const afterViews = (await pool.query("SELECT count(*)::int AS n FROM fin_expenses WHERE recurring_id = $1", [rid2])).rows[0].n;
+  t("F07: opening every Finance page posts no bill (the finance-bills job does)", afterViews, 0);
+  // F07: recording mode only starts timers inside a session the owner started.
+  const page = await app.inject({ method: "GET", url: "/vo/record", headers: { cookie } });
+  const started = await app.inject({ method: "POST", url: "/vo/record/session", headers: { cookie } });
+  t("F07: opening recording mode offers Start session and doesn't start anything; starting a session is a POST that sets it", [page.body.includes("/vo/record/session"), page.body.includes("go.submit()"), started.statusCode, String(started.headers["set-cookie"]).includes("rec_session=1")], [true, false, 302, true]);
+  await pool.query("UPDATE fin_recurring SET active = false WHERE id = ANY($1)", [[rid, rid2]]);
 }

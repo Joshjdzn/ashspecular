@@ -16,6 +16,7 @@
  *           over the cap waits for tomorrow; a pasted-in post is read even
  *           when the cap is reached.
  */
+import { scheduleJob } from "./runner.js";
 import { CHANNELS } from "../catalog.js";
 import { ORG_TZ, dateIn } from "../parse/derive.js";
 import {
@@ -322,8 +323,7 @@ export async function ideaTick(): Promise<void> {
 export function startIdeaJobs(): void {
   // Once a minute (IDEAS_TICK_MS shortens it, for testing against a stand-in API).
   const every = Math.max(2_000, Number(process.env.IDEAS_TICK_MS) || 60_000);
-  setInterval(() => void ideaTick(), every).unref();
-  setTimeout(() => void ideaTick(), Math.min(30_000, every)).unref();
+  scheduleJob("idea-feed", () => ideaTick(), { everyMs: every, bootDelayMs: Math.min(30_000, every) });
   console.log(`[ideas] feed ${tumblrKey() ? "reading Tumblr" : "waiting for TUMBLR_API_KEY"} · ${canAnalyze() ? "analysis on" : "analysis waiting for ANTHROPIC_API_KEY"}`);
 }
 

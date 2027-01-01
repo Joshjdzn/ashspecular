@@ -9,6 +9,7 @@
  * on a day already opened does nothing.
  */
 import cron from "node-cron";
+import { scheduleJob } from "./runner.js";
 import { config } from "../config.js";
 import { ORG_TZ } from "../parse/derive.js";
 import { openBatchesFor, recurringChannels } from "./batches.js";
@@ -47,26 +48,13 @@ function scheduleDigest(): void {
     return;
   }
 
-  cron.schedule(
-    config.digestCron,
-    () => {
-      void (async () => {
-        try {
-          const { client } = await import("../bot/client.js");
-          const channel = await client.channels.fetch(config.digestChannelId);
-          if (!channel?.isSendable()) {
-            console.error("[digest] channel is not one the bot can post in");
-            return;
-          }
-          const posted = await (await import("./digest.js")).postDigest(channel);
-          console.log(posted ? "[digest] posted" : "[digest] already went out today");
-        } catch (err) {
-          console.error("[digest] failed:", err);
-        }
-      })();
-    },
-    { timezone: ORG_TZ },
-  );
+  scheduleJob("digest", async () => {
+    const { client } = await import("../bot/client.js");
+    const channel = await client.channels.fetch(config.digestChannelId);
+    if (!channel?.isSendable()) throw new Error("the digest channel is not one the bot can post in");
+    const posted = await (await import("./digest.js")).postDigest(channel);
+    return posted ? "posted" : "already went out today";
+  }, { cron: config.digestCron });
   console.log(`[digest] ${config.digestCron} ${ORG_TZ} → channel ${config.digestChannelId}`);
 }
 
@@ -81,35 +69,26 @@ function scheduleNudge(): void {
     return;
   }
 
-  cron.schedule(
-    config.nudgeCron,
-    () => {
-      void (async () => {
-        try {
-          const { client } = await import("../bot/client.js");
-          const channel = await client.channels.fetch(config.digestChannelId);
-          if (!channel?.isSendable()) return;
-          const n = await (await import("./nudge.js")).postNudge(channel);
-          if (n) console.log(`[nudge] flagged ${n}`);
-        } catch (err) {
-          console.error("[nudge] failed:", err);
-        }
-      })();
-    },
-    { timezone: ORG_TZ },
-  );
+  scheduleJob("nudge", async () => {
+    const { client } = await import("../bot/client.js");
+    const channel = await client.channels.fetch(config.digestChannelId);
+    if (!channel?.isSendable()) return "the digest channel isn't available";
+    const n = await (await import("./nudge.js")).postNudge(channel);
+    return n ? `flagged ${n}` : "nothing new overdue";
+  }, { cron: config.nudgeCron });
   console.log(`[nudge] ${config.nudgeCron} ${ORG_TZ}`);
 }
 
 export function startSchedule(options: { withDigest: boolean }): void {
+  // Each opening time is its own tick of one job, so two instances never open the same day twice at once.
   for (const time of openingTimes()) {
     const [hh, mm] = time.split(":");
-    cron.schedule(`${Number(mm ?? 0)} ${Number(hh ?? 6)} * * *`, () => void run("scheduled", time), { timezone: ORG_TZ });
+    scheduleJob("batches-open", () => run("scheduled", time).then(() => `opened for ${time}`), { cron: `${Number(mm ?? 0)} ${Number(hh ?? 6)} * * *` });
   }
   console.log(`[batches] opening daily at ${openingTimes().join(" and ")} ${ORG_TZ}`);
 
   // Catch up now in case an opening time passed while this was down.
-  void run("startup");
+  scheduleJob("batches-open", () => run("startup").then(() => "startup catch-up"), { bootDelayMs: 0 });
 
   // Only the half that holds a Discord connection can post the digest.
   if (options.withDigest) {
