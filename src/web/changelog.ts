@@ -38,6 +38,7 @@ export const RELEASES: Release[] = [
       { text: "Search finds deliverables, people, invoices and pages as well as videos — only what you have access to. A manager limited to some channels only finds those channels.", href: "/search" },
       { text: "Assistant: ask about the studio in plain words (what's late, what needs you, who could take something). It answers from what you can already see, can't change anything, and keeps nothing you ask.", href: "/assistant" },
       { text: "Team: guides and policies (versioned; everyone can mark a policy read), goals that track themselves, delivery metrics per person, private cases with notes and outcomes, and a hiring pipeline. Nothing here acts on anyone by itself.", href: "/team" },
+      { text: "System health: the database connection, migrations, the last release and backup, automation, and data-quality checks that say what's wrong and where to fix it. It only looks; nothing is changed.", href: "/integrations/system" },
       { text: "Scheduling: who has what due over the next two weeks, what clashes with time away or capacity, who could take each unassigned deliverable and why, and a what-if for someone being away.", href: "/production/schedule" },
     ],
   },

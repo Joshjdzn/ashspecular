@@ -20,6 +20,7 @@ export async function s02DbTests(ctx: Ctx): Promise<void> {
   await globalSearch(ctx);
   await assistant(ctx);
   await team(ctx);
+  await systemPage(ctx);
 }
 
 const PUBLIC_GET = ["/login", "/healthz", "/readyz", "/calendar.ics", "/manifest.webmanifest", "/icon-192.png", "/icon-512.png", "/apple-touch-icon.png", "/invite/:token", "/reset/:token", "/login/mfa"];
@@ -781,4 +782,20 @@ async function team({ t, pool, app }: Ctx): Promise<void> {
   const goals = await get("/team?tab=goals");
   t("goals show progress from the board", [goals.statusCode, goals.body.includes("$1M a month"), goals.body.includes("Revenue last month")], [200, true, true]);
   t("delivery metrics open for team viewers", (await get("/team?tab=metrics")).statusCode, 200);
+}
+
+/** Sprint 02 §36/§40: system health and data quality are read-only and for integration managers. */
+async function systemPage({ t, pool, app }: Ctx): Promise<void> {
+  const acc = await import("../src/db/accounts.js");
+  const owner = await acc.ensureOwner();
+  const boss = `${acc.SESSION_COOKIE}=${await acc.createSession(owner.id)}`;
+  await pool.query("INSERT INTO deliverables (channel, kind, title) VALUES ('Specular Nowhere', 'other', 'Lost channel deliverable')");
+  const counts = async () => Number((await pool.query("SELECT (SELECT count(*) FROM deliverables) + (SELECT count(*) FROM audit_events) AS n")).rows[0].n);
+  const before = await counts();
+  const page = await app.inject({ method: "GET", url: "/integrations/system", headers: { cookie: boss } });
+  t("System health shows the database, releases, backups and automation", [page.statusCode, page.body.includes("Database connection"), page.body.includes("Last backup")], [200, true, true]);
+  t("data quality names problems with an example and where to fix them", [page.body.includes("Deliverables on a channel the board doesn&#39;t know") || page.body.includes("Deliverables on a channel the board doesn't know"), page.body.includes("Specular Nowhere (1)")], [true, true]);
+  t("…and changes nothing", await counts(), before);
+  const pm = Number((await pool.query("INSERT INTO accounts (email, display_name, role, status) VALUES ('pm@sys.example.com', 'PM', 'production_manager', 'active') RETURNING id")).rows[0].id);
+  t("only people who manage integrations can open it", (await app.inject({ method: "GET", url: "/integrations/system", headers: { cookie: `${acc.SESSION_COOKIE}=${await acc.createSession(pm)}` } })).statusCode, 403);
 }

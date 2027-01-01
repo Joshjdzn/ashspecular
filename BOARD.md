@@ -848,6 +848,19 @@ with disappears by itself and anything still true comes back after a snooze.
 A manager limited to some channels sees only those channels' items. My Day
 shows the top three under **Needs you**.
 
+## System health and data quality (Sprint 02)
+
+Integrations → **System health** (`/integrations/system`, for people who manage
+integrations): how the database is connected (TLS mode), how many migrations
+are applied, what this database is marked as (production, staging…), the last
+release and backup, automation at a glance, and active sign-ins. **Data
+quality** lists checks with a count, an example and a link to fix it: records,
+deliverables or Shorts on a channel the board doesn't know, editor and narrator
+accounts not linked to a person, narrators without a Finance record, open
+deliverables with nobody or no deadline, old unpaid contractor work, invoices
+past their payment window, upload matches waiting, and orphaned links. The page
+only looks; nothing is changed or deleted.
+
 ## Team (Sprint 02)
 
 `/team`, with tabs:

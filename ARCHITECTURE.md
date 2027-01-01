@@ -40,6 +40,7 @@ src/
   production/deliverables.ts deliverable rules (pure): who may move what, Bits format check, review checklists, timeline bars, batch progress
   ecosystem/          the Ecosystem Bridge (foundation only, off): contracts.ts (provisional protocol, scopes, zod schemas,
                       forbidden private fields), bridge.ts (connections, HMAC signing, inbound checks, exports)
+  db/quality.ts       system health and data-quality checks (fixed SQL, read-only); routes/pages system.ts at /integrations/system
   ops/inventory.ts    the preservation inventory: row counts and fingerprints compared before/after a restore or release
   catalog.ts          the categories and every channel — the source of truth for channels
   ai/assistant.ts     the assistant: a fixed, scoped, read-only snapshot, the prompt, local-only links, the daily cap (route in web/routes/assistant.ts)

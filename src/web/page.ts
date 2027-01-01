@@ -239,6 +239,7 @@ export const NAV: Array<{ id: string; label: string; items: NavItem[] }> = [
   { id: "operations", label: "Operations", items: [
     { key: "automation", label: "Automation Centre", href: "/automation", perm: "automation.manage", badge: (s) => flag(s.nav.jobFailures, `${s.nav.jobFailures} automation(s) failing`) },
     { key: "integrations", label: "Integrations", href: "/integrations", perm: "integrations.manage" },
+    { key: "system", label: "System health", href: "/integrations/system", perm: "integrations.manage" },
     { key: "audit", label: "Audit history", href: "/audit", perm: "audit.view" },
   ] },
 ];
