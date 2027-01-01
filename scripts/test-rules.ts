@@ -3739,6 +3739,25 @@ section("Invoices — payment window, verification, evidence (Sprint 02 §21–�
   t("paid and void are final; approved can only be paid or disputed", [inv.invoiceMoves("paid"), inv.invoiceMoves("void"), inv.invoiceMoves("approved")], [[], [], ["paid", "disputed"]]);
 }
 
+section("Growth plan — growth rate, months to goal, forecast, simulation (Sprint 02 §23–§28)");
+{
+  const f = await import("../src/finance/forecast.js");
+  const hist = [100, 110, 121, 133.1, 146.41, 161.051].map((r, i) => ({ month: `2026-0${i + 1}`, revenue: Math.round(r * 100_000), expenses: Math.round(r * 40_000) }));
+  t("compound monthly growth from the history (10%)", Math.round((f.monthlyGrowth(hist) ?? 0) * 1000) / 1000, 0.1);
+  t("too little history or a zero start: no rate", [f.monthlyGrowth(hist.slice(0, 2)), f.monthlyGrowth([])], [null, null]);
+  t("months to the goal at a rate; never when not growing; already there is 0", [f.monthsToGoal(100, 1000, 0.1), f.monthsToGoal(100, 1000, 0), f.monthsToGoal(100, 1000, null), f.monthsToGoal(2000, 1000, 0.1)], [25, null, null, 0]);
+  t("growth needed to reach a goal in N months", [Math.round((f.requiredGrowth(100, 200, 12) ?? 0) * 10000) / 10000, f.requiredGrowth(0, 200, 12), f.requiredGrowth(300, 200, 12)], [0.0595, null, 0]);
+  const fc = f.forecast({ month: "2026-12", revenue: 1000, expenses: 400 }, 3, 0.1, 0.4);
+  t("the forecast compounds revenue and keeps the cost ratio, month by month over the year end", fc, [{ month: "2027-01", revenue: 1100, expenses: 440, profit: 660 }, { month: "2027-02", revenue: 1210, expenses: 484, profit: 726 }, { month: "2027-03", revenue: 1331, expenses: 532, profit: 799 }]);
+  t("cost ratio from the window", Math.round(f.costRatioOf(hist) * 100) / 100, 0.4);
+  const input = f.simInputOf({ newChannels: "3", revenuePerNewChannel: "1000000", rampMonths: "2", costPerNewChannel: "200000", rpmChangePct: "10", months: "4", uploadsChangePct: "999" });
+  t("simulation inputs are clamped to their bounds, with defaults", [input.newChannels, input.uploadsChangePct, input.costChangePct, input.months], [3, 300, 0, 4]);
+  const sim = f.simulate({ month: "2026-12", revenue: 1_000_000, expenses: 400_000 }, 0, 0.4, { ...input, uploadsChangePct: 0 });
+  t("simulation: RPM scales existing revenue, new channels ramp, their cost starts at once", [sim[0]!.revenue, sim[1]!.revenue, sim[0]!.expenses, sim[0]!.baseRevenue], [1_100_000 + 1_500_000, 1_100_000 + 3_000_000, 400_000 + 600_000, 1_000_000]);
+  t("the first month a series reaches the goal", [f.goalMonth(sim, 4_000_000), f.goalMonth(sim, 99_000_000)], ["2027-02", null]);
+  t("the goal setting is bounded, $1M a month by default", [f.goalOf(null), f.goalOf(5), f.goalOf(50_000_000)], [100_000_000, 100_000_000, 50_000_000]);
+}
+
 section("Release safety — test isolation, database TLS, proxies, audit redaction");
 {
   const { databaseProblem } = await import("./isolation.js");

@@ -885,6 +885,18 @@ shows the top three under **Needs you**.
 
 ## Finance — where money comes from, where it goes, and whether each channel pays
 
+### Growth plan (Sprint 02)
+
+Finance → **Growth plan** (`/finance/plan`): the last twelve complete months
+(revenue, profit), the compounded monthly growth over the last six, and the
+forecast at that pace with costs at their recent share of revenue. It says when
+revenue would reach the goal ($1M a month unless you set another), and how fast
+it would need to grow to get there in 12 or 24 months. **Simulate a change**
+adds new channels (with their revenue once ramped, months to ramp and cost),
+an RPM change, an uploads change and a change in existing costs, and shows the
+result beside the forecast. Simulations aren't saved; only the goal is. These
+are estimates from the board's own history, not promises.
+
 ### Invoices and the payment queue (Sprint 02)
 
 - **Sending**: a contractor whose account is linked to their Finance person sends

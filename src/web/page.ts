@@ -232,6 +232,7 @@ export const NAV: Array<{ id: string; label: string; items: NavItem[] }> = [
   { id: "finance", label: "Finance", items: [
     { key: "finance", label: "Finance", href: "/finance", perm: "finance.view", badge: (s) => flag(s.nav.financeAlerts, `${s.nav.financeAlerts} sustainability alert(s)`) },
     { key: "invoices", label: "Invoices", href: "/finance/invoices", perm: "finance.view" },
+    { key: "growth", label: "Growth plan", href: "/finance/plan", perm: "finance.view" },
   ] },
   { id: "operations", label: "Operations", items: [
     { key: "automation", label: "Automation Centre", href: "/automation", perm: "automation.manage", badge: (s) => flag(s.nav.jobFailures, `${s.nav.jobFailures} automation(s) failing`) },

@@ -3291,4 +3291,13 @@ fieldset legend { font-size: 12px; color: var(--ink3); padding: 0 4px; }
 .ib-head strong { font-size: 14px; }
 .ib-meta { margin-top: 2px; }
 .ib-acts { margin-top: 6px; display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+/* Growth plan (Sprint 02) */
+.growtbl td.neg { color: #F7A49D; }
+.growtbl tr.g-forecast td, .growtbl tr.g-sim td { color: var(--ink2, var(--ink)); }
+.gbarw { position: relative; height: 10px; min-width: 140px; background: var(--sunk); border-radius: 999px; }
+.gfill { position: absolute; inset: 0 auto 0 0; background: #6FA8DC; border-radius: 999px; }
+.g-forecast .gfill { background: repeating-linear-gradient(45deg, #6FA8DC 0 4px, transparent 4px 7px); }
+.g-sim .gfill { background: #B99CE6; }
+.ggoal { position: absolute; top: -3px; bottom: -3px; width: 2px; background: #EE9A55; }
+.simform { display: grid; grid-template-columns: repeat(auto-fill, minmax(220px, 1fr)); gap: 8px 14px; align-items: end; }
 `;

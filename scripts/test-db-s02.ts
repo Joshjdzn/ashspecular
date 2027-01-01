@@ -15,6 +15,7 @@ export async function s02DbTests(ctx: Ctx): Promise<void> {
   await productionOs(ctx);
   await inbox(ctx);
   await invoices(ctx);
+  await growthPlan(ctx);
 }
 
 const PUBLIC_GET = ["/login", "/healthz", "/readyz", "/calendar.ics", "/manifest.webmanifest", "/icon-192.png", "/icon-512.png", "/apple-touch-icon.png", "/invite/:token", "/reset/:token", "/login/mfa"];
@@ -635,4 +636,28 @@ async function invoices({ t, pool, app, today, shiftDate }: Ctx): Promise<void> 
   t("the database itself refuses a paid invoice without a reference", refused, true);
   await post("/finance/invoices/window", { start: "31", end: "40" }, boss);
   t("the payment window stays in bounds", ((v) => [v.start, v.end])((await pool.query("SELECT value FROM fin_settings WHERE key = 'pay_window'")).rows[0].value), [22, 25]);
+}
+
+/** Sprint 02 §24/§28: the growth plan reads finance history, saves only the goal, and simulates without saving. */
+async function growthPlan({ t, pool, app }: Ctx): Promise<void> {
+  const acc = await import("../src/db/accounts.js");
+  const { addMonths } = await import("../src/finance/money.js");
+  const { ORG_TZ, dateIn } = await import("../src/parse/derive.js");
+  const owner = await acc.ensureOwner();
+  const boss = `${acc.SESSION_COOKIE}=${await acc.createSession(owner.id)}`;
+  const stream = (await pool.query("SELECT id FROM fin_streams ORDER BY id LIMIT 1")).rows[0]?.id;
+  const current = dateIn(ORG_TZ).slice(0, 7);
+  for (let i = 6; i >= 1; i--) {
+    const m = addMonths(current, -i);
+    await pool.query("INSERT INTO fin_income (amount_cents, period_start, period_end, stream_id, notes) VALUES ($1, $2::date, ($2::date + interval '1 month - 1 day')::date, $3, 'synthetic growth')", [Math.round(1_000_000 * Math.pow(1.2, 6 - i)), `${m}-01`, stream]);
+  }
+  const page = await app.inject({ method: "GET", url: "/finance/plan", headers: { cookie: boss } });
+  t("the growth plan shows the recent growth and when the goal is reached", [page.statusCode, page.body.includes("Recent growth"), /\d+\.\d%/.test(page.body), page.body.includes("At this pace")], [200, true, true, true]);
+  const before = Number((await pool.query("SELECT count(*)::int AS n FROM audit_events")).rows[0].n);
+  const sim = await app.inject({ method: "GET", url: "/finance/plan?newChannels=5&revenuePerNewChannel=20000&rampMonths=6&months=24", headers: { cookie: boss } });
+  t("a simulation shows the simulated months and saves nothing", [sim.statusCode, sim.body.includes("simulated"), Number((await pool.query("SELECT count(*)::int AS n FROM audit_events")).rows[0].n)], [200, true, before]);
+  await app.inject({ method: "POST", url: "/finance/plan/goal", headers: { cookie: boss, "content-type": "application/x-www-form-urlencoded" }, payload: "goal=250000" });
+  t("the goal is saved in cents", Number((await pool.query("SELECT value FROM fin_settings WHERE key = 'revenue_goal'")).rows[0].value), 25_000_000);
+  const pmId = Number((await pool.query("INSERT INTO accounts (email, display_name, role, status) VALUES ('pm@growth.example.com', 'PM', 'production_manager', 'active') RETURNING id")).rows[0].id);
+  t("without Finance access the plan is refused", (await app.inject({ method: "GET", url: "/finance/plan", headers: { cookie: `${acc.SESSION_COOKIE}=${await acc.createSession(pmId)}` } })).statusCode, 403);
 }
