@@ -25,7 +25,11 @@
     "doctor": "node --env-file-if-exists=.env --import tsx scripts/doctor.ts",
     "batches": "node --env-file-if-exists=.env --import tsx scripts/batches.ts",
     "digest": "node --env-file-if-exists=.env --import tsx scripts/digest.ts",
-    "frameio": "node --env-file-if-exists=.env --import tsx scripts/frameio.ts"
+    "frameio": "node --env-file-if-exists=.env --import tsx scripts/frameio.ts",
+    "migrate:status": "node --import tsx src/db/migrate.ts --status",
+    "migrate:dry": "node --import tsx src/db/migrate.ts --dry-run",
+    "repair": "node --import tsx scripts/repair.ts",
+    "ops": "node --import tsx scripts/ops.ts"
   },
   "dependencies": {
     "@anthropic-ai/sdk": "^0.127.0",

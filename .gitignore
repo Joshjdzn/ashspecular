@@ -6,3 +6,10 @@ dist/
 
 evals/cases/pending/
 .env
+
+# Backups and inventories never belong in the repository (scripts/ops.ts refuses too).
+*.dump
+*.dump.enc
+*.inventory.json
+*.meta.json
+backups/
