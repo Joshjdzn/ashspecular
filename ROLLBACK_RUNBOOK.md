@@ -20,7 +20,7 @@ the board stays up. Read the deploy log:
   edited, put its original text back (from git history) rather than changing
   `schema_migrations`.
 - `database unreachable` — check `DATABASE_URL`, `DATABASE_SSL`
-  (`no-verify` on Railway), and the database service itself.
+  (the mode in use; see DEPLOYMENT.md "Database TLS"), and the database service itself.
 
 ## 2. It started, but something's wrong — go back to the previous code
 
@@ -63,7 +63,7 @@ Only when the steps above can't fix it, and only from a **verified** backup
 
 ```bash
 # With the production URL in DATABASE_URL, CONFIRM_PRODUCTION, ALLOW_REMOTE_DATABASE=1,
-# DATABASE_SSL=no-verify and BACKUP_ENCRYPTION_KEY set as in DEPLOYMENT.md:
+# DATABASE_SSL and BACKUP_ENCRYPTION_KEY set as in DEPLOYMENT.md:
 
 # a. Keep what's there now, however damaged: it may hold work done since the backup.
 npm run ops -- backup --dir ~/specular-backups --label before-restore --pin
@@ -86,13 +86,29 @@ mistake.
 
 ## 5. Locked out
 
-The studio password always signs in as the owner. If it's lost:
+While the studio password is on, it signs in as the owner (through the
+owner's authenticator code if two-step sign-in is on). If the owner has
+retired it, or lost their phone and recovery codes, from a shell with the
+database: `npm run owner -- legacy-login on` lets the studio password sign in
+again, and `npm run owner -- mfa-off` removes the owner's authenticator (set
+it up again on Your account). Neither touches stored keys or data.
+
+If the studio password itself is lost:
 `DASHBOARD_PASSWORD_RESET=true` with a new `DASHBOARD_PASSWORD` on Railway,
 redeploy, sign in, remove the reset flag. From a shell with the database:
 `npm run owner -- unlock` clears a lock, `npm run owner -- reset-link` makes
 a one-time reset link for the owner account.
 
-## 6. The Ecosystem Bridge
+## 6. Sprint 02 features
+
+Everything added in Sprint 02 is additive: rolling the code back to Sprint 01
+leaves the new tables in place and unused (the Sprint 01 code ignores them),
+so no data is lost and a later redeploy of Sprint 02 picks up where it was.
+Don't drop the tables to "clean up". An automation rule misbehaving: turn it
+off on Automation → Rules, or pause the `automation-rules` job in the
+Automation Centre.
+
+## 7. The Ecosystem Bridge
 
 If it was ever enabled and misbehaves: unset `ECOSYSTEM_BRIDGE_LIVE` (the
 kill switch; nothing is sent or accepted from the next request on), then
