@@ -73,10 +73,12 @@ export async function integrationHealth(now = Date.now()): Promise<IntegrationHe
 
   // Anthropic: the key, and the last call any feature made.
   const [ai] = await q<{ last: Date | null }>("SELECT greatest((SELECT max(at) FROM lab_ai_runs), (SELECT max(day)::timestamptz FROM idea_usage WHERE calls > 0 AND kind LIKE 'ai%'), (SELECT max(day)::timestamptz FROM comp_usage WHERE kind = 'ai' AND units > 0)) AS last");
+  const [use] = await q<{ calls: number; failed: number; tokens: number }>("SELECT count(*)::int AS calls, count(*) FILTER (WHERE NOT ok)::int AS failed, COALESCE(sum(input_tokens + output_tokens), 0)::bigint AS tokens FROM ai_calls WHERE at >= now() - interval '7 days'");
+  const byWhat = await q<{ what: string; calls: number; tokens: number }>("SELECT what, count(*)::int AS calls, COALESCE(sum(input_tokens + output_tokens), 0)::bigint AS tokens FROM ai_calls WHERE at >= now() - interval '7 days' GROUP BY what ORDER BY 3 DESC LIMIT 5");
   out.push({
     id: "anthropic", label: "Claude (Anthropic)", direction: "sends text for analysis; daily caps in Settings → Limits",
     state: !process.env.ANTHROPIC_API_KEY?.trim() ? "off" : keys.get("anthropic")?.unreadable ? "failed" : ageState(ai?.last ?? null, 7 * 24 * HOUR, now),
-    lastOk: ai?.last ?? null, detail: ["Story Lab, Idea Feed, Competitors, intake fallback, summaries"], errors: keys.get("anthropic")?.unreadable ? ["the saved key can't be decrypted: enter it again"] : [], quota: "daily caps: Settings → Limits & spending",
+    lastOk: ai?.last ?? null, detail: ["Story Lab, Idea Feed, Competitors, intake fallback, summaries", `Last 7 days: ${use?.calls ?? 0} call(s), ${Number(use?.tokens ?? 0).toLocaleString("en-US")} tokens${use?.failed ? `, ${use.failed} failed` : ""}`, ...byWhat.map((b) => `· ${b.what || "other"}: ${b.calls} call(s), ${Number(b.tokens).toLocaleString("en-US")} tokens`)], errors: keys.get("anthropic")?.unreadable ? ["the saved key can't be decrypted: enter it again"] : [], quota: "daily caps: Settings → Limits & spending",
     actions: [{ label: "Limits", href: "/settings#limits" }],
   });
 

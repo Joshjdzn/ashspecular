@@ -46,6 +46,8 @@ type LabQuery = {
   scripterr?: string;
   /** Unassigned videos: open the list; the title just linked, or why it couldn't be. */
   open?: string; linked?: string; linkerr?: string;
+  /** Unassigned videos: one channel, and the page (60 a page, F12). */
+  uach?: string; uapage?: string;
 };
 /**
  * What Story Lab and Claude's ideas both read: every Stories channel's videos
@@ -106,6 +108,20 @@ export const storyContext = async (): Promise<StoryContext> => {
   for (const w of b.live) available.set(w.channelId, (available.get(w.channelId) ?? 0) + 1);
   return { briefs, published: b.published, planned: b.planned, available };
 };
+
+/** One page of the unassigned videos, newest first, optionally one channel's (F12: the page no longer carries every one). */
+export const UNASSIGNED_PAGE = 60;
+function unassignedPage(videos: Array<{ title: string; channel: string; url: string; publishedAt: Date; views: number | null }>, query: LabQuery) {
+  const channels = [...new Set(videos.map((v) => v.channel))].sort((a, b) => a.localeCompare(b));
+  const channel = query.uach && channels.includes(query.uach) ? query.uach : null;
+  const picked = videos.filter((v) => !channel || v.channel === channel).sort((a, b) => b.publishedAt.getTime() - a.publishedAt.getTime());
+  const pages = Math.max(1, Math.ceil(picked.length / UNASSIGNED_PAGE));
+  const page = Math.min(pages, Math.max(1, Number.parseInt(query.uapage ?? "1", 10) || 1));
+  return {
+    videos: picked.slice((page - 1) * UNASSIGNED_PAGE, page * UNASSIGNED_PAGE).map((u) => ({ title: u.title, channel: u.channel, url: u.url, publishedAt: u.publishedAt, views: u.views })),
+    count: picked.length, all: videos.length, channels, channel, page, pages,
+  };
+}
 
 const storyLab = async (query: LabQuery, check?: { title: string; text: string }) => {
   const [s, kept, b, runs] = await Promise.all([
@@ -237,10 +253,7 @@ const storyLab = async (query: LabQuery, check?: { title: string; text: string }
     focusChoices: focusChoices(),
     // Every Stories upload with no script anywhere — attached, in Story Lab or delivered on the Scripts tab.
     unassigned: {
-      videos: stories
-        .filter((u) => !scriptFor({ title: u.title }))
-        .sort((a, b) => b.publishedAt.getTime() - a.publishedAt.getTime())
-        .map((u) => ({ title: u.title, channel: u.channel, url: u.url, publishedAt: u.publishedAt, views: u.views })),
+      ...unassignedPage(stories.filter((u) => !scriptFor({ title: u.title })), query),
       total: stories.length,
       open: query.open === "unassigned",
       linked: (query.linked ?? "").slice(0, 200),

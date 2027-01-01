@@ -19,6 +19,23 @@ export interface Release {
 
 export const RELEASES: Release[] = [
   {
+    id: "2027-01-02-sprint-01-foundation",
+    title: "Specular HQ: sign-in per person, the executive view, and safer data",
+    changes: [
+      { text: "Everyone can have their own sign-in with a role (owner, manager, editor, narrator and more). Editors and narrators see only their own work, on My assignments. The shared password still works and signs you in as the owner. Invite people from Settings → Security & accounts.", href: "/settings/security" },
+      { text: "Executive Overview: the business, production health per category, and the decisions waiting on you, each with its reason.", href: "/executive" },
+      { text: "Production Control: every video as a timeline, a board by stage, coverage and bottlenecks, with each video's full history.", href: "/production/control" },
+      { text: "Publications: when an upload can't be matched to its video for sure, it waits for you to confirm instead of being guessed. Undo any match.", href: "/publications" },
+      { text: "Team & workload: who has what due, time off, and work that lands on someone's day off.", href: "/people" },
+      { text: "Shorts reserve: finished Shorts per channel and how many days of posting they cover.", href: "/production/shorts" },
+      { text: "Production policies: set when first cuts, revisions, thumbnails and QA are due, per channel or for the studio, from a date on.", href: "/settings/policies" },
+      { text: "Audit history: every change, who made it and when, with Undo where it can be undone. Deleting a finance entry now voids it, and you can restore it.", href: "/audit" },
+      { text: "Automation Centre and Integrations show what runs by itself, when it last worked, and Claude's usage over the last 7 days.", href: "/integrations" },
+      { text: "The sidebar is grouped by area, with pins and a search (press / or Ctrl K). On a phone it's a menu at the top. Add the board to your Home Screen for its own icon.", href: "/" },
+      { text: "Every video lists and Story Lab's unassigned videos now come a page at a time, so they open much faster on big channels. Sort and filter stay as they were.", href: "/uploads/all?cat=stories" },
+    ],
+  },
+  {
     id: "2027-01-01-bulk-scripts",
     title: "Bulk add scripts: paste them all, each goes to its video",
     changes: [

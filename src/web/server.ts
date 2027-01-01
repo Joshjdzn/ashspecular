@@ -70,6 +70,7 @@ import { registerOperations } from "./routes/operations.js";
 import { registerProductionControl } from "./routes/productioncontrol.js";
 import { registerEcosystem } from "./routes/ecosystem.js";
 import { registerPeople } from "./routes/people.js";
+import { MANIFEST, icon } from "./icons.js";
 import { startNarrationJobs } from "../jobs/narration.js";
 import { scheduleJob } from "../jobs/runner.js";
 import { dueBillsPreview, postDueBills } from "../db/finance.js";
@@ -308,6 +309,10 @@ export async function buildApp(opts: { everyRoute?: boolean; onRoute?: (method: 
   });
 
   app.get("/healthz", async () => ({ ok: true }));
+  // The Home Screen app (public: no data; iOS fetches these without cookies).
+  app.get("/manifest.webmanifest", async (_request, reply) => reply.type("application/manifest+json").header("Cache-Control", "public, max-age=86400").send(JSON.stringify(MANIFEST)));
+  for (const size of [192, 512] as const) app.get(`/icon-${size}.png`, async (_request, reply) => reply.type("image/png").header("Cache-Control", "public, max-age=604800").send(icon(size)));
+  app.get("/apple-touch-icon.png", async (_request, reply) => reply.type("image/png").header("Cache-Control", "public, max-age=604800").send(icon(180)));
   app.get("/readyz", async (_request, reply) => {
     if (!hasDatabase) return reply.code(503).send({ ok: false, reason: "no database" });
     try {

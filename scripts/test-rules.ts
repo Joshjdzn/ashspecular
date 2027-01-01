@@ -1175,8 +1175,8 @@ const chPage = renderUploads(shellFix, {
 }, new Date("2026-09-26T12:00:00Z"));
 t("the page is the channel's", chPage.includes("<h1>Specular FNAF</h1>"), true);
 t("…with the way back and every Stories channel to switch to", [chPage.includes('href="/uploads?cat=stories">← All Stories'), chPage.includes('href="/uploads/channel/studios"')], [true, true]);
-t("every video is listed, sixty showing", [(chPage.match(/class="evrow /g) ?? []).length, (chPage.match(/class="evrow [^"]*"[^>]*data-k="[a-z]+" hidden/g) ?? []).length], [70, 10]);
-t("…each with how it did against the usual", chPage.includes('data-m="3.0000" data-k="up"'), true);
+t("every video is listed (70, one page of 100), with the count", [(chPage.match(/class="evrow /g) ?? []).length, chPage.includes('<span id="evcount">70</span>'), chPage.includes('class="pager"')], [70, true, false]);
+t("…each with how it did against the usual", [chPage.includes('class="evrow up"'), chPage.includes("3.0×") || chPage.includes("3×")], [true, true]);
 t("outliers: the usual, the best, the weakest", [chPage.includes("Outliers"), chPage.includes("11K") || chPage.includes("12K"), chPage.includes("The spread")], [true, true, true]);
 t("the range tabs stay on the channel", chPage.includes('href="/uploads/channel/fnaf?range=30"'), true);
 t("the page's scripts compile", [...chPage.matchAll(/<script[^>]*>([\s\S]*?)<\/script>/g)].every((m) => { try { new Function(m[1]!); return true; } catch { return false; } }), true);
@@ -1695,14 +1695,16 @@ const labBase = {
   scripts: 1, words: 1000, matched: 0, ideas: [], blueprint: null, picked: { format: "insert", hero: "", world: "", power: "", target: "" },
   check: null, contrast: null, results: [], coverage: { heroes: [], worlds: [], done: new Set<string>() }, formats: [],
 };
-const uaShut = renderStoryLab(shellFix, { ...labBase, unassigned: { videos: uaVideos, total: 10, open: false, linked: "", error: "" } });
+const uaShut = renderStoryLab(shellFix, { ...labBase, unassigned: { videos: uaVideos, count: 2, all: 2, channels: ["Specular FNAF", "Specular Studios"], channel: null, page: 1, pages: 1, total: 10, open: false, linked: "", error: "" } });
 t("a section says how many uploads have no script, closed until clicked", [uaShut.includes('<details class="panel ideas unassigned" id="unassigned">'), /Unassigned videos <span class="uacount">2</.test(uaShut), uaShut.includes("8 of 10 have one")], [true, true, true]);
 t("…each video can have its script linked right there, by its title", [(uaShut.match(/<form class="sform uaform" method="post" action="\/story-lab\/scripts">/g) ?? []).length, uaShut.includes('name="title" value="Could Batman Survive The Purge?"'), uaShut.includes('name="from" value="unassigned"')], [2, true, true]);
 t("…titles are escaped", uaShut.includes("<FNAF>"), false);
+const uaMany = renderStoryLab(shellFix, { ...labBase, unassigned: { videos: uaVideos, count: 130, all: 130, channels: ["Specular FNAF", "Specular Studios"], channel: "Specular FNAF", page: 2, pages: 3, total: 200, open: true, linked: "", error: "" } });
+t("…paged on the server (F12): page 2 of 3 links both ways and keeps the channel", [uaMany.includes("Page 2 of 3"), uaMany.includes("uach=Specular+FNAF&amp;uapage=3#unassigned"), uaMany.includes('<option value="Specular FNAF" selected>')], [true, true, true]);
 t("…and its channel picker's script compiles", [...uaShut.matchAll(/<script[^>]*>([\s\S]*?)<\/script>/g)].every((m) => { try { new Function(m[1]!); return true; } catch { return false; } }), true);
-const uaBack = renderStoryLab(shellFix, { ...labBase, unassigned: { videos: uaVideos.slice(1), total: 10, open: true, linked: "What If Gojo Was In FNAF?", error: "" } });
+const uaBack = renderStoryLab(shellFix, { ...labBase, unassigned: { videos: uaVideos.slice(1), count: 1, all: 1, channels: ["Specular FNAF", "Specular Studios"], channel: null, page: 1, pages: 1, total: 10, open: true, linked: "What If Gojo Was In FNAF?", error: "" } });
 t("after linking it comes back open, saying so", [uaBack.includes('id="unassigned" open'), uaBack.includes("Script linked to <b>What If Gojo Was In FNAF?</b>. It's that video's script now")], [true, true]);
-t("…and with nothing unassigned it says so", renderStoryLab(shellFix, { ...labBase, unassigned: { videos: [], total: 3, open: true, linked: "", error: "" } }).includes("Every Stories upload has its script"), true);
+t("…and with nothing unassigned it says so", renderStoryLab(shellFix, { ...labBase, unassigned: { videos: [], count: 0, all: 0, channels: ["Specular FNAF", "Specular Studios"], channel: null, page: 1, pages: 1, total: 3, open: true, linked: "", error: "" } }).includes("Every Stories upload has its script"), true);
 
 section("My Day — Ash's work as time");
 const wNow = new Date("2026-09-27T15:00:00Z"); // 11 AM ET
@@ -3447,6 +3449,54 @@ section("Shorts reserve — days of posting covered, never guessed");
   t("B posts 1 a day with 20 ready: fine", r.find((x) => x.channel === "B")?.tone, "ok");
   t("C has no posting history: days covered is unknown, not invented", [r.find((x) => x.channel === "C")?.daysCovered, r.find((x) => x.channel === "C")?.tone], [null, "unknown"]);
   t("a channel that posts but has nothing tracked shows with zero ready", reserve([], new Map([["D", 28]]), 3)[0], { channel: "D", counts: {}, ready: 0, inProgress: 0, perDay: 1, daysCovered: 0, tone: "short" });
+}
+
+section("Every-video list — sorted, filtered and paged on the server (F12)");
+{
+  const { parseListQuery, pickVideos, offFromCookie, PAGE_SIZE } = await import("../src/web/videolist.js");
+  const rows = Array.from({ length: 250 }, (_, i) => ({ id: i, t: 1_000_000 - i, v: i === 7 ? 999_999 : i, m: i % 10 === 0 ? -1 : (i % 7) / 3, k: i % 50 === 3 ? "up" : i % 50 === 4 ? "down" : "mid", c: i % 3 }));
+  const first = pickVideos(rows, parseListQuery({}));
+  t("250 videos: 3 pages of 100, newest first", [first.total, first.pages, first.rows.length, first.rows[0]!.id, PAGE_SIZE], [250, 3, 100, 0, 100]);
+  t("the last page has the rest; a page past the end shows the last", [pickVideos(rows, parseListQuery({ page: "3" })).rows.length, pickVideos(rows, parseListQuery({ page: "99" })).page], [50, 3]);
+  t("most viewed puts the biggest first", pickVideos(rows, parseListQuery({ sort: "v" })).rows[0]!.id, 7);
+  const weak = pickVideos(rows, parseListQuery({ sort: "w", page: "3" })).rows;
+  t("weakest puts unscored videos last", weak[weak.length - 1]!.m, -1);
+  t("outliers up shows only those", pickVideos(rows, parseListQuery({ f: "up" })).rows.every((r) => r.k === "up"), true);
+  const chosen = parseListQuery({ ch: ["-", "0", "2"] });
+  t("the Channels form leaves out the unticked channel; none ticked leaves out all", [pickVideos(rows, chosen).rows.some((r) => r.c === 1), pickVideos(rows, parseListQuery({ ch: "-" })).total], [false, 0]);
+  t("bad input falls back to the defaults", parseListQuery({ sort: "x'--", f: "<b>", page: "-5" }), { sort: "t", only: "all", page: 1, off: null });
+  t("the remembered choice reads only numbers", [...offFromCookie("1,abc,4,;drop")], [1, 4]);
+}
+
+section("Video scoring — the same results without re-sorting each channel per video (F12)");
+{
+  const { scoreAll, scoreVideo } = await import("../src/web/performance.js");
+  let seed = 7;
+  const rnd = () => ((seed = (seed * 1103515245 + 12345) % 2147483648) / 2147483648);
+  const now = new Date("2027-01-01T12:00:00Z");
+  const vids = Array.from({ length: 400 }, (_, i) => {
+    const publishedAt = new Date(now.getTime() - Math.floor(rnd() * 200) * 86_400_000 - (i % 5 === 0 ? 0 : Math.floor(rnd() * 20) * 3_600_000));
+    const views = rnd() < 0.05 ? null : Math.floor(rnd() * 100_000);
+    const snapshots = rnd() < 0.5 ? [{ at: new Date(publishedAt.getTime() + 24 * 3_600_000), views: Math.floor(rnd() * 20_000) }, { at: new Date(publishedAt.getTime() + 168 * 3_600_000), views: Math.floor(rnd() * 60_000) }] : [];
+    return { videoId: `v${i}`, channel: i % 3 === 0 ? "A" : "B", publishedAt, views, snapshots };
+  });
+  const fast = scoreAll(vids, now);
+  const slow = new Map<string, unknown>();
+  for (const v of vids) { const p = scoreVideo(v, vids.filter((o) => o.channel === v.channel), now); if (p) slow.set(v.videoId, p); }
+  t("scoreAll matches scoring each video on its own, video for video (ties on publish time included)", [fast.size, JSON.stringify([...fast].sort()) === JSON.stringify([...slow].sort())], [slow.size, true]);
+}
+
+section("Home Screen app — manifest and icons, no service worker");
+{
+  const { iconPng, MANIFEST } = await import("../src/web/icons.js");
+  const png = iconPng(192);
+  const { inflateSync } = await import("node:zlib");
+  const idat = png.subarray(png.indexOf("IDAT") + 4, png.indexOf("IEND") - 8);
+  t("the icon is a real 192×192 PNG whose pixels decompress to the right size", [png.subarray(1, 4).toString(), png.readUInt32BE(16), png.readUInt32BE(20), inflateSync(idat).length], ["PNG", 192, 192, (192 * 4 + 1) * 192]);
+  t("the manifest opens the board standalone, dark, with both icon sizes", [MANIFEST.display, MANIFEST.start_url, MANIFEST.icons.map((i) => i.sizes)], ["standalone", "/", ["192x192", "512x512"]]);
+  const { layout } = await import("../src/web/page.js");
+  const html = layout("X", null, "");
+  t("every page links the manifest and the iPhone icon, and registers no service worker", [html.includes('rel="manifest" href="/manifest.webmanifest"'), html.includes('rel="apple-touch-icon"'), /serviceWorker/.test(html)], [true, true, false]);
 }
 
 section("Release safety — migrations, environments, the start policy");

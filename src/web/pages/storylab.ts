@@ -69,7 +69,14 @@ export interface StoryLabData {
   library?: { scripts: StoredScript[]; drive: number; error: string };
   /** Stories uploads with no script anywhere, newest first, to link one to. */
   unassigned?: {
+    /** One page of them (newest first), of `count` (after the channel filter) and `all` unassigned. */
     videos: Array<{ title: string; channel: string; url: string; publishedAt: Date; views: number | null }>;
+    count: number;
+    all: number;
+    channels: string[];
+    channel: string | null;
+    page: number;
+    pages: number;
     total: number;
     open: boolean;
     linked: string;
@@ -275,10 +282,8 @@ function writeNextPanel(
  * is how the board finds a video's script; it then leaves this list.
  */
 function unassignedPanel(u: NonNullable<StoryLabData["unassigned"]>): string {
-  const LIMIT = 60;
-  const channels = [...new Set(u.videos.map((v) => v.channel))].sort((a, b) => a.localeCompare(b));
   const rowsHtml = u.videos
-    .map((v, i) => `<li class="uarow" data-ch="${esc(v.channel)}"${i >= LIMIT ? " hidden data-more" : ""}>
+    .map((v) => `<li class="uarow" data-ch="${esc(v.channel)}">
       <div class="uahead">
         <span class="cdot" style="--ch:${channelColour(v.channel)}"></span>
         <a class="uat" href="${esc(safeUrl(v.url))}" target="_blank" rel="noreferrer" title="${esc(v.title)} — on YouTube">${esc(v.title)}</a>
@@ -297,36 +302,25 @@ function unassignedPanel(u: NonNullable<StoryLabData["unassigned"]>): string {
       </div>
     </li>`)
     .join("");
+  const pageHref = (page: number) => `/story-lab?${new URLSearchParams({ open: "unassigned", ...(u.channel ? { uach: u.channel } : {}), ...(page > 1 ? { uapage: String(page) } : {}) }).toString()}#unassigned`;
+  const pager = u.pages > 1
+    ? `<nav class="pager" aria-label="Unassigned pages">${u.page > 1 ? `<a class="clear secondary" href="${esc(pageHref(u.page - 1))}" rel="prev">← Newer</a>` : ""}<span class="sub">Page ${u.page} of ${u.pages}</span>${u.page < u.pages ? `<a class="clear secondary" href="${esc(pageHref(u.page + 1))}" rel="next">Older →</a>` : ""}</nav>`
+    : "";
   return `<details class="panel ideas unassigned" id="unassigned"${u.open ? " open" : ""}>
-    <summary><h2>Unassigned videos <span class="uacount">${u.videos.length}</span> <span class="sub">— Stories uploads with no script attached, ${u.total ? `${u.total - u.videos.length} of ${u.total} have one` : "none uploaded yet"}</span></h2></summary>
+    <summary><h2>Unassigned videos <span class="uacount">${u.all}</span> <span class="sub">— Stories uploads with no script attached, ${u.total ? `${u.total - u.all} of ${u.total} have one` : "none uploaded yet"}</span></h2></summary>
     ${u.linked ? `<div class="ualinked" role="status">✓ Script linked to <b>${esc(u.linked)}</b>. It's that video's script now, and Story Lab learns from it once it's 150 words or more.</div>` : ""}
     ${u.error ? `<div class="scripterr" role="alert">${esc(u.error)}</div>` : ""}
     <p class="hint bkhint">Got a pile of them? <a class="clear secondary" href="/scripts/bulk">Bulk add scripts</a> — paste them all in one box and each goes to its video.</p>
     ${
-      u.videos.length
-        ? `<div class="uabar">
-            <label>Channel <select class="uapick"><option value="">Every channel</option>${channels.map((c) => `<option value="${esc(c)}">${esc(c)}</option>`).join("")}</select></label>
-            <span class="hint-inline">Linking files the script under the video's title — how the board finds a video's script — and it joins what Story Lab learns from.</span>
-          </div>
+      u.all
+        ? `<form class="uabar" method="get" action="/story-lab#unassigned">
+            <input type="hidden" name="open" value="unassigned">
+            <label>Channel <select class="uapick" name="uach" data-autosubmit><option value="">Every channel</option>${u.channels.map((c) => `<option value="${esc(c)}"${c === u.channel ? " selected" : ""}>${esc(c)}</option>`).join("")}</select></label>
+            <noscript><button class="clear secondary">Show</button></noscript>
+            <span class="hint-inline">${u.channel ? `${u.count} on ${esc(u.channel)} · ` : ""}Linking files the script under the video's title — how the board finds a video's script — and it joins what Story Lab learns from.</span>
+          </form>
           <ul class="ualist">${rowsHtml}</ul>
-          ${u.videos.length > LIMIT ? `<button type="button" class="clear secondary uamore">Show all ${u.videos.length}</button>` : ""}
-          ${SCRIPT_OPEN}
-          (function () {
-            var box = document.getElementById("unassigned");
-            var pick = box.querySelector(".uapick"), more = box.querySelector(".uamore"), all = false;
-            function draw() {
-              var ch = pick.value, n = 0;
-              box.querySelectorAll(".uarow").forEach(function (row) {
-                var show = !ch || row.getAttribute("data-ch") === ch;
-                if (show) n += 1;
-                row.hidden = !show || (!all && !ch && n > ${LIMIT});
-              });
-              if (more) more.hidden = all || !!ch;
-            }
-            pick.addEventListener("change", draw);
-            if (more) more.addEventListener("click", function () { all = true; draw(); });
-          })();
-          </script>`
+          ${pager}`
         : `<p class="hint">Every Stories upload has its script. New uploads land here until theirs is linked.</p>`
     }
   </details>`;

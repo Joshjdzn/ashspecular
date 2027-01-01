@@ -89,12 +89,18 @@ const verdictOf = (multiple: number): Verdict => (multiple >= BREAKOUT ? "breako
 /** Score one video against the channel's videos published before it. */
 export function scoreVideo(v: VideoViews, channelVideos: VideoViews[], now: Date = new Date()): Performance | null {
   if (v.views === null) return null;
-  const age = (now.getTime() - v.publishedAt.getTime()) / HOUR;
-  if (age < 3) return null; // too early to say anything
   const prior = channelVideos
     .filter((o) => o.videoId !== v.videoId && o.publishedAt < v.publishedAt)
     .sort((a, b) => b.publishedAt.getTime() - a.publishedAt.getTime())
     .slice(0, 20);
+  return scoreAgainst(v, prior, now);
+}
+
+/** Score a video against the (up to) twenty published just before it on its channel, newest first. */
+function scoreAgainst(v: VideoViews, prior: VideoViews[], now: Date): Performance | null {
+  if (v.views === null) return null;
+  const age = (now.getTime() - v.publishedAt.getTime()) / HOUR;
+  if (age < 3) return null; // too early to say anything
 
   const tryAge = (hours: number, basis: string, value: number | null): Performance | null => {
     if (value === null) return null;
@@ -138,10 +144,20 @@ export function scoreAll(videos: VideoViews[], now: Date = new Date()): Map<stri
     if (!byChannel.has(v.channel)) byChannel.set(v.channel, []);
     byChannel.get(v.channel)!.push(v);
   }
+  // Each channel sorted once, newest first (stable, so ties keep their order as scoreVideo's sort does);
+  // a video's prior twenty are then the next ones strictly older than it — the same as scoreVideo, without
+  // re-sorting the channel for every video (F12: this was quadratic).
   const out = new Map<string, Performance>();
   for (const list of byChannel.values()) {
-    for (const v of list) {
-      const p = scoreVideo(v, list, now);
+    const sorted = [...list].sort((a, b) => b.publishedAt.getTime() - a.publishedAt.getTime());
+    let older = 0;
+    for (let i = 0; i < sorted.length; i++) {
+      const v = sorted[i]!;
+      if (older <= i) older = i + 1;
+      while (older < sorted.length && sorted[older]!.publishedAt.getTime() >= v.publishedAt.getTime()) older++;
+      const prior: VideoViews[] = [];
+      for (let j = older; j < sorted.length && prior.length < 20; j++) if (sorted[j]!.videoId !== v.videoId) prior.push(sorted[j]!);
+      const p = scoreAgainst(v, prior, now);
       if (p) out.set(v.videoId, p);
     }
   }

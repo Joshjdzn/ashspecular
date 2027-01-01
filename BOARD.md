@@ -735,6 +735,87 @@ Discord message.
 
 A row the parser wasn't sure about is flagged **needs a look**.
 
+## Sign-in, roles and the executive layer
+
+**Accounts.** Each person can have their own sign-in (email and password, at
+least 12 characters) with a role: owner, administrator, department manager,
+production manager, finance manager, editor, narrator, script writer, viewer
+and a few more. A role is a preset of permissions; the owner can add or take
+away single permissions and limit someone to some channels. Everything is
+refused unless the role allows it, and the check happens on the server for
+every page and every form, not by hiding links. Editors and narrators land on
+**My assignments** (`/me`) and see only their own work. The shared password
+still works and signs in as the owner account, so nothing changes for you
+until you invite someone. New accounts come from an invitation link
+(Settings → Security & accounts); an accepted invitation waits until you
+activate it, and nobody is sent an email by the board. Ten wrong passwords
+lock an account for a while. Suspending someone signs them out everywhere at
+once. Security, Data & recovery and the Ecosystem Bridge are yours only.
+
+**Executive Overview** (`/executive`): this month's recorded revenue,
+expenses and profit (YouTube Analytics' estimate shown apart, labelled as an
+estimate), production health per category for the next two weeks, the
+decisions waiting on you with the reason for each, and what runs by itself.
+
+**Production Control** (`/production/control`): the same videos as a
+timeline, a board by stage, coverage and bottlenecks. Each video opens a
+history that only shows what's known: a stage the board never recorded is
+marked unknown rather than guessed. Script review stages (received, in
+review, changes requested, approved) can be set there.
+
+**Publications** (`/publications`): the posting check matches an upload to
+its video on evidence (its link, the title, the date, the channel, a number
+in the title). A match it's sure of is confirmed; one it isn't waits here
+with the candidates for you to pick, and any match can be undone. An upload
+from before a video existed never matches it.
+
+**Team & workload** (`/people`): each person's overdue work and what's due
+in the next 7 and 14 days, time off and unavailability (dates only, no
+reasons), and **Conflicts**: work due on a day its person is off, or on a
+studio day off, with what to do. Editors' due dates are their first cuts,
+from the editing policy.
+
+**Shorts reserve** (`/production/shorts`): Shorts tracked one by one (idea
+through QA to ready, given a slot, posted), and per channel how many days of
+posting the ready ones cover at the pace the channel actually posted over the
+last 28 days. With no posting history it says so instead of guessing. The
+daily batch records and their counts stay as they were.
+
+**Production policies** (Settings → Production policies): when first cuts,
+revisions, thumbnails and QA are due, as days before the upload and a time in
+New York time, for the whole studio, a category or one channel (the most
+specific wins). A policy applies from its start date only, so deadlines that
+already passed are never recalculated, and ending one keeps it in the
+history. A time that doesn't exist on a clock-change day is flagged.
+
+**Audit history** (`/audit`): every change — who, when, before and after,
+with secrets, bank details and contact details blanked — and Undo for the
+ones that can be undone. Deleting a finance entry now voids it (restorable)
+instead of erasing it.
+
+**Automation Centre** (`/automation`) lists every job: when it last ran,
+whether it worked, pause and resume, run now. Jobs no longer run twice when
+two copies of the board are up. **Integrations** (`/integrations`) shows each
+connection's real state from what it last did, and Claude's calls and tokens
+over the last 7 days (never the text sent).
+
+**Ecosystem Bridge** (Settings → Ecosystem Bridge, owner only): the
+groundwork for Specular HQ to exchange a few agreed things with Ash HQ and
+Entertainment OS. It is off: nothing is sent or accepted unless the server's
+`ECOSYSTEM_BRIDGE_LIVE` is `on` *and* you enable a connection, and no real
+connection has been made. Ash HQ could send only availability dates (never
+reasons, health, money or messages); Entertainment OS only research
+suggestions, which never become assignments by themselves.
+
+**The sidebar** is grouped by area (Command, Production, Content, People,
+Business, System), with pins, a search (`/` or Ctrl K) and, on a phone, a
+menu at the top. Add the board to your Home Screen for its own icon (it still
+needs the network; nothing is stored offline).
+
+**Long lists** (every video on a category or channel, Story Lab's unassigned
+videos) come a page at a time, sorted and filtered on the server, so they
+open quickly however many videos there are.
+
 ## Finance — where money comes from, where it goes, and whether each channel pays
 
 **Finance** in the sidebar is its own section with its own tabs: Overview,
