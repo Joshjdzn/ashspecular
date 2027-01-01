@@ -8,6 +8,7 @@ import type { Ctx } from "./test-db-sprint.js";
 export async function s02DbTests(ctx: Ctx): Promise<void> {
   await authorizationMatrix(ctx);
   await jobFencing(ctx);
+  await identitySequences(ctx);
 }
 
 const PUBLIC_GET = ["/login", "/healthz", "/readyz", "/calendar.ics", "/manifest.webmanifest", "/icon-192.png", "/icon-512.png", "/apple-touch-icon.png", "/invite/:token", "/reset/:token"];
@@ -193,4 +194,42 @@ async function jobFencing({ t, pool }: Ctx): Promise<void> {
   t("after a crash (or a deploy that killed the worker) the next claim takes over and records the run as abandoned", ["runId" in recover, crashed], [true, "abandoned"]);
   await pool.query("UPDATE job_state SET lease_owner = NULL, lease_until = NULL, lease_token = NULL, running_run_id = NULL WHERE name = $1", [name]);
   await pool.query("DROP TABLE s02_fence_probe");
+}
+
+/** S02-F06: every order of link changes keeps each YouTube channel's history apart. */
+async function identitySequences({ t, pool }: Ctx): Promise<void> {
+  const { setChannelLink, reconcileIdentity, archiveLabel } = await import("../src/jobs/youtube.js");
+  const A = "UCsyntheticIdentityAAAA1", B = "UCsyntheticIdentityBBBB2";
+  const fresh = async (ch: string) => {
+    await pool.query("DELETE FROM youtube_channels WHERE channel = $1", [ch]);
+    await setChannelLink(ch, `https://www.youtube.com/@${ch.replace(/\W/g, "")}-a`);
+    await reconcileIdentity(ch, A, "A", "a");
+    for (let i = 0; i < 2; i++) await pool.query("INSERT INTO uploads (video_id, channel, title, published_at, url, format, board, youtube_channel_id) VALUES ($1, $2, $3, now() - interval '40 days', 'https://youtu.be/x', 'long', true, $4)", [`${ch.slice(-4)}A${i}`.replace(/\W/g, "x"), ch, `A upload ${i}`, A]);
+    // An upload read before identities were kept: it was read under A.
+    await pool.query("INSERT INTO uploads (video_id, channel, title, published_at, url, format, board, youtube_channel_id) VALUES ($1, $2, 'A legacy upload', now() - interval '90 days', 'https://youtu.be/x', 'long', true, NULL)", [`${ch.slice(-4)}Aleg`.replace(/\W/g, "x"), ch]);
+  };
+  const onChannel = async (ch: string) => Number((await pool.query("SELECT count(*)::int AS n FROM uploads WHERE channel = $1", [ch])).rows[0].n);
+  const archivedA = async (ch: string) => Number((await pool.query("SELECT count(*)::int AS n FROM uploads WHERE channel = $1", [archiveLabel(ch, A)])).rows[0].n);
+
+  const c1 = "Specular Law";
+  await fresh(c1);
+  await setChannelLink(c1, "");
+  const reconnected = await reconcileIdentity(c1, A, null, "a again");
+  t("A → disconnected → A: reconnected, all three uploads still the channel's", [reconnected, await onChannel(c1)], ["reactivated", 3]);
+
+  const c2 = "Specular Force";
+  await fresh(c2);
+  await setChannelLink(c2, "");
+  const swapped = await reconcileIdentity(c2, B, "B", "b");
+  t("A → disconnected → B: A's uploads (the legacy one too) are archived under A, not mixed into B", [swapped, await onChannel(c2), await archivedA(c2)], ["replaced", 0, 3]);
+  const back = await reconcileIdentity(c2, A, null, "a");
+  t("…then B → A: A's history comes back and B is archived", [back, await onChannel(c2)], ["reactivated", 3]);
+
+  const c3 = "Specular Torch";
+  await fresh(c3);
+  const race = await Promise.all([reconcileIdentity(c3, B, "B", "b"), reconcileIdentity(c3, B, "B", "b")]);
+  const actives = Number((await pool.query("SELECT count(*)::int AS n FROM youtube_channel_identities WHERE channel = $1 AND status = 'active'", [c3])).rows[0].n);
+  t("two link updates at once: one replaces, the other sees it's the same; one active identity; A's uploads archived once", [race.slice().sort(), actives, await archivedA(c3)], [["replaced", "same"], 1, 3]);
+  const views = Number((await pool.query("SELECT count(*)::int AS n FROM uploads WHERE video_id LIKE '%A0' OR video_id LIKE '%A1' OR video_id LIKE '%Aleg'")).rows[0].n);
+  t("no upload was deleted in any of these sequences", views >= 9, true);
 }

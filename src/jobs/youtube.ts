@@ -301,12 +301,25 @@ export const archiveLabel = (channel: string, youtubeId: string) => `${channel} 
  */
 export async function reconcileIdentity(channel: string, youtubeId: string, title: string | null, input: string): Promise<"same" | "first" | "reactivated" | "replaced"> {
   return inTransaction(async (c) => {
-    const { rows: ids } = await c.query<{ id: string; youtube_id: string; status: string; archive_label: string | null }>(
-      "SELECT id, youtube_id, status, archive_label FROM youtube_channel_identities WHERE channel = $1 FOR UPDATE",
+    // One link change per channel at a time, even when it has no identity rows yet to lock (S02-F06).
+    await c.query("SELECT pg_advisory_xact_lock(hashtext('channel-identity'), hashtext($1))", [channel]);
+    const { rows: ids } = await c.query<{ id: string; youtube_id: string; status: string; archive_label: string | null; linked_at: Date }>(
+      "SELECT id, youtube_id, status, archive_label, linked_at FROM youtube_channel_identities WHERE channel = $1 ORDER BY linked_at DESC, id DESC FOR UPDATE",
       [channel],
     );
-    const active = ids.find((i) => i.status === "active");
+    // The channel's current holder: the active identity, or — after a disconnect — the one that was disconnected.
+    // Its uploads still sit under the channel's name, so linking a different channel must archive them either way.
+    const active = ids.find((i) => i.status === "active") ?? ids.find((i) => i.status === "disconnected");
     const known = ids.find((i) => i.youtube_id === youtubeId);
+    if (active && active.status === "disconnected" && active.youtube_id === youtubeId) {
+      await c.query("UPDATE youtube_channel_identities SET status = 'active', ended_at = NULL, input = $2, title = COALESCE($3, title) WHERE id = $1", [active.id, input, title]);
+      await audit({ action: "channel.identity.reconnected", entityType: "channel", entityId: channel, after: { youtubeId } }, c);
+      return "reactivated";
+    }
+    if (active && active.youtube_id !== youtubeId) {
+      // Uploads read before identities were kept belong to the holder they were read under, not to the new channel.
+      await c.query("UPDATE uploads SET youtube_channel_id = $2 WHERE channel = $1 AND youtube_channel_id IS NULL", [channel, active.youtube_id]);
+    }
     if (active?.youtube_id === youtubeId) {
       await c.query("UPDATE youtube_channel_identities SET input = $2, title = COALESCE($3, title) WHERE id = $1", [active.id, input, title]);
       await c.query("UPDATE youtube_channels SET backfilled_at = COALESCE(backfilled_at, now()), other_backfilled_at = COALESCE(other_backfilled_at, now()) WHERE channel = $1", [channel]);
