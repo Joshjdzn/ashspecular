@@ -2695,6 +2695,39 @@ section("Uploads: a channel's videos on the board");
   ], ["uploaded", "paused", "overdue", "unscheduled", "Waiting on its script", "VO in · to cut", "late"]);
 }
 
+section("Bulk add scripts");
+{
+  const { splitPaste, matchScripts, cleanTitle } = await import("../src/web/bulkscripts.js");
+  const para = (w: string) => Array.from({ length: 30 }, () => w).join(" ");
+  const pasted = [
+    "What If Gojo Raised Yuji?", "", "INTRO", para("gojo"), "PART 1", para("yuji"), "OUTRO", para("end"), "",
+    "**Title: MAN-035 What If Saitama Joined The Hunter Association?**", "INTRO", para("saitama"), "",
+    "Notes to self: https://docs.google.com/document/d/abcDEF123/edit but this link is in a sentence",
+    "Could Batman Survive Saw - https://docs.google.com/document/d/zzz999/edit",
+    "https://docs.google.com/document/d/qqq111/edit?usp=sharing",
+  ].join("\n");
+  const got = splitPaste(pasted);
+  t("Bulk: pasted scripts split at each title above its INTRO; Google Doc links on their own line are docs to read (words before it its title)", [
+    got.scripts.map((x) => x.title), got.scripts[0]!.body.startsWith("INTRO"), got.scripts[1]!.body.includes("docs.google.com/document/d/abcDEF123"),
+    got.links.map((l) => [l.url, l.title]),
+  ], [
+    ["What If Gojo Raised Yuji?", "MAN-035 What If Saitama Joined The Hunter Association?"], true, true,
+    [["https://docs.google.com/document/d/zzz999/edit", "Could Batman Survive Saw"], ["https://docs.google.com/document/d/qqq111/edit?usp=sharing", ""]],
+  ]);
+  const dashed = splitPaste(["One Title", para("a"), "---", "Another Title", para("b")].join("\n"));
+  t("…or at lines of --- when there's no INTRO; a title's Title:, markdown and quotes come off", [dashed.scripts.map((x) => x.title), cleanTitle('## Title: "What If X?" - Script')], [["One Title", "Another Title"], "What If X?"]);
+  const targets = [
+    { kind: "video" as const, id: 1, code: "MAN-035", title: "What If Saitama Joined The Hunter Association", channel: "Specular Manga", airDate: "2027-01-05", hasScript: false },
+    { kind: "video" as const, id: 2, code: "ANI-010", title: "What If Gojo Raised Yuji?", channel: "Specular Anime", airDate: "2027-01-03", hasScript: true },
+    { kind: "video" as const, id: 3, code: "ANI-011", title: "What If Gojo Raised Yuji", channel: "Specular Anime", airDate: "2027-01-07", hasScript: false },
+    { kind: "upload" as const, title: "Could Batman Survive Saw?", channel: "Specular Comics" },
+  ];
+  const m = matchScripts(["What If Gojo Raised Yuji?", "MAN-035 Saitama Something Else", "Could Batman Survive Saw", "Nothing Like Anything", "What If Gojo Raised Yuji?"], targets);
+  t("…each matched to its video: a video # exactly, else the closest title (one still waiting on its script first), an upload with no script too; each video once", [
+    m.map((x) => (x.target ? (x.target.kind === "video" ? x.target.id : x.target.title) : null)), m[0]!.unsure, m[1]!.why,
+  ], [[3, 1, "Could Batman Survive Saw?", null, 2], true, "its video # MAN-035"]);
+}
+
 section("Channel reset");
 {
   const { planChannelReset, readyFirst, orderOf } = await import("../src/web/channelreset.js");

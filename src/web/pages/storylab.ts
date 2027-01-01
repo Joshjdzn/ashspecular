@@ -300,6 +300,7 @@ function unassignedPanel(u: NonNullable<StoryLabData["unassigned"]>): string {
     <summary><h2>Unassigned videos <span class="uacount">${u.videos.length}</span> <span class="sub">— Stories uploads with no script attached, ${u.total ? `${u.total - u.videos.length} of ${u.total} have one` : "none uploaded yet"}</span></h2></summary>
     ${u.linked ? `<div class="ualinked" role="status">✓ Script linked to <b>${esc(u.linked)}</b>. It's that video's script now, and Story Lab learns from it once it's 150 words or more.</div>` : ""}
     ${u.error ? `<div class="scripterr" role="alert">${esc(u.error)}</div>` : ""}
+    <p class="hint bkhint">Got a pile of them? <a class="clear secondary" href="/scripts/bulk">Bulk add scripts</a> — paste them all in one box and each goes to its video.</p>
     ${
       u.videos.length
         ? `<div class="uabar">
@@ -341,6 +342,7 @@ function libraryPanel(lib: NonNullable<StoryLabData["library"]>): string {
     lib.scripts.length ? ` · ${learning} added on the board` : ""
   }</span></h2>
     <p class="hint" style="padding:0 14px">Every Stories script added to a video (on its page) or here joins the ${lib.drive + learning} Story Lab reads: format norms, blueprints' reference parts, the draft check, what the best scripts did differently and what's been done. Any category's script also gives its video's opening to the Uploads idea hooks.</p>
+    <p class="hint" style="padding:0 14px"><a class="clear secondary" href="/scripts/bulk">Bulk add scripts</a> Paste many scripts (or Google Doc links) at once; each goes to its video.</p>
     <div style="padding:0 14px 14px">
       ${lib.error ? `<div class="scripterr" role="alert">${esc(lib.error)}</div>` : ""}
       ${cards ? `<div class="scripts">${cards}</div>` : ""}

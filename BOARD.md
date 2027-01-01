@@ -1542,6 +1542,29 @@ What's on the page:
   third on every measure.
 - **The formats** and **What's been done** (heroes × worlds).
 
+**Bulk add scripts** (Story Lab → Scripts, or Unassigned videos; `/scripts/bulk`):
+one box to paste many scripts into at once, so each doesn't need linking by
+hand.
+
+- Paste full scripts one after another, with each one's title on the line
+  above its **INTRO** (or a line of `---` between them), and/or Google Doc
+  links, one per line (words before a link are its title; otherwise the
+  doc's first line is). Docs must be shared as *Anyone with the link can view*.
+- **Match them to their videos** splits them and matches each by its title: a
+  video # in it (MAN-034) is that video exactly; otherwise the closest title
+  among the board's videos (up to 60 days back, coming up, or not dated) and
+  the Stories uploads with no script, when most of the words are shared. A
+  video still waiting on its script is preferred to one that has one, and no
+  two scripts take the same video.
+- The preview shows each one's title, words, where it goes and why
+  (*Matched*, *Check this one* when another video is nearly as close, or *No
+  match*), with the next closest videos, **Keep it in Story Lab only**, or
+  **Skip it** to pick instead, and the script to read or edit. A doc that
+  can't be read says why.
+- Nothing's saved until **Save all**. Each script goes on its video (as if
+  added on its page; a *No script* mark comes off), or under the upload's
+  title, or into Story Lab on its own.
+
 **Unassigned videos** (near the top of Story Lab): every Stories upload
 with no script anywhere (attached, in Story Lab, or delivered on the Scripts
 tab), newest first, with a count. Click it to open the list; a channel picker

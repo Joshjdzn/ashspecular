@@ -1741,6 +1741,19 @@ a.chlink:hover { text-decoration: underline; text-decoration-color: var(--ink3);
 .evchall button { border: 1px solid var(--line); background: var(--sunk); color: var(--ink); border-radius: 999px; padding: 4px 12px; font: inherit; font-size: 12px; font-weight: 700; cursor: pointer; }
 .everyvid .tabs button { border: 0; background: transparent; cursor: pointer; font: inherit; font-size: 12.5px; }
 .everyvid .tabs button.on { background: var(--yellow); color: #101012; }
+/* Bulk add scripts: one box, then where each goes */
+.bkform textarea { width: 100%; min-height: 320px; margin: 12px 0; background: var(--sunk); color: var(--ink); border: 1px solid var(--line); border-radius: 12px; padding: 12px; font: inherit; font-size: 13.5px; line-height: 1.5; resize: vertical; }
+.bklist { display: grid; gap: 8px; margin-top: 12px; }
+.bkrow { background: var(--sunk); border-radius: 12px; padding: 10px 12px; border-left: 4px solid var(--ch, var(--line)); display: grid; gap: 8px; }
+.bkrow.bad { border-left-color: #F2685E; }
+.bkhead { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 10px; }
+.bkhead b { color: var(--ink); overflow-wrap: anywhere; }
+.bkhead small { color: var(--ink3); font-size: 12px; width: 100%; }
+.bkto { display: flex; align-items: center; gap: 8px; color: var(--ink2); font-size: 13px; font-weight: 600; min-width: 0; }
+.bkto select { flex: 1; min-width: 0; max-width: 100%; background: var(--card); color: var(--ink); border: 1px solid var(--line); border-radius: 10px; padding: 7px 10px; font: inherit; font-size: 13px; }
+.bkbody summary { cursor: pointer; color: var(--ink3); font-size: 12.5px; font-weight: 700; }
+.bkbody textarea { width: 100%; margin-top: 8px; background: var(--card); color: var(--ink); border: 1px solid var(--line); border-radius: 10px; padding: 10px; font: inherit; font-size: 12.5px; line-height: 1.5; resize: vertical; }
+.bkhint { padding: 0 14px !important; }
 /* Uploads → a channel: its videos on the board, whatever they're at */
 .boardvid .tabs { flex-wrap: wrap; border-radius: 16px; }
 .boardvid .tabs button { border: 0; background: transparent; cursor: pointer; font: inherit; font-size: 12.5px; }

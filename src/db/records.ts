@@ -862,6 +862,21 @@ export async function channelVideos(channel: string, days = 90): Promise<Array<S
   return rows.map((r) => ({ ...hydrate(r), postedVideoId: r.posted_video ?? null }));
 }
 
+/**
+ * Videos a pasted script can go to (Bulk add scripts): every video on the
+ * board with a title, not removed, not a daily batch or a review row — up to
+ * 60 days back, coming up, or not dated.
+ */
+export async function scriptTargets(): Promise<Array<{ id: number; code: string | null; title: string; channel: string | null; airDate: string | null }>> {
+  const { rows } = await pool.query(
+    `SELECT id, code, title, channel, to_char(air_date, 'YYYY-MM-DD') AS air FROM records
+      WHERE status <> 'removed' AND batch_no IS NULL AND kind <> 'review' AND title IS NOT NULL
+        AND (air_date IS NULL OR air_date >= CURRENT_DATE - 60)
+      ORDER BY air_date ASC NULLS LAST, id ASC LIMIT 2000`,
+  );
+  return rows.map((r) => ({ id: Number(r.id), code: r.code ?? null, title: String(r.title), channel: r.channel ?? null, airDate: r.air ?? null }));
+}
+
 export async function listByCategory(category: string, limit = 100): Promise<StoredRecord[]> {
   const { rows } = await pool.query<Row>(
     `${SELECT} WHERE category = $1 AND status = 'open' AND ${LIVE} AND kind <> 'review' ORDER BY created_at DESC LIMIT $2`,

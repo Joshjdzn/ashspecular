@@ -1506,6 +1506,36 @@ const { CHANNELS: CHANNELS_E2E } = await import("../src/catalog.js");
       all.body.includes('id="evchans"'), all.body.includes('<i></i>Manga</span>'), cat.body.includes('href="/uploads/all?cat=stories"'),
     ], [200, true, true, true, true]);
   }
+  // Bulk add scripts: many pasted at once, each matched to its video, saved only once confirmed.
+  {
+    const rec = Number((await pool.query(
+      "INSERT INTO records (kind, category, channel, code, title, air_date, status, parsed_by, confidence, source_message_id, raw_content, no_script_at) VALUES ('assignment', 'stories', 'Specular Manga', 'BK-101', 'What If Tanjiro Became A Hashira At Fifteen?', CURRENT_DATE + 9, 'open', 'test', 1, 'bk-1', '', now()) RETURNING id",
+    )).rows[0].id);
+    await pool.query("INSERT INTO uploads (video_id, channel, title, published_at, url, format, board) VALUES ('bulkUpld001', 'Specular Comics', 'Could Batman Survive A Week In Gotham Prison?', now() - interval '20 days', 'https://youtu.be/bulkUpld001', 'long', true) ON CONFLICT DO NOTHING");
+    const words = (w: string) => Array.from({ length: 40 }, () => w).join(" ");
+    const text = ["BK-101 Tanjiro Hashira Story", "INTRO", words("tanjiro"), "OUTRO", words("end"), "", "Could Batman Survive A Week In Gotham Prison", "INTRO", words("batman"), "", "A Script For Nothing Yet", "INTRO", words("zzz")].join("\n");
+    const before = (await pool.query("SELECT count(*)::int AS n FROM scripts")).rows[0].n;
+    const prev = await app.inject({ method: "POST", url: "/scripts/bulk/preview", headers: { cookie, "content-type": "application/x-www-form-urlencoded" }, payload: new URLSearchParams({ text }).toString() });
+    const after = (await pool.query("SELECT count(*)::int AS n FROM scripts")).rows[0].n;
+    const picked = (i: number) => new RegExp(`name="p${i}_to">[\\s\\S]*?<option value="([^"]+)" selected`).exec(prev.body)?.[1] ?? null;
+    t("Bulk add scripts: the preview splits the paste and matches each (a video #, an upload with no script by its title, else Story Lab only), and saves nothing", [
+      prev.statusCode, picked(0), picked(1), picked(2), after - before,
+    ], [200, `r:${rec}`, "u:Could Batman Survive A Week In Gotham Prison?", "lab", 0]);
+    const form: Record<string, string> = { n: "3" };
+    for (let i = 0; i < 3; i++) {
+      form[`p${i}_to`] = i === 2 ? "skip" : picked(i)!;
+      form[`p${i}_title`] = /name="p\d+_title" value="([^"]*)"/g.exec(prev.body.slice(prev.body.indexOf(`name="p${i}_title"`) - 20))?.[1] ?? "";
+      form[`p${i}_url`] = "";
+      form[`p${i}_body`] = i === 0 ? `INTRO\n${words("tanjiro")}` : `INTRO\n${words("batman")}`;
+    }
+    const saved = await post("/scripts/bulk/save", form);
+    const onVideo = (await pool.query("SELECT count(*)::int AS n FROM scripts WHERE record_id = $1", [rec])).rows[0].n;
+    const onUpload = (await pool.query("SELECT count(*)::int AS n FROM scripts WHERE record_id IS NULL AND title = 'Could Batman Survive A Week In Gotham Prison?'")).rows[0].n;
+    const noScript = (await pool.query("SELECT no_script_at IS NOT NULL AS x FROM records WHERE id = $1", [rec])).rows[0].x;
+    t("…saved: each on its video (its No script mark cleared), the upload's under its title, the skipped one not at all", [saved.location, onVideo, onUpload, noScript], ["/scripts/bulk?done=2&skipped=1", 1, 1, false]);
+    await pool.query("DELETE FROM scripts WHERE record_id = $1 OR title = 'Could Batman Survive A Week In Gotham Prison?'", [rec]);
+    await pool.query("UPDATE records SET status = 'removed' WHERE id = $1", [rec]);
+  }
   t("every page opens with the production queue", await crawl(), []);
 }
 

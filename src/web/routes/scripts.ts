@@ -6,7 +6,7 @@ import { addScript, getScript, hiddenScripts, listScripts, removeScript, setScri
 import { config, hasDatabase } from "../../config.js";
 import { displayTitle } from "../page.js";
 import { fetchScriptReport } from "../scriptcheck.js";
-import { getRecord, setNoScript } from "../../db/records.js";
+import { getRecord, scriptTargets, setNoScript } from "../../db/records.js";
 import { readDoc } from "../gdoc.js";
 import { formId, formText, refererPath } from "../http.js";
 import { listCompilations } from "../../db/compilations.js";
@@ -16,6 +16,12 @@ import { renderScriptBoard, renderScripts } from "../pages/scripts.js";
 import { safeUrl } from "../html.js";
 import { setBoardScripts } from "../stories/corpus.js";
 import { shell } from "../shell.js";
+import { type Target, cleanTitle, matchScripts, splitPaste } from "../bulkscripts.js";
+import { renderBulkPreview, renderBulkScripts, type BulkPiece } from "../pages/bulkscripts.js";
+import { scriptFor } from "../scriptindex.js";
+import { listUploads } from "../../jobs/youtube.js";
+import { storiesChannels } from "../productiondata.js";
+import { norm } from "../stories/lab.js";
 import type { FastifyInstance } from "fastify";
 
 // The scriptwriter's board under a Scripts tab. Whether it can sit in a
@@ -60,7 +66,83 @@ async function scriptText(text: string | undefined, url: string | undefined): Pr
 /** Scripts removed from the Scripts tab, for the page to hide and list. */
 const removed = () => (hasDatabase ? hiddenScripts().catch((err) => (console.error("[scripts] reading removed scripts failed:", err), [])) : Promise.resolve([]));
 
+/** At most this many scripts in one paste, and docs read in one go. */
+const BULK_MAX = 40;
+const BULK_LIMIT = { bodyLimit: 8 * 1024 * 1024 };
+
+/** Everything a pasted script can go to: the board's videos, then Stories uploads with no script that aren't already one of them. */
+async function bulkTargets(): Promise<Target[]> {
+  const [videos, uploads] = await Promise.all([scriptTargets(), listUploads(new Date(0)).catch((err) => (console.error("[scripts] reading uploads failed:", err), []))]);
+  const stories = storiesChannels();
+  const onBoard = new Set(videos.map((v) => norm(v.title)));
+  return [
+    ...videos.map((v) => ({ kind: "video" as const, ...v, hasScript: Boolean(scriptFor({ id: v.id, code: v.code, title: v.title })) })),
+    ...uploads
+      .filter((u) => stories.has(u.channel) && !onBoard.has(norm(u.title)) && !scriptFor({ title: u.title }))
+      .map((u) => ({ kind: "upload" as const, title: u.title, channel: u.channel })),
+  ];
+}
+
 export function registerScripts(app: FastifyInstance): void {
+  // Bulk add scripts: paste many, see where each goes, save them all.
+  app.get<{ Querystring: { done?: string; skipped?: string } }>("/scripts/bulk", async (request, reply) => {
+    const n = (v: unknown) => Math.max(0, Math.min(999, Number(formText(v)) || 0));
+    return reply.type("text/html").send(renderBulkScripts(await shell("storylab"), { done: n(request.query.done), skipped: n(request.query.skipped) }));
+  });
+
+  // The preview: reads the docs and matches, but saves nothing.
+  app.post<{ Body: { text?: string } }>("/scripts/bulk/preview", BULK_LIMIT, async (request, reply) => {
+    const s = await shell("storylab");
+    const text = formText(request.body?.text).slice(0, 4_000_000);
+    const { scripts, links } = splitPaste(text);
+    if (!scripts.length && !links.length) return reply.type("text/html").send(renderBulkScripts(s, { done: 0, skipped: 0, text, error: "No scripts found in that. Each needs its title on the line above its INTRO, or put a line of --- between them." }));
+    const docs: BulkPiece[] = await Promise.all(links.slice(0, BULK_MAX).map(async (l) => {
+      const read = await readDoc(l.url);
+      if (!read.ok) return { title: l.title, body: "", url: l.url, error: read.error, match: null };
+      // The doc's title is the words before its link, else its first line.
+      const lines = read.text.split("\n");
+      const first = lines.findIndex((x) => x.trim());
+      const title = l.title || (first >= 0 ? cleanTitle(lines[first]!) : "");
+      const body = (l.title ? read.text : lines.slice(first + 1).join("\n")).trim();
+      return { title, body, url: l.url, error: null, match: null };
+    }));
+    const pieces: BulkPiece[] = [...scripts.map((p) => ({ ...p, url: null, error: null, match: null })), ...docs].slice(0, BULK_MAX);
+    const ok = pieces.filter((p) => !p.error);
+    const matches = matchScripts(ok.map((p) => p.title), hasDatabase ? await bulkTargets() : []);
+    ok.forEach((p, i) => { p.match = matches[i]!; });
+    return reply.type("text/html").send(renderBulkPreview(s, pieces));
+  });
+
+  // Save what was confirmed: each script on its video (or in Story Lab only); skipped ones aren't.
+  app.post<{ Body: Record<string, string> }>("/scripts/bulk/save", BULK_LIMIT, async (request, reply) => {
+    if (!hasDatabase) return reply.redirect("/scripts/bulk");
+    const b = request.body ?? {};
+    const n = Math.max(0, Math.min(BULK_MAX, Number(formText(b.n)) || 0));
+    let done = 0, skipped = 0;
+    for (let i = 0; i < n; i++) {
+      const to = formText(b[`p${i}_to`]);
+      const body = String(b[`p${i}_body`] ?? "").replace(/\r\n?/g, "\n").trim().slice(0, 200_000);
+      const url = safeUrl(formText(b[`p${i}_url`]).slice(0, 1000)) || null;
+      const title = formText(b[`p${i}_title`]).slice(0, 200);
+      if (!to || !body) continue;
+      if (to === "skip") { skipped++; continue; }
+      if (to.startsWith("r:")) {
+        const record = await getRecord(Number(to.slice(2)));
+        if (!record || record.status === "removed") { skipped++; continue; }
+        await addScript({ recordId: record.id, title: displayTitle(record), body, url });
+        if (record.noScriptAt) await setNoScript(record.id, false);
+      } else if (to.startsWith("u:")) {
+        await addScript({ recordId: null, title: to.slice(2).slice(0, 200), body, url });
+      } else if (to === "lab" && title) {
+        await addScript({ recordId: null, title, body, url });
+      } else { skipped++; continue; }
+      done++;
+    }
+    if (done) await reloadScripts();
+    console.log(`[scripts] bulk: ${done} added, ${skipped} skipped`);
+    return reply.redirect(`/scripts/bulk?done=${done}&skipped=${skipped}`);
+  });
+
   app.get("/scripts", async (_req, reply) => {
     const s = await shell("scripts");
     if (!config.scriptsUrl && !config.scriptsUrlRaw) return reply.redirect("/");

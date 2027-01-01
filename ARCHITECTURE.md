@@ -53,6 +53,7 @@ src/
     snapshot.ts       Calendar → Snapshot: a range of the calendar as one self-contained SVG poster (PNG made in the browser)
     reset.ts          Future reset's plan: overdue VOs spread a few a day, uploads after them (routes/pages reset.ts)
     evenout.ts        Even out uploads' plan: each channel's uploads on its frequency, the days evened out (routes/pages evenout.ts)
+    bulkscripts.ts    Bulk add scripts: a paste split into scripts and doc links, each matched to its video (routes/scripts.ts, pages/bulkscripts.ts)
     channelreset.ts   Channel reset's plan: one channel's uploads on a clean run in a chosen order, each waiting until it can be ready (routes/pages channelreset.ts)
     evendeadlines.ts  Even out deadlines' plan: each VO six days before its upload, a few a day (routes/reset.ts, pages/evendeadlines.ts)
     work.ts           Ash's workload model (estimates, My Day, VO queue, forgotten work)

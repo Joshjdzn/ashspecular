@@ -19,6 +19,13 @@ export interface Release {
 
 export const RELEASES: Release[] = [
   {
+    id: "2027-01-01-bulk-scripts",
+    title: "Bulk add scripts: paste them all, each goes to its video",
+    changes: [
+      { text: "Story Lab → Bulk add scripts: paste many scripts (or Google Doc links) into one box. Each is matched to its video by its title or video #, you check the matches (change any, keep one in Story Lab only, or skip it), and Save all attaches them.", href: "/scripts/bulk" },
+    ],
+  },
+  {
     id: "2027-01-01-editor-needs-vo",
     title: "A video goes to an editor only once its VO is in",
     changes: [
