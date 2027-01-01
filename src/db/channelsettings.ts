@@ -55,6 +55,9 @@ export const NAME_COLUMNS: ReadonlyArray<[table: string, column: string, unique:
 export const NAME_ARRAYS: ReadonlyArray<[table: string, column: string]> = [
   ["idea_feeds", "channels"],
   ["idea_sources", "channels"],
+  ["people", "channels"],
+  ["accounts", "channels"],
+  ["invitations", "channels"],
 ];
 
 const settingOf = (r: Record<string, unknown>): ChannelSetting => ({

@@ -988,7 +988,7 @@ export function scriptForm(action: string, opts: { title?: boolean; url?: string
     </form>`;
 }
 
-export function renderLogin(error = "", note = ""): string {
+export function renderLogin(error = "", note = "", next = ""): string {
   return layout(
     "Sign in",
     null,
@@ -996,9 +996,13 @@ export function renderLogin(error = "", note = ""): string {
       <h1>Specular</h1>
       <p>Everything the studio has going out.</p>
       <form method="post" action="/login">
-        ${error ? `<div class="err">${esc(error)}</div>` : ""}
+        ${error ? `<div class="err" role="alert">${esc(error)}</div>` : ""}
         ${note ? `<div class="note" role="status">${esc(note)}</div>` : ""}
-        <input type="password" name="password" placeholder="Password" autofocus>
+        <label class="sr" for="login-email">Email</label>
+        <input id="login-email" type="email" name="email" placeholder="Email (leave empty for the studio password)" autocomplete="username" inputmode="email">
+        <label class="sr" for="login-password">Password</label>
+        <input id="login-password" type="password" name="password" placeholder="Password" autocomplete="current-password" autofocus required>
+        ${next && next !== "/" ? `<input type="hidden" name="next" value="${esc(next)}">` : ""}
         <button type="submit">Sign in</button>
       </form>
     </div>`,

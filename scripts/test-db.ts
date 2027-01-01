@@ -1546,7 +1546,7 @@ const { CHANNELS: CHANNELS_E2E } = await import("../src/catalog.js");
 // ── Sprint 01 ───────────────────────────────────────────────────────────────
 {
   const { sprintDbTests } = await import("./test-db-sprint.js");
-  await sprintDbTests({ t, pool, app, cookie, today, shiftDate });
+  await sprintDbTests({ t, pool, app, cookie, today, shiftDate, routes, fill });
 }
 
 await app.close();

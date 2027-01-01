@@ -3254,12 +3254,13 @@ section("Every route is behind the sign-in");
   const app = await buildApp({ everyRoute: true, onRoute: (m, u) => routes.push([m, u]) });
   await app.ready();
   const fill = (url: string) => url.replace(/:(\w+)\?/g, "2026-10-02").replace(/:(\w+)/g, (_, p: string) => (p === "date" ? "2026-10-02" : p === "ym" ? "2026-10" : "1"));
-  const open = new Set(["GET /login", "POST /login", "GET /healthz", "GET /readyz", "GET /calendar.ics"]);
+  const open = new Set(["GET /login", "POST /login", "GET /healthz", "GET /readyz", "GET /calendar.ics", "GET /manifest.webmanifest", "GET /icon-192.png", "GET /icon-512.png", "GET /apple-touch-icon.png", "GET /invite/:token", "POST /invite/:token", "GET /reset/:token", "POST /reset/:token"]);
   const leaks: string[] = [];
   for (const [method, url] of routes) {
     if (method === "HEAD" || open.has(`${method} ${url}`)) continue;
     const res = await app.inject({ method: method as "GET" | "POST", url: fill(url), ...(method === "POST" ? { payload: "x=1", headers: { "content-type": "application/x-www-form-urlencoded" } } : {}) });
-    if (!(res.statusCode === 302 && res.headers.location === "/login")) leaks.push(`${method} ${url} → ${res.statusCode}`);
+    // Sent to sign in (a GET keeps where it was going in ?next=, so the board returns there afterwards).
+    if (!(res.statusCode === 302 && /^\/login(\?next=%2F[^&]*)?$/.test(String(res.headers.location)))) leaks.push(`${method} ${url} → ${res.statusCode}`);
   }
   t("every route but sign-in, health and the keyed calendar feed sends a stranger to sign in", [leaks, routes.filter(([m]) => m !== "HEAD").length > 150], [[], true]);
   const cookie = `${COOKIE_NAME}=${issueToken()}`;

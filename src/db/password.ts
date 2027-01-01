@@ -45,6 +45,8 @@ export async function endEverySession(): Promise<void> {
     [epoch],
   );
   setSessionEpoch(epoch);
+  // Individual sign-ins too (migration 069), when there are any.
+  await pool.query("UPDATE sessions SET revoked_at = now() WHERE revoked_at IS NULL").catch((err) => console.error("[auth] couldn't end the individual sessions:", err));
 }
 
 /** Save a new password; every other sign-in ends. */

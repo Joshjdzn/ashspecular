@@ -1,0 +1,143 @@
+/**
+ * What each person may do, decided on the server for every request.
+ *
+ * Permissions are capability strings. A role is a PRESET of them (a starting
+ * point, not an org chart); each account's grants and denies adjust it, and
+ * `channels` (null = all) limits production access to some channels. The
+ * owner has everything and can't be restricted.
+ *
+ * Every route is mapped to one permission by ROUTE_RULES (first match wins);
+ * anything not matched needs "production.view" (GET) or "production.edit"
+ * (POST) — so a route added later is closed to contractors until someone
+ * decides otherwise (deny by default). Hidden links are never the control:
+ * the check runs in the request hook, before the handler.
+ */
+
+export const PERMISSIONS = [
+  "production.view", "production.edit", "production.schedule", "publications.review",
+  "narration.manage", "uploads.view", "analytics.view", "storylab.use", "ideas.use", "competitors.view",
+  "tasks.use", "revisions.use", "scripts.use",
+  "finance.view", "finance.edit",
+  "people.view", "people.manage",
+  "settings.manage", "security.manage", "audit.view", "automation.manage", "integrations.manage",
+  "ecosystem.manage", "data.recovery", "calendar.feed",
+  "assignments.own",
+] as const;
+export type Permission = (typeof PERMISSIONS)[number];
+
+const PRODUCTION: Permission[] = ["production.view", "production.edit", "production.schedule", "publications.review", "narration.manage", "uploads.view", "storylab.use", "ideas.use", "competitors.view", "tasks.use", "revisions.use", "scripts.use"];
+const CONTRACTOR: Permission[] = ["assignments.own"];
+
+export interface RolePreset {
+  id: string;
+  label: string;
+  permissions: Permission[];
+  /** Contractor-type roles: their own work only, never the studio's. */
+  contractor?: boolean;
+}
+
+export const ROLES: RolePreset[] = [
+  { id: "owner", label: "Owner", permissions: [...PERMISSIONS] },
+  { id: "administrator", label: "Administrator", permissions: PERMISSIONS.filter((p) => !["ecosystem.manage", "data.recovery", "security.manage", "finance.edit"].includes(p)) },
+  { id: "department_manager", label: "Department manager", permissions: [...PRODUCTION, "people.view", "analytics.view", "audit.view"] },
+  { id: "production_manager", label: "Production manager", permissions: [...PRODUCTION, "people.view"] },
+  { id: "finance_manager", label: "Finance manager", permissions: ["finance.view", "finance.edit", "production.view", "uploads.view", "analytics.view", "people.view"] },
+  { id: "editor", label: "Editor", permissions: CONTRACTOR, contractor: true },
+  { id: "writer", label: "Writer", permissions: CONTRACTOR, contractor: true },
+  { id: "narrator", label: "Narrator", permissions: CONTRACTOR, contractor: true },
+  { id: "illustrator", label: "Illustrator", permissions: CONTRACTOR, contractor: true },
+  { id: "thumbnail_designer", label: "Thumbnail designer", permissions: CONTRACTOR, contractor: true },
+  { id: "qa_reviewer", label: "Quality assurance reviewer", permissions: CONTRACTOR, contractor: true },
+  { id: "uploader", label: "Uploader", permissions: [...CONTRACTOR, "uploads.view"], contractor: true },
+  { id: "read_only", label: "Read-only", permissions: ["production.view", "uploads.view"] },
+  { id: "custom", label: "Custom", permissions: [] },
+];
+
+export const roleOf = (id: string) => ROLES.find((r) => r.id === id);
+
+export interface Principal {
+  accountId: number | null;
+  label: string;
+  isOwner: boolean;
+  role: string;
+  permissions: Set<Permission>;
+  /** Production channels this person may see; null = all. */
+  channels: string[] | null;
+  /** The people.id this account is, for "my assignments". */
+  personId: number | null;
+}
+
+export function principalFor(a: { id: number | null; displayName: string; role: string; isOwner: boolean; grants: string[]; denies: string[]; channels: string[] | null; personId: number | null }): Principal {
+  if (a.isOwner) return { accountId: a.id, label: a.displayName, isOwner: true, role: "owner", permissions: new Set(PERMISSIONS), channels: null, personId: a.personId };
+  const base = new Set<Permission>(roleOf(a.role)?.permissions ?? []);
+  for (const g of a.grants) if ((PERMISSIONS as readonly string[]).includes(g) && !OWNER_ONLY.has(g as Permission)) base.add(g as Permission);
+  for (const d of a.denies) base.delete(d as Permission);
+  return { accountId: a.id, label: a.displayName, isOwner: false, role: a.role, permissions: base, channels: a.channels && a.channels.length ? a.channels : null, personId: a.personId };
+}
+
+/** Never granted to anyone but the owner, whatever the role or grants. */
+export const OWNER_ONLY = new Set<Permission>(["ecosystem.manage", "data.recovery", "security.manage"]);
+
+export const can = (p: Principal | null | undefined, perm: Permission) => Boolean(p && p.permissions.has(perm));
+
+/** Whether a principal may see a channel's production records. */
+export const canSeeChannel = (p: Principal, channel: string | null) => p.channels === null || (channel !== null && p.channels.includes(channel));
+
+type Method = "GET" | "POST";
+interface Rule {
+  test: RegExp;
+  get?: Permission;
+  post?: Permission;
+}
+
+/**
+ * Route → permission, first match wins. Paths are matched without the query
+ * string. Keep the owner-only areas first.
+ */
+export const ROUTE_RULES: Rule[] = [
+  { test: /^\/settings\/(security|accounts|sessions|invites|password|sign-out-everywhere)(\/|$)/, get: "security.manage", post: "security.manage" },
+  { test: /^\/settings\/ecosystem(\/|$)/, get: "ecosystem.manage", post: "ecosystem.manage" },
+  { test: /^\/settings\/data(\/|$)/, get: "data.recovery", post: "data.recovery" },
+  { test: /^\/settings(\/|$)/, get: "settings.manage", post: "settings.manage" },
+  { test: /^\/audit(\/|$)/, get: "audit.view", post: "audit.view" },
+  { test: /^\/automation(\/|$)/, get: "automation.manage", post: "automation.manage" },
+  { test: /^\/integrations(\/|$)/, get: "integrations.manage", post: "integrations.manage" },
+  { test: /^\/finance(\/|$)/, get: "finance.view", post: "finance.edit" },
+  { test: /^\/executive(\/|$)/, get: "production.view", post: "production.edit" },
+  { test: /^\/network(\/|$)/, get: "analytics.view", post: "settings.manage" },
+  { test: /^\/people(\/|$)/, get: "people.view", post: "people.manage" },
+  { test: /^\/publications(\/|$)/, get: "publications.review", post: "publications.review" },
+  { test: /^\/narration(\/|$)/, get: "narration.manage", post: "narration.manage" },
+  { test: /^\/(story-lab|stories)(\/|$)/, get: "storylab.use", post: "storylab.use" },
+  { test: /^\/ideas(\/|$)/, get: "ideas.use", post: "ideas.use" },
+  { test: /^\/competitors(\/|$)/, get: "competitors.view", post: "competitors.view" },
+  { test: /^\/uploads(\/|$)/, get: "uploads.view", post: "production.edit" },
+  { test: /^\/tasks(\/|$)/, get: "tasks.use", post: "tasks.use" },
+  { test: /^\/(revisions|reviews)(\/|$)/, get: "revisions.use", post: "revisions.use" },
+  { test: /^\/scripts(\/|$)/, get: "scripts.use", post: "scripts.use" },
+  { test: /^\/(calendar\/reset|calendar\/even|channel\/[^/]+\/reset)/, get: "production.schedule", post: "production.schedule" },
+  // A contractor's own workspace.
+  { test: /^\/me(\/|$)/, get: "assignments.own", post: "assignments.own" },
+  // Signing out and the personal account page: anyone signed in.
+  { test: /^\/(logout|account)(\/|$)/, get: "self" as Permission, post: "self" as Permission },
+];
+
+/** The permission a request needs ("self": anyone signed in). */
+export function permissionFor(method: string, path: string): Permission | "self" {
+  const m: Method = method === "GET" || method === "HEAD" ? "GET" : "POST";
+  for (const r of ROUTE_RULES) if (r.test.test(path)) return (m === "GET" ? r.get : r.post) ?? "production.edit";
+  return m === "GET" ? "production.view" : "production.edit";
+}
+
+export function allowed(p: Principal, method: string, path: string): boolean {
+  const need = permissionFor(method, path);
+  return need === "self" || p.permissions.has(need);
+}
+
+/** Where a person lands after signing in: their first permitted place. */
+export function homeFor(p: Principal): string {
+  if (p.permissions.has("production.view")) return "/";
+  if (p.permissions.has("finance.view")) return "/finance";
+  if (p.permissions.has("assignments.own")) return "/me";
+  return "/account";
+}

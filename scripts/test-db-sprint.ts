@@ -12,6 +12,8 @@ export type Check = (label: string, got: unknown, want: unknown) => void;
 
 export interface Ctx {
   t: Check;
+  routes: Array<[string, string]>;
+  fill: (url: string) => string;
   pool: pg.Pool;
   app: FastifyInstance;
   cookie: string;
@@ -25,6 +27,7 @@ export async function sprintDbTests(ctx: Ctx): Promise<void> {
   await channelIdentityScenario(ctx);
   await credentialRotation(ctx);
   await jobsAndReadOnlyPages(ctx);
+  await accountsAndPermissions(ctx);
 }
 
 async function releaseSafety({ t, pool }: Ctx): Promise<void> {
@@ -226,4 +229,97 @@ async function jobsAndReadOnlyPages({ t, pool, app, cookie, today }: Ctx): Promi
   const started = await app.inject({ method: "POST", url: "/vo/record/session", headers: { cookie } });
   t("F07: opening recording mode offers Start session and doesn't start anything; starting a session is a POST that sets it", [page.body.includes("/vo/record/session"), page.body.includes("go.submit()"), started.statusCode, String(started.headers["set-cookie"]).includes("rec_session=1")], [true, false, 302, true]);
   await pool.query("UPDATE fin_recurring SET active = false WHERE id = ANY($1)", [[rid, rid2]]);
+}
+
+async function accountsAndPermissions({ t, pool, app, routes, fill }: Ctx): Promise<void> {
+  const acc = await import("../src/db/accounts.js");
+  const { SESSION_COOKIE } = acc;
+  // Synthetic identities.
+  const owner = await acc.ensureOwner();
+  const mk = async (name: string, email: string, role: string, extra: Record<string, unknown> = {}) => {
+    const { rows } = await pool.query("INSERT INTO accounts (email, display_name, role, status, channels, person_id) VALUES ($1, $2, $3, 'active', $4, $5) RETURNING id", [email, name, role, extra.channels ?? null, extra.personId ?? null]);
+    return Number(rows[0].id);
+  };
+  const person = Number((await pool.query("INSERT INTO people (display_name, roles) VALUES ('Editor Echo (synthetic)', ARRAY['editor']) RETURNING id")).rows[0].id);
+  const managerId = await mk("Manager Mike (synthetic)", "manager@example.com", "production_manager");
+  const contractorId = await mk("Editor Echo (synthetic)", "editor@example.com", "editor", { personId: person });
+  const financeId = await mk("Finance Fay (synthetic)", "finance@example.com", "finance_manager");
+  const cookieFor = async (id: number) => `${SESSION_COOKIE}=${await acc.createSession(id)}`;
+  const ownerC = await cookieFor(owner.id), mgrC = await cookieFor(managerId), conC = await cookieFor(contractorId), finC = await cookieFor(financeId);
+  const get = (url: string, cookie: string) => app.inject({ method: "GET", url, headers: { cookie } });
+  const post = (url: string, cookie: string, payload = "x=1") => app.inject({ method: "POST", url, headers: { cookie, "content-type": "application/x-www-form-urlencoded" }, payload });
+  // A record and an edit assignment for the contractor, through a decided alias.
+  const rec = Number((await pool.query("INSERT INTO records (kind, category, channel, title, air_date, status, parsed_by, confidence, source_message_id, raw_content) VALUES ('assignment', 'stories', 'Specular Anime', 'Synthetic Edit Job For Echo', CURRENT_DATE + 5, 'done', 'test', 1, 'perm-1', '') RETURNING id")).rows[0].id);
+  const other = Number((await pool.query("INSERT INTO records (kind, category, channel, title, air_date, status, parsed_by, confidence, source_message_id, raw_content) VALUES ('assignment', 'stories', 'Specular Manga', 'Someone Else Entirely', CURRENT_DATE + 6, 'done', 'test', 1, 'perm-2', '') RETURNING id")).rows[0].id);
+  await pool.query("INSERT INTO edit_assignments (record_id, editor) VALUES ($1, 'Echo'), ($2, 'Foxtrot')", [rec, other]);
+  await pool.query("INSERT INTO person_aliases (alias, source, person_id, decided_at, decided_by) VALUES ('Echo', 'editor', $1, now(), 'test')", [person]);
+
+  // Scenario D: the contractor sees their own work and nothing else.
+  const me = await get("/me", conC);
+  t("Scenario D: a contractor's workspace lists their own assignment and not someone else's", [me.statusCode, me.body.includes("Synthetic Edit Job For Echo"), me.body.includes("Someone Else Entirely")], [200, true, false]);
+  const denied: string[] = [];
+  for (const url of ["/finance", "/finance/reports.csv", "/finance/expenses", "/settings", "/settings/security", "/network/export.csv", `/r/${rec}`, `/r/${other}`, "/search?q=Synthetic", "/notifications.json", "/queue", "/calendar", "/uploads", "/audit", "/automation", "/publications"]) {
+    const r = await get(url, conC);
+    if (r.statusCode !== 403) denied.push(`${url} → ${r.statusCode}`);
+  }
+  t("…and is refused on the server for finance, settings, exports, other records (by id), search, notifications and every studio page", denied, []);
+  const writes: string[] = [];
+  for (const url of ["/finance/expenses", `/r/${other}/status`, "/settings/security/invites", "/settings/password", "/timer/start", "/publications/1/undo"]) {
+    const r = await post(url, conC);
+    if (r.statusCode !== 403) writes.push(`${url} → ${r.statusCode}`);
+  }
+  t("…and can't change anything outside their own workspace (direct POSTs refused)", writes, []);
+  // Every GET route, filled: a contractor may open only their own pages.
+  const contractorOpen: string[] = [];
+  for (const [m, u] of routes) {
+    if (m !== "GET" || ["/login", "/healthz", "/readyz", "/calendar.ics", "/manifest.webmanifest", "/icon-192.png", "/icon-512.png", "/apple-touch-icon.png", "/invite/:token", "/reset/:token"].includes(u)) continue;
+    const r = await get(fill(u), conC);
+    if (r.statusCode !== 403) contractorOpen.push(u);
+  }
+  t("…across every GET route on the board, a contractor reaches only /me and /account", contractorOpen.sort(), ["/account", "/me"]);
+  // The production manager: production yes, finance and security no.
+  const mgr = await Promise.all(["/queue", "/finance", "/settings/security", "/settings", "/publications"].map((u) => get(u, mgrC)));
+  t("a production manager opens production pages but not finance, settings or security", mgr.map((r) => r.statusCode), [200, 403, 403, 403, 200]);
+  const fin = await Promise.all(["/finance", "/finance/reports.csv", "/queue", "/settings"].map((u) => get(u, finC)));
+  t("a finance manager opens finance (and its export) and can read production, but not settings", fin.map((r) => r.statusCode), [200, 200, 200, 403]);
+  const own = await Promise.all(["/settings/security", "/finance", "/audit"].map((u) => get(u, ownerC)));
+  t("the owner opens everything, including security", own.map((r) => r.statusCode === 200 || r.statusCode === 404), [true, true, true]);
+  // Channel restriction: a manager limited to Specular Manga can't open an Anime record.
+  await pool.query("UPDATE accounts SET channels = ARRAY['Specular Manga'] WHERE id = $1", [managerId]);
+  const limited = await get(`/r/${rec}`, await cookieFor(managerId));
+  t("a manager restricted to one channel is refused another channel's record", limited.statusCode, 403);
+  // Grants can't reach owner-only permissions; the owner can't be suspended.
+  const upd = await acc.updateAccount(managerId, { grants: ["security.manage", "finance.view"] });
+  const ownerSuspend = await acc.updateAccount(owner.id, { status: "suspended" }).then(() => "suspended", (e: Error) => e.message);
+  t("grants never include security, data recovery or ecosystem connections; the owner can't be suspended", [upd?.grants, ownerSuspend.includes("can't be changed")], [["finance.view"], true]);
+  // Suspension ends sessions at once.
+  await acc.updateAccount(contractorId, { status: "suspended" });
+  const after = await get("/me", conC);
+  t("suspending an account signs it out everywhere immediately", [after.statusCode, String(after.headers.location).startsWith("/login")], [302, true]);
+  // Invitation → pending → activated by the owner → signs in.
+  const token = await acc.createInvitation({ email: "new@example.com", displayName: "Narrator New (synthetic)", role: "narrator", channels: null, personId: null, createdBy: owner.id });
+  const page = await app.inject({ method: "GET", url: `/invite/${token}` });
+  const accept = await app.inject({ method: "POST", url: `/invite/${token}`, headers: { "content-type": "application/x-www-form-urlencoded" }, payload: new URLSearchParams({ displayName: "Narrator New", email: "new@example.com", password: "a-long-synthetic-pass", again: "a-long-synthetic-pass" }).toString() });
+  const pending = await app.inject({ method: "POST", url: "/login", headers: { "content-type": "application/x-www-form-urlencoded", "x-forwarded-for": "198.51.100.9" }, payload: "email=new%40example.com&password=a-long-synthetic-pass" });
+  const newId = Number((await pool.query("SELECT id FROM accounts WHERE email = 'new@example.com'")).rows[0].id);
+  await acc.updateAccount(newId, { status: "active" });
+  const signed = await app.inject({ method: "POST", url: "/login", headers: { "content-type": "application/x-www-form-urlencoded", "x-forwarded-for": "198.51.100.9" }, payload: "email=new%40example.com&password=a-long-synthetic-pass" });
+  const reused = await app.inject({ method: "GET", url: `/invite/${token}` });
+  t("invitation: the link works once, the new account waits for activation, then signs in to its own workspace", [page.statusCode, accept.statusCode, pending.statusCode, signed.statusCode, signed.headers.location, reused.body.includes("expired, been used")], [200, 200, 401, 302, "/me", true]);
+  // Wrong passwords lock the account after ten.
+  for (let i = 0; i < 10; i++) await acc.signInWithPassword("new@example.com", "wrong-password-here");
+  const locked = await acc.signInWithPassword("new@example.com", "a-long-synthetic-pass");
+  t("ten wrong passwords lock that account for a while, even with the right one", locked.ok ? "in" : locked.reason, "locked");
+  // Password reset link.
+  await pool.query("UPDATE accounts SET locked_until = NULL, failed_logins = 0 WHERE id = $1", [newId]);
+  const reset = await acc.createPasswordReset(newId, owner.id);
+  const used = await app.inject({ method: "POST", url: `/reset/${reset}`, headers: { "content-type": "application/x-www-form-urlencoded" }, payload: "password=another-long-pass-1&again=another-long-pass-1" });
+  const again = await acc.useReset(reset, "yet-another-long-pass");
+  t("a reset link sets a new password once, ending that account's sessions", [used.statusCode, again, (await acc.signInWithPassword("new@example.com", "another-long-pass-1")).ok], [200, false, true]);
+  // The shared password still signs in, as the owner.
+  const shared = await app.inject({ method: "POST", url: "/login", headers: { "content-type": "application/x-www-form-urlencoded", "x-forwarded-for": "198.51.100.10" }, payload: `password=${encodeURIComponent(process.env.DASHBOARD_PASSWORD ?? "")}` });
+  t("the studio password still signs in — as the owner account, with an individual session (no lockout)", [shared.statusCode, String(shared.headers["set-cookie"]).includes(`${SESSION_COOKIE}=`)], [302, true]);
+  const audits = (await pool.query("SELECT action FROM audit_events WHERE entity_type IN ('account', 'invitation') ORDER BY id")).rows.map((r) => r.action);
+  t("account changes, invitations and sign-ins are in the audit trail", ["account.updated", "invitation.created", "invitation.accepted", "account.signin", "account.signin.failed", "account.reset.created", "account.password.set"].every((a) => audits.includes(a)), true);
+  await pool.query("UPDATE records SET status = 'removed' WHERE id = ANY($1)", [[rec, other]]);
 }

@@ -106,5 +106,6 @@ export function isolate(opts: IsolationOptions): void {
     GOOGLE_CLIENT_ID: "", GOOGLE_CLIENT_SECRET: "",
     ANTHROPIC_BASE_URL: env.ANTHROPIC_BASE_URL || closed, YOUTUBE_API_BASE: env.YOUTUBE_API_BASE || closed, TUMBLR_API_BASE: env.TUMBLR_API_BASE || closed,
     APP_ENV: "test", ECOSYSTEM_BRIDGE_LIVE: "off",
+    DASHBOARD_PASSWORD: env.DASHBOARD_PASSWORD || "test-only-studio-password",
   });
 }

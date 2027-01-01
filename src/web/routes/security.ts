@@ -1,0 +1,209 @@
+/**
+ * Accounts and access: Settings → Security (owner only, via auth/permissions.ts),
+ * the public one-time invitation and reset pages, the personal account page,
+ * and the contractor workspace (/me) showing only the person's own work.
+ */
+import type { FastifyInstance } from "fastify";
+import { CHANNELS } from "../../catalog.js";
+import { hasDatabase } from "../../config.js";
+import {
+  acceptInvitation, createInvitation, createPasswordReset, getAccount, invitationByToken, listAccounts, listInvitations, listSessions,
+  passwordProblem, resetValid, revokeInvitation, revokeSessionsOf, setPassword, updateAccount, useReset, type Account,
+} from "../../db/accounts.js";
+import { listAudit } from "../../db/audit.js";
+import { pool } from "../../db/pool.js";
+import { PERMISSIONS, roleOf } from "../../auth/permissions.js";
+import { usDate, dateIn, ORG_TZ } from "../../parse/derive.js";
+import { baseUrlOf, formId, formText } from "../http.js";
+import { esc } from "../html.js";
+import { layout, pageHeader } from "../page.js";
+import { renderInvite, renderReset, renderSecurity } from "../pages/security.js";
+import { shell } from "../shell.js";
+
+const TOKEN = /^[A-Za-z0-9_-]{20,80}$/;
+const channelsFrom = (v: unknown): string[] | null => {
+  const list = (Array.isArray(v) ? v : v === undefined ? [] : [v]).map((x) => String(x)).filter((x) => CHANNELS.some((c) => c.name === x));
+  return list.length ? list : null;
+};
+
+export function registerSecurity(app: FastifyInstance): void {
+  app.get<{ Querystring: { msg?: string; err?: string } }>("/settings/security", async (request, reply) => {
+    const [s, accounts, invitations, sessions, activity] = hasDatabase
+      ? await Promise.all([shell("settings"), listAccounts(), listInvitations(), listSessions(), listAudit({ entityType: "account", limit: 30 })])
+      : [await shell("settings"), [], [], [], []];
+    const link = request.cookies.sq_newlink;
+    const newLink = link ? (JSON.parse(Buffer.from(link, "base64url").toString()) as { kind: "invite" | "reset"; url: string }) : undefined;
+    if (link) reply.clearCookie("sq_newlink", { path: "/settings/security" });
+    return reply.type("text/html").send(renderSecurity(s, {
+      accounts, invitations, sessions, activity, channels: CHANNELS.map((c) => c.name), newLink,
+      flash: formText(request.query.msg).slice(0, 200) || undefined, error: formText(request.query.err).slice(0, 200) || undefined, meId: request.principal?.accountId ?? null,
+    }));
+  });
+
+  const back = (msg = "", err = "") => `/settings/security${msg || err ? `?${new URLSearchParams(err ? { err } : { msg }).toString()}` : ""}`;
+  // A one-time link is shown once: carried to the page in a short-lived cookie, never in the address.
+  const showLinkOnce = (reply: import("fastify").FastifyReply, request: import("fastify").FastifyRequest, kind: "invite" | "reset", token: string) =>
+    reply.setCookie("sq_newlink", Buffer.from(JSON.stringify({ kind, url: `${baseUrlOf(request)}/${kind === "invite" ? "invite" : "reset"}/${token}` })).toString("base64url"), { path: "/settings/security", httpOnly: true, sameSite: "strict", maxAge: 120, secure: request.protocol === "https" });
+
+  app.post<{ Params: { id: string }; Body: Record<string, string | string[] | undefined> }>("/settings/security/accounts/:id", async (request, reply) => {
+    const id = formId(request.params.id);
+    const a = id ? await getAccount(id) : null;
+    if (!a) return reply.redirect(back("", "That account isn't here."));
+    const b = request.body ?? {};
+    const email = formText(b.email).slice(0, 200);
+    if (email && !/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(email)) return reply.redirect(back("", "That email doesn't look right."));
+    try {
+      if (a.isOwner) {
+        await updateAccount(a.id, { displayName: formText(b.displayName).slice(0, 120) || a.displayName, email: email || null });
+      } else {
+        const role = formText(b.role);
+        if (!roleOf(role) || role === "owner") return reply.redirect(back("", "Choose a role."));
+        const grants: string[] = [];
+        const denies: string[] = [];
+        for (const p of PERMISSIONS) {
+          const v = formText(b[`perm:${p}`]);
+          if (v === "grant") grants.push(p);
+          else if (v === "deny") denies.push(p);
+        }
+        await updateAccount(a.id, { displayName: formText(b.displayName).slice(0, 120) || a.displayName, email: email || null, role, grants, denies, channels: channelsFrom(b.channels) });
+      }
+    } catch (err) {
+      return reply.redirect(back("", err instanceof Error && err.message.includes("duplicate") ? "That email is already used by another account." : err instanceof Error ? err.message : "Couldn't save."));
+    }
+    return reply.redirect(back(`Saved ${a.displayName}.`));
+  });
+
+  app.post<{ Params: { id: string }; Body: { status?: string } }>("/settings/security/accounts/:id/status", async (request, reply) => {
+    const id = formId(request.params.id);
+    const status = formText(request.body?.status) as Account["status"];
+    if (!id || !["active", "suspended", "deactivated"].includes(status)) return reply.redirect(back("", "Choose what to do."));
+    try {
+      await updateAccount(id, { status });
+    } catch (err) {
+      return reply.redirect(back("", err instanceof Error ? err.message : "Couldn't change it."));
+    }
+    return reply.redirect(back(status === "active" ? "Activated." : status === "suspended" ? "Suspended: signed out everywhere." : "Deactivated: signed out everywhere."));
+  });
+
+  app.post<{ Params: { id: string }; Body: { password?: string; again?: string } }>("/settings/security/accounts/:id/password", async (request, reply) => {
+    const id = formId(request.params.id);
+    const a = id ? await getAccount(id) : null;
+    if (!a?.isOwner || request.principal?.accountId !== a.id) return reply.redirect(back("", "You can set your own password here; others use a reset link."));
+    const pw = String(request.body?.password ?? "");
+    const problem = passwordProblem(pw) ?? (pw !== String(request.body?.again ?? "") ? "The two passwords don't match." : null);
+    if (problem) return reply.redirect(back("", problem));
+    if (!a.email) return reply.redirect(back("", "Set your email first, so you can sign in with it."));
+    await setPassword(a.id, pw);
+    return reply.redirect("/login?out=1");
+  });
+
+  app.post<{ Params: { id: string } }>("/settings/security/accounts/:id/reset", async (request, reply) => {
+    const id = formId(request.params.id);
+    const a = id ? await getAccount(id) : null;
+    if (!a || a.isOwner) return reply.redirect(back("", "Reset links are for other accounts."));
+    const token = await createPasswordReset(a.id, request.principal?.accountId ?? null);
+    showLinkOnce(reply, request, "reset", token);
+    return reply.redirect(back(`Reset link made for ${a.displayName}.`));
+  });
+
+  app.post<{ Params: { id: string } }>("/settings/security/accounts/:id/sessions/revoke", async (request, reply) => {
+    const id = formId(request.params.id);
+    if (id) await revokeSessionsOf(id, request.principal?.accountId === id ? request.sessionId : null);
+    return reply.redirect(back("Signed out everywhere."));
+  });
+
+  app.post<{ Body: Record<string, string | string[] | undefined> }>("/settings/security/invites", async (request, reply) => {
+    const b = request.body ?? {};
+    const name = formText(b.displayName).slice(0, 120);
+    const email = formText(b.email).slice(0, 200);
+    const role = formText(b.role);
+    if (!name) return reply.redirect(back("", "Give them a name."));
+    if (email && !/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(email)) return reply.redirect(back("", "That email doesn't look right."));
+    try {
+      const token = await createInvitation({ email: email || null, displayName: name, role, channels: channelsFrom(b.channels), personId: null, createdBy: request.principal?.accountId ?? null });
+      showLinkOnce(reply, request, "invite", token);
+    } catch (err) {
+      return reply.redirect(back("", err instanceof Error ? err.message : "Couldn't make the invitation."));
+    }
+    return reply.redirect(back(`Invitation made for ${name}. Nothing was sent: share the link yourself.`));
+  });
+
+  app.post<{ Params: { id: string } }>("/settings/security/invites/:id/revoke", async (request, reply) => {
+    const id = formId(request.params.id);
+    if (id) await revokeInvitation(id);
+    return reply.redirect(back("Invitation revoked."));
+  });
+
+  // ── public one-time links ──────────────────────────────────────────────
+  app.get<{ Params: { token: string } }>("/invite/:token", async (request, reply) => {
+    const token = TOKEN.test(request.params.token) ? request.params.token : "";
+    const inv = token && hasDatabase ? await invitationByToken(token) : null;
+    return reply.type("text/html").header("Cache-Control", "no-store").header("Referrer-Policy", "no-referrer").send(renderInvite(inv, "", token));
+  });
+  app.post<{ Params: { token: string }; Body: { displayName?: string; email?: string; password?: string; again?: string } }>("/invite/:token", async (request, reply) => {
+    const token = TOKEN.test(request.params.token) ? request.params.token : "";
+    const inv = token && hasDatabase ? await invitationByToken(token) : null;
+    if (!inv) return reply.code(410).type("text/html").send(renderInvite(null));
+    const pw = String(request.body?.password ?? "");
+    const email = formText(request.body?.email).slice(0, 200);
+    const problem = passwordProblem(pw) ?? (pw !== String(request.body?.again ?? "") ? "The two passwords don't match." : !/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(inv.email ?? email) ? "Enter your email." : null);
+    if (problem) return reply.code(400).type("text/html").send(renderInvite(inv, problem, token));
+    try {
+      await acceptInvitation(token, { email, displayName: formText(request.body?.displayName).slice(0, 120), password: pw });
+    } catch (err) {
+      return reply.code(400).type("text/html").send(renderInvite(inv, err instanceof Error && err.message.includes("duplicate") ? "That email already has an account." : "Couldn't create the account.", token));
+    }
+    return reply.type("text/html").send(layout("Invitation", null, `<div class="login"><h1>Specular</h1><p>Your account is made. The owner will activate it; then sign in with your email and password.</p></div>`));
+  });
+  app.get<{ Params: { token: string } }>("/reset/:token", async (request, reply) => {
+    const token = TOKEN.test(request.params.token) ? request.params.token : "";
+    return reply.type("text/html").header("Cache-Control", "no-store").header("Referrer-Policy", "no-referrer").send(renderReset(Boolean(token && hasDatabase && (await resetValid(token))), "", token));
+  });
+  app.post<{ Params: { token: string }; Body: { password?: string; again?: string } }>("/reset/:token", async (request, reply) => {
+    const token = TOKEN.test(request.params.token) ? request.params.token : "";
+    const pw = String(request.body?.password ?? "");
+    const problem = passwordProblem(pw) ?? (pw !== String(request.body?.again ?? "") ? "The two passwords don't match." : null);
+    if (problem) return reply.code(400).type("text/html").send(renderReset(true, problem, token));
+    const ok = token && hasDatabase ? await useReset(token, pw) : false;
+    return reply.code(ok ? 200 : 410).type("text/html").send(renderReset(ok, "", token, ok));
+  });
+
+  // ── the person's own pages ─────────────────────────────────────────────
+  app.get("/account", async (request, reply) => {
+    const p = request.principal!;
+    const a = p.accountId && hasDatabase ? await getAccount(p.accountId) : null;
+    const sessions = a ? await listSessions(a.id) : [];
+    return reply.type("text/html").send(layout("Your account", null, `${pageHeader("Your account", p.permissions.has("production.view") ? `<a class="clear secondary" href="/">← Board</a>` : "")}
+      <section class="panel"><h2>${esc(p.label)}</h2><p class="hint">${esc(roleOf(p.role)?.label ?? p.role)}${a?.email ? ` · ${esc(a.email)}` : ""}</p>
+      <p class="hint">${sessions.length} active sign-in${sessions.length === 1 ? "" : "s"}. Your password is changed with a reset link from the owner.</p>
+      <form method="post" action="/logout"><button class="btn small">Sign out</button></form></section>`));
+  });
+
+  app.get("/me", async (request, reply) => {
+    const p = request.principal!;
+    const today = dateIn(ORG_TZ);
+    type Row = { id: string; title: string | null; channel: string | null; air: string | null; due: Date | null; state: string; kind: string };
+    let rows: Row[] = [];
+    if (hasDatabase && p.personId) {
+      // Narration: VOs assigned to this person (their people row's contractor record). Editing: only through a decided alias.
+      const { rows: r } = await pool.query<Row>(
+        `SELECT r.id, r.title, r.channel, to_char(r.air_date, 'YYYY-MM-DD') AS air, r.vo_due AS due, a.state, 'voiceover' AS kind
+           FROM vo_assignments a JOIN records r ON r.id = a.record_id JOIN people pe ON pe.fin_person_id = a.narrator_id
+          WHERE pe.id = $1 AND r.status <> 'removed' AND (a.state IN ('assigned', 'recording', 'revisions', 'submitted') OR r.air_date >= $2::date - 14)
+         UNION ALL
+         SELECT r.id, r.title, r.channel, to_char(r.air_date, 'YYYY-MM-DD'), NULL, 'editing', 'editing'
+           FROM edit_assignments e JOIN records r ON r.id = e.record_id JOIN person_aliases pa ON pa.alias = e.editor AND pa.source = 'editor'
+          WHERE pa.person_id = $1 AND r.status <> 'removed' AND r.uploaded_at IS NULL
+          ORDER BY 4 NULLS LAST`,
+        [p.personId, today],
+      );
+      rows = r.filter((x) => p.channels === null || (x.channel !== null && p.channels.includes(x.channel)));
+    }
+    const s = p.permissions.has("production.view") ? await shell("me") : null;
+    return reply.type("text/html").send(layout("My assignments", s, `${pageHeader("My assignments", `<a class="clear secondary" href="/account">Account</a>`)}
+      <section class="panel"><h2>Your work <span class="n">${rows.length}</span></h2>
+      <p class="hint">Only what's assigned to you. ${p.personId ? "" : "Your account isn't linked to a person on the team yet, so nothing can be shown: ask the owner."}</p>
+      ${rows.length ? `<div class="tablewrap"><table class="tbl"><thead><tr><th>Video</th><th>Channel</th><th>Work</th><th>Due</th><th>Airs</th></tr></thead><tbody>${rows.map((r) => `<tr><td>${esc(r.title ?? "Untitled")}</td><td>${esc(r.channel ?? "")}</td><td>${esc(r.kind)} · ${esc(r.state)}</td><td>${r.due ? esc(usDate(dateIn(ORG_TZ, r.due))) : "—"}</td><td>${r.air ? esc(usDate(r.air)) : "—"}</td></tr>`).join("")}</tbody></table></div>` : `<div class="empty">Nothing assigned to you right now.</div>`}
+      </section>`));
+  });
+}

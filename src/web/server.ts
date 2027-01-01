@@ -31,7 +31,10 @@ import { startStoryIdeas } from "../jobs/storyideas.js";
 import { startDaysOffJobs } from "../jobs/daysoff.js";
 import { startHourlyRead } from "../jobs/hourly.js";
 import { COOKIE_NAME, checkPassword, clearLoginFailures, cookieOptions, issueToken, loginWait, noteLoginFailure, verifyToken } from "./auth.js";
-import { originIsThisBoard, wantsJson } from "./http.js";
+import { formText, localPath, originIsThisBoard, wantsJson } from "./http.js";
+import { SESSION_COOKIE, createSession, ensureOwner, principalOf, revokeSession, sessionAccount, signInWithPassword } from "../db/accounts.js";
+import { allowed, canSeeChannel, homeFor, principalFor, type Principal } from "../auth/permissions.js";
+import { actingAs } from "../context.js";
 import { renderError, renderLogin } from "./page.js";
 import { RELEASES } from "./changelog.js";
 import { setBoardScripts } from "./stories/corpus.js";
@@ -59,6 +62,7 @@ import { registerChannelReset } from "./routes/channelreset.js";
 import { registerNarration } from "./routes/narration.js";
 import { registerProduction } from "./routes/production.js";
 import { registerPublications } from "./routes/publications.js";
+import { registerSecurity } from "./routes/security.js";
 import { startNarrationJobs } from "../jobs/narration.js";
 import { scheduleJob } from "../jobs/runner.js";
 import { dueBillsPreview, postDueBills } from "../db/finance.js";
@@ -71,8 +75,34 @@ import { ORG_TZ, dateIn } from "../parse/derive.js";
  *   /healthz  liveness for Railway: the process answers. Says nothing else.
  *   /readyz   readiness: the database answers and the schema matches the code.
  *             Only "ok"/"not ready" and the count of pending migrations.
+ *   /manifest.webmanifest, /icon-*.png  the Home Screen app's name and icons:
+ *             no data, and iOS fetches them without cookies.
+ * Plus, by prefix: /invite/<token> and /reset/<token> — a one-time link is
+ * the credential there (hashed in the database, expiring, single use).
  */
-const PUBLIC = new Set(["/login", "/healthz", "/readyz"]);
+const PUBLIC = new Set(["/login", "/healthz", "/readyz", "/manifest.webmanifest", "/icon-192.png", "/icon-512.png", "/apple-touch-icon.png"]);
+const PUBLIC_PREFIX = /^\/(invite|reset)\/[A-Za-z0-9_-]{20,80}$/;
+
+declare module "fastify" {
+  interface FastifyRequest {
+    principal: Principal | null;
+    sessionId: number | null;
+  }
+}
+
+/** The signed-in person: an individual session, else the shared-password cookie (the owner). */
+async function resolvePrincipal(request: FastifyRequest): Promise<{ principal: Principal; sessionId: number | null } | null> {
+  if (hasDatabase) {
+    const s = await sessionAccount(request.cookies[SESSION_COOKIE]).catch((err) => (console.error("[auth] couldn't read a session:", err), null));
+    if (s) return { principal: principalOf(s.account), sessionId: s.sessionId };
+  }
+  if (verifyToken(request.cookies[COOKIE_NAME])) {
+    if (!hasDatabase) return { principal: principalFor({ id: null, displayName: "Owner", role: "owner", isOwner: true, grants: [], denies: [], channels: null, personId: null }), sessionId: null };
+    const owner = await ensureOwner();
+    return { principal: principalOf(owner), sessionId: null };
+  }
+  return null;
+}
 
 /** How many proxies sit in front (Railway: one). Trusting more lets a client pick its own address. */
 export function trustedProxies(env: NodeJS.ProcessEnv = process.env): number {
@@ -203,6 +233,11 @@ export async function buildApp(opts: { everyRoute?: boolean; onRoute?: (method: 
   // anything. No Origin at all is a non-browser client, left to the cookie.
   app.addHook("onRequest", async (request, reply) => {
     if (request.method === "GET" || request.method === "HEAD" || request.method === "OPTIONS") return;
+    // Browsers say when a request comes from another site even without an Origin header.
+    if (request.headers["sec-fetch-site"] === "cross-site") {
+      console.warn(`[web] refused a cross-site ${request.method} to ${request.url.split("?")[0]}`);
+      return reply.code(403).type("text/plain").send("Refused: this came from another site.");
+    }
     const origin = request.headers.origin;
     if (origin === undefined) return;
     if (!originIsThisBoard(origin, request)) {
@@ -215,12 +250,41 @@ export async function buildApp(opts: { everyRoute?: boolean; onRoute?: (method: 
     requestCookies.run(request.cookies, done);
   });
 
+  app.decorateRequest("principal", null);
+  app.decorateRequest("sessionId", null);
+  // Who is asking, and whether they may: every route, checked here on the server (auth/permissions.ts).
   app.addHook("onRequest", async (request, reply) => {
-    if (PUBLIC.has(request.url.split("?")[0] ?? "")) return;
+    const path = request.url.split("?")[0] ?? "";
+    if (PUBLIC.has(path) || PUBLIC_PREFIX.test(path)) return;
     // The calendar feed can't sign in: its own key in the link is the check.
-    if ((request.url.split("?")[0] ?? "") === "/calendar.ics") return;
-    if (verifyToken(request.cookies[COOKIE_NAME])) return;
-    return reply.redirect("/login");
+    if (path === "/calendar.ics") return;
+    const who = await resolvePrincipal(request);
+    if (!who) {
+      if (wantsJson(request)) return reply.code(401).send({ ok: false, error: "Sign in first." });
+      return reply.redirect(request.method === "GET" && path !== "/" ? `/login?next=${encodeURIComponent(localPath(request.url, "/"))}` : "/login");
+    }
+    request.principal = who.principal;
+    request.sessionId = who.sessionId;
+    // Record-level: someone limited to some channels can't open another channel's video by its id.
+    const recordId = /^\/r\/(\d+)(\/|$)/.exec(path)?.[1];
+    if (recordId && who.principal.channels !== null && hasDatabase) {
+      const { rows } = await pool.query("SELECT channel FROM records WHERE id = $1", [Number(recordId)]);
+      if (rows[0] && !canSeeChannel(who.principal, rows[0].channel ?? null)) {
+        console.warn(`[auth] refused record ${recordId} (channel) for account ${who.principal.accountId}`);
+        return reply.code(403).type("text/html").send(renderError(403, "That video is on a channel you don't have access to."));
+      }
+    }
+    if (!allowed(who.principal, request.method, path)) {
+      console.warn(`[auth] refused ${request.method} ${path} for account ${who.principal.accountId ?? "owner"} (${who.principal.role})`);
+      if (wantsJson(request)) return reply.code(403).send({ ok: false, error: "You don't have access to this." });
+      return reply.code(403).type("text/html").send(renderError(403, "You don't have access to this page. Ask the owner if you need it."));
+    }
+  });
+  // The rest of the request runs as that person, for the audit trail.
+  app.addHook("onRequest", (request, _reply, done) => {
+    const p = request.principal;
+    if (!p) return done();
+    actingAs({ type: "human", id: p.accountId, label: p.label }, `web ${request.method} ${request.url.split("?")[0]}`, done);
   });
 
   app.get("/healthz", async () => ({ ok: true }));
@@ -251,30 +315,52 @@ export async function buildApp(opts: { everyRoute?: boolean; onRoute?: (method: 
     registerPublications(app);
   }
 
-  app.get<{ Querystring: { out?: string } }>("/login", async (request, reply) =>
-    reply.type("text/html").send(renderLogin("", request.query.out === "1" ? "You're signed out." : "")),
+  app.get<{ Querystring: { out?: string; next?: string } }>("/login", async (request, reply) =>
+    reply.type("text/html").send(renderLogin("", request.query.out === "1" ? "You're signed out." : "", localPath(request.query.next, "/"))),
   );
 
-  app.post<{ Body: { password?: string } }>("/login", async (request, reply) => {
+  // Signing in: an email and password for an individual account, or — with the
+  // email left empty — the shared password, which signs in as the owner.
+  app.post<{ Body: { email?: string; password?: string; next?: string } }>("/login", async (request, reply) => {
+    const next = localPath(request.body?.next, "");
     const wait = loginWait(request.ip);
     if (wait) {
-      return reply.code(429).type("text/html").send(renderLogin(`Too many wrong passwords. Try again in ${Math.ceil(wait / 60)} minute${wait > 60 ? "s" : ""}.`));
+      return reply.code(429).type("text/html").send(renderLogin(`Too many wrong passwords. Try again in ${Math.ceil(wait / 60)} minute${wait > 60 ? "s" : ""}.`, "", next));
     }
-    if (!(await checkPassword(request.body?.password ?? ""))) {
-      // Counted in memory first; kept in the database so a restart doesn't reset the slow-down.
+    const email = formText(request.body?.email).slice(0, 200);
+    const password = String(request.body?.password ?? "").slice(0, 200);
+    const meta = { ip: request.ip, userAgent: String(request.headers["user-agent"] ?? "") };
+    const failed = async (msg: string, code = 401) => {
       if (hasDatabase) await recordLoginFailure(request.ip).catch((err) => console.error("[auth] couldn't keep a failed sign-in:", err));
       else noteLoginFailure(request.ip);
-      return reply.code(401).type("text/html").send(renderLogin("Wrong password."));
+      return reply.code(code).type("text/html").send(renderLogin(msg, "", next));
+    };
+    const secure = cookieOptions(request.protocol === "https");
+    if (email && hasDatabase) {
+      const r = await signInWithPassword(email, password);
+      if (!r.ok) return failed(r.reason === "locked" ? `Too many wrong passwords for this account. Try again in ${r.waitMinutes} minute${r.waitMinutes === 1 ? "" : "s"}.` : r.reason === "inactive" ? "This account isn't active yet. The owner activates new accounts." : "Wrong email or password.", r.reason === "locked" ? 429 : 401);
+      await forgetLoginFailures(request.ip).catch((err) => console.error("[auth] couldn't clear failed sign-ins:", err));
+      const token = await createSession(r.account.id, meta);
+      await audit({ action: "account.signin", entityType: "account", entityId: r.account.id, actor: { type: "human", id: r.account.id, label: r.account.displayName } });
+      return reply.setCookie(SESSION_COOKIE, token, secure).redirect(next || homeFor(principalOf(r.account)));
     }
+    if (!(await checkPassword(password))) return failed("Wrong password.");
     if (hasDatabase) await forgetLoginFailures(request.ip).catch((err) => console.error("[auth] couldn't clear failed sign-ins:", err));
     else clearLoginFailures(request.ip);
-    return reply.setCookie(COOKIE_NAME, issueToken(), cookieOptions(request.protocol === "https")).redirect("/");
+    if (!hasDatabase) return reply.setCookie(COOKIE_NAME, issueToken(), secure).redirect(next || "/");
+    const owner = await ensureOwner();
+    const token = await createSession(owner.id, meta);
+    await audit({ action: "account.signin", entityType: "account", entityId: owner.id, reason: "shared password", actor: { type: "human", id: owner.id, label: owner.displayName } });
+    return reply.setCookie(SESSION_COOKIE, token, secure).redirect(next || "/");
   });
 
-  // Signing out: this browser's cookie goes. (Ending every sign-in is in Settings.)
-  app.post("/logout", async (request, reply) =>
-    reply.clearCookie(COOKIE_NAME, { path: "/", secure: cookieOptions(request.protocol === "https").secure, sameSite: "lax", httpOnly: true }).redirect("/login?out=1"),
-  );
+  // Signing out: this browser's sign-in ends. (Ending every sign-in is in Settings → Security.)
+  app.post("/logout", async (request, reply) => {
+    const token = request.cookies[SESSION_COOKIE];
+    if (token && hasDatabase) await revokeSession(token).catch((err) => console.error("[auth] couldn't end a session:", err));
+    const opts = { path: "/", secure: cookieOptions(request.protocol === "https").secure, sameSite: "lax" as const, httpOnly: true };
+    return reply.clearCookie(COOKIE_NAME, opts).clearCookie(SESSION_COOKIE, opts).redirect("/login?out=1");
+  });
 
   // Every page of the board, one module per area.
   registerDashboard(app);
@@ -289,5 +375,6 @@ export async function buildApp(opts: { everyRoute?: boolean; onRoute?: (method: 
   registerMyWork(app);
   registerTasks(app);
   registerSettings(app);
+  registerSecurity(app);
   return app;
 }
