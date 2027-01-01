@@ -91,7 +91,7 @@ export function renderDeliverables(shell: Shell, list: Deliverable[], f: BoardFi
     ${flash ? `<p class="flash" role="status">${esc(flash)}</p>` : ""}
     ${extensions ? `<p class="flash warnflash"><a href="/production/deliverables?view=board#ext">${extensions} extension request${extensions === 1 ? "" : "s"} waiting for you</a> — answer them on each deliverable.</p>` : ""}
     ${filters(f, people)}
-    <section class="panel">${body}</section>`);
+    <section class="panel dboard">${body}</section>`);
 }
 
 export function renderDeliverable(shell: Shell, d: Deliverable, detail: { versions: Version[]; extensions: Extension[] }, templates: ReviewTemplate[], flash = ""): string {
@@ -105,7 +105,7 @@ export function renderDeliverable(shell: Shell, d: Deliverable, detail: { versio
       <div><dt>Who</dt><dd>${esc(d.personName ?? "No one yet")}</dd></div>
       <div><dt>Due</dt><dd>${d.dueAt ? `${esc(when(d.dueAt))} <span class="sub">${esc(renderIn(d.dueAt, TEAM_TZ, "IST"))}</span>` : "No deadline"}</dd></div>
       <div><dt>State</dt><dd>${esc(STATE_LABEL[d.state])}</dd></div>
-      ${d.recordId ? `<div><dt>Video</dt><dd><a href="/production/video/${d.recordId}">${esc(d.recordTitle ?? "Open the video")}</a>${d.airDate ? ` · airs ${esc(usDate(d.airDate))}` : ""}</dd></div>` : ""}
+      ${d.recordId ? `<div><dt>Video</dt><dd><a href="/r/${d.recordId}">${esc(d.recordTitle ?? "Open the video")}</a> · <a class="sub" href="/production/video/${d.recordId}#deliverables">stages</a>${d.airDate ? ` · airs ${esc(usDate(d.airDate))}` : ""}</dd></div>` : ""}
     </dl></section>
     ${pending ? `<section class="panel" id="ext"><h2>Extension asked</h2><p>${esc(pending.requestedBy)} asks to move the deadline to <strong>${esc(when(pending.requestedDue))}</strong>${pending.previousDue ? ` (from ${esc(when(pending.previousDue))})` : ""}.</p>${pending.reason ? `<blockquote>${esc(pending.reason)}</blockquote>` : ""}
       <div class="signacts"><form method="post" action="/production/deliverables/extensions/${pending.id}/decide"><input type="hidden" name="approve" value="1"><button class="btn small">Move the deadline</button></form>

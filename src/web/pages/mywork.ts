@@ -693,7 +693,7 @@ export function renderMyDay(shell: Shell, d: MyDayData): string {
     shell,
     `${pageHeader("My Day", `<a class="clear secondary" href="/vo">VO Queue</a>${w && !w.ahead && !w.carried ? `<form method="post" action="/my-day/end" class="mdendf"><button class="clear">End my day</button></form>` : ""}`)}
     ${dayBanner(d)}
-    ${d.needsYou?.total ? `<section class="panel needsyou" aria-labelledby="ny-h"><h2 id="ny-h">Needs you <span class="n">${d.needsYou.total}</span> <a class="sub" href="/inbox">Inbox →</a></h2><ul class="plain inbox">${d.needsYou.items.map((i) => inboxRow(i, false)).join("")}</ul></section>` : ""}
+    ${d.needsYou?.total ? `<section class="panel needsyou" aria-labelledby="ny-h"><h2 id="ny-h">Needs you <span class="n">${d.needsYou.total}</span> <a class="sub" href="/inbox">Inbox →</a></h2><ul class="plain ibx">${d.needsYou.items.map((i) => inboxRow(i, false)).join("")}</ul></section>` : ""}
     ${d.removed ? `<div class="mdend quiet"><p>Removed <b>${esc(d.removed.title)}</b> from the day. ${d.removed.ids.length === 1 ? "It's" : "They're"} under Removed if you need ${d.removed.ids.length === 1 ? "it" : "them"} back.</p><form method="post" action="/my-day/restore" class="mdendf"><input type="hidden" name="ids" value="${esc(d.removed.ids.join(","))}"><button class="linkbtn">Undo</button></form></div>` : ""}
     ${timerBar(d.running, back)}
     ${mydaySwitches(d.hidden ?? [])}

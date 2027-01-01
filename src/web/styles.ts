@@ -3247,13 +3247,16 @@ ul.plain { list-style: none; padding: 0; margin: 8px 0; display: flex; flex-dire
 @media (max-width: 760px) { .hide-phone { display: none; } }
 /* Deliverables (Sprint 02): board cards, drag targets, timeline, versions, batches */
 .pill.bad { background: rgba(242,104,94,.16); color: #F7A49D; }
-.dcard { cursor: grab; }
+.dcard { cursor: grab; position: relative; }
 .dcard.dragging { opacity: .45; }
 .dcard .t { display: block; color: var(--ink); text-decoration: none; }
 .dcard .dmove { margin-top: 6px; display: flex; gap: 6px; align-items: center; }
 .dcard .dmove select { font-size: 12px; max-width: 100%; }
 .kcol.over { outline: 2px dashed var(--accent, #8ab4ff); outline-offset: -4px; }
 .kempty { margin: 4px 6px; }
+/* The board scrolls sideways inside its panel, never the page (a grid item would otherwise grow to its content). */
+.dboard { min-width: 0; max-width: 100%; overflow: hidden; }
+.dboard .kanban { max-width: 100%; }
 .warnflash { border-left: 3px solid #EE9A55; }
 .facts { display: grid; grid-template-columns: repeat(auto-fill, minmax(180px, 1fr)); gap: 10px 18px; margin: 0; }
 .facts dt { font-size: 11px; letter-spacing: .1em; text-transform: uppercase; color: var(--ink3); }

@@ -24,7 +24,7 @@ export function inboxRow(i: InboxItem, actions = true): string {
 export function renderInbox(shell: Shell | null, items: InboxItem[], hidden: number, area: string, areas: string[]): string {
   const urgent = items.filter((i) => i.tone === "late" || i.tone === "block");
   const rest = items.filter((i) => !(i.tone === "late" || i.tone === "block"));
-  const group = (title: string, list: InboxItem[]) => list.length ? `<section class="panel"><h2>${esc(title)} <span class="n">${list.length}</span></h2><ul class="plain inbox">${list.map((i) => inboxRow(i)).join("")}</ul></section>` : "";
+  const group = (title: string, list: InboxItem[]) => list.length ? `<section class="panel"><h2>${esc(title)} <span class="n">${list.length}</span></h2><ul class="plain ibx">${list.map((i) => inboxRow(i)).join("")}</ul></section>` : "";
   return layout("Inbox", shell, `${pageHeader("Inbox")}
     <nav class="viewtabs" aria-label="Areas"><a href="/inbox"${!area ? ' aria-current="page"' : ""}>Everything</a>${areas.map((a) => `<a href="/inbox?area=${encodeURIComponent(a)}"${a === area ? ' aria-current="page"' : ""}>${esc(a)}</a>`).join("")}</nav>
     ${items.length ? group("Urgent", urgent) + group("Next", rest) : `<section class="panel"><div class="empty">Nothing needs you right now.</div></section>`}
