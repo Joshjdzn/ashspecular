@@ -2,6 +2,7 @@
  * The production plan's one studio-wide setting: the margin, how many days
  * before an upload's latest safe assign-by day to assign it (MARGIN_BOUNDS).
  */
+import { auditSafely } from "./audit.js";
 import { DEFAULT_EDIT_GATE, readyForEditingSql } from "../narration/status.js";
 import { randomUUID } from "node:crypto";
 import { pool } from "./pool.js";
@@ -89,6 +90,7 @@ export async function videosToEdit(since: string, until: string): Promise<Array<
 
 /** Give a video to an editor (Assign video), once its VO is in: false (and nothing saved) before. Again replaces who has it. */
 export async function assignEditor(recordId: number, editor: string, note = ""): Promise<boolean> {
+  await auditSafely({ action: "assignment.editor", entityType: "record", entityId: recordId, after: { editor: editor.slice(0, 80) } });
   const { rowCount } = await pool.query(
     `INSERT INTO edit_assignments (record_id, editor, note) SELECT r.id, $2, $3 FROM records r WHERE r.id = $1 AND ${VO_READY("r")}
      ON CONFLICT (record_id) DO UPDATE SET editor = EXCLUDED.editor, note = EXCLUDED.note, assigned_at = now()`,
