@@ -7,7 +7,7 @@ import { usDate } from "../../parse/derive.js";
 import { esc } from "../html.js";
 import { layout, pageHeader, type Shell } from "../page.js";
 
-const CONF_LABEL: Record<string, string> = { confirmed: "Confirmed", probable: "Probable", ambiguous: "Unclear", unmatched: "Not up", manual: "Confirmed by you" };
+const CONF_LABEL: Record<string, string> = { verified: "Verified (its own link)", confirmed: "Confirmed", probable: "Probable", ambiguous: "Unclear", unmatched: "Not up", manual: "Confirmed by you" };
 const SOURCE_LABEL: Record<string, string> = { "daily-check": "daily posting check", "posted-after-all": "posted after all", manual: "you", reupload: "re-upload", gone: "upload taken down", legacy: "before reconciliation history" };
 
 const yt = (id: string | null) => (id ? `https://youtu.be/${encodeURIComponent(id)}` : "");
@@ -37,7 +37,7 @@ function historyRow(m: PublicationMatch): string {
     <td>${esc(usDate(m.createdAt.toISOString().slice(0, 10)))}</td>
     <td><a href="/r/${m.recordId}">${esc(m.title ?? m.code ?? `Video ${m.recordId}`)}</a><div class="sub">${esc(m.channel ?? "")}</div></td>
     <td>${m.videoId ? `<a href="${esc(yt(m.videoId))}" rel="noopener" target="_blank">${esc(m.uploadTitle ?? m.videoId)}</a>` : "—"}<div class="sub">${esc(gapText(m.dayGap))}</div></td>
-    <td><span class="pill ${m.confidence === "confirmed" || m.confidence === "manual" ? "ok" : m.confidence === "probable" ? "soft" : "warn"}">${esc(CONF_LABEL[m.confidence] ?? m.confidence)}</span></td>
+    <td><span class="pill ${m.confidence === "verified" || m.confidence === "confirmed" || m.confidence === "manual" ? "ok" : m.confidence === "probable" ? "soft" : "warn"}">${esc(CONF_LABEL[m.confidence] ?? m.confidence)}</span></td>
     <td>${esc(SOURCE_LABEL[m.source] ?? m.source)}</td>
     <td>${esc(m.status)}${m.decidedBy ? ` <span class="sub">by ${esc(m.decidedBy)}</span>` : ""} ${undo}</td>
   </tr>`;
@@ -54,7 +54,7 @@ export function renderPublications(shell: Shell, queue: PublicationMatch[], hist
   </section>
   <section class="panel">
     <h2>History</h2>
-    <p class="hint">Every match decision: confirmed and probable ones were applied by the posting check; Undo puts a video back exactly as it was.</p>
+    <p class="hint">Every match decision: verified and confirmed ones were applied by the posting check (probable ones wait for you unless Production policies say otherwise); Undo puts a video back exactly as it was.</p>
     ${history.length ? `<div class="tablewrap"><table class="tbl"><thead><tr><th>When</th><th>Video</th><th>Upload</th><th>Confidence</th><th>Source</th><th>State</th></tr></thead><tbody>${history.map(historyRow).join("")}</tbody></table></div>` : `<div class="empty">No decisions yet.</div>`}
     ${opts.next ? `<p><a class="clear" href="/publications?before=${opts.next}">Older →</a></p>` : ""}
   </section>`);

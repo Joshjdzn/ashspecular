@@ -3330,7 +3330,7 @@ section("Publication reconciliation — identity evidence, not title alone (F01/
   );
   t("two videos scheduled for one day: each gets its own upload", sameDay.map((j) => [j.recordId, j.videoId]), [[30, "sameday0002"], [31, "sameday0001"]]);
   const linked = judgePublications([{ ...fut, title: "Working title", linkedIds: linkedVideoIds(["https://youtu.be/linkd000001"]) }], [{ videoId: "linkd000001", title: "Totally different final title", day: "2027-02-10" }])[0]!;
-  t("an explicit link on the video confirms whatever the title", [linked.confidence, linked.videoId], ["confirmed", "linkd000001"]);
+  t("an explicit link on the video verifies whatever the title (inside the window)", [linked.confidence, linked.videoId], ["verified", "linkd000001"]);
   t("YouTube ids are read from links in every usual form", linkedVideoIds(["https://www.youtube.com/watch?v=abcdefghijk&t=1", { url: "https://youtube.com/shorts/ABCDEFGHIJK" }, "https://example.com"]), ["abcdefghijk", "ABCDEFGHIJK"]);
   const rival = judgePublications([{ id: 40, title: "What If Gojo Was In The Boys?", air: "2027-01-10", created: "2027-01-01" }, { id: 41, title: "What If Gojo Was In The Boys?", air: "2027-01-12", created: "2027-01-01" }], [{ videoId: "rival000001", title: "What If Gojo Was In The Boys?", day: "2027-01-10" }]);
   const partTwo = judgePublications([{ id: 42, title: "What If Gojo Was In The Boys?", air: "2027-01-10", created: "2027-01-01" }, { id: 43, title: "What If Gojo Was In The Boys Part 2?", air: "2027-01-12", created: "2027-01-01" }], [{ videoId: "rival000002", title: "What If Gojo Was In The Boys?", day: "2027-01-10" }]);
@@ -3522,6 +3522,28 @@ section("Home Screen app — manifest and icons, no service worker");
   const { layout } = await import("../src/web/page.js");
   const html = layout("X", null, "");
   t("every page links the manifest and the iPhone icon, and registers no service worker", [html.includes('rel="manifest" href="/manifest.webmanifest"'), html.includes('rel="apple-touch-icon"'), /serviceWorker/.test(html)], [true, true, false]);
+}
+
+section("Publication confidence and time boundaries (S02-F05)");
+{
+  const { judgePublications, matchPosts, withoutTags } = await import("../src/web/postcheck.js");
+  const vid = (id: number, title: string, extra: Record<string, unknown> = {}) => ({ id, title, air: "2027-03-10", created: "2027-02-01", ...extra });
+  const up = (videoId: string, title: string, day: string) => ({ videoId, title, day });
+  t("a channel tag after a title isn't a different video", [withoutTags("What If Freddy Joined the Avengers? (FNAF)"), withoutTags("Top 10 Villains | Specular Manga"), withoutTags("Every Boss Ranked [4K]")], ["What If Freddy Joined the Avengers?", "Top 10 Villains", "Every Boss Ranked"]);
+  const late = judgePublications([vid(1, "Could Goku Beat Every Hashira?")], [up("lateup00001", "Could Goku Beat Every Hashira?", "2027-04-01")])[0]!;
+  t("an upload 22 days after the air date is outside the late window: not matched", [late.confidence, late.videoId], ["unmatched", null]);
+  const lateOk = judgePublications([vid(1, "Could Goku Beat Every Hashira?")], [up("lateup00002", "Could Goku Beat Every Hashira?", "2027-03-20")])[0]!;
+  t("…10 days late is inside it: confirmed", lateOk.confidence, "confirmed");
+  const wider = judgePublications([vid(1, "Could Goku Beat Every Hashira?")], [up("lateup00001", "Could Goku Beat Every Hashira?", "2027-04-01")], { windows: { early: 14, late: 30 } })[0]!;
+  t("…and the policy can widen the window", wider.confidence, "confirmed");
+  const retitled = matchPosts([vid(1, "What If Saitama Joined The Avengers Initiative?")], [up("retitle0001", "What If Saitama Joined The Avengers?", "2027-03-10")]);
+  t("a probable match (retitled a little) doesn't clear the video by default: held for review, not missed", [[...retitled.posted.keys()], retitled.missed, retitled.ambiguous.map((j) => j.confidence)], [[], [], ["probable"]]);
+  const allowed = matchPosts([vid(1, "What If Saitama Joined The Avengers Initiative?")], [up("retitle0001", "What If Saitama Joined The Avengers?", "2027-03-10")], { applyProbable: true });
+  t("…unless the studio's policy lets probable matches clear work", [...allowed.posted.entries()], [[1, "retitle0001"]]);
+  const oldLink = judgePublications([vid(1, "Anything", { linkedIds: ["oldlink0001"] })], [up("oldlink0001", "Something Else Entirely", "2027-01-05")])[0]!;
+  t("an explicit link to an upload outside the window isn't taken as proof: ambiguous, with the reason", [oldLink.confidence, oldLink.reasons.join(" ").includes("can't be it")], ["ambiguous", true]);
+  const reupload = matchPosts([vid(1, "Every Invincible Villain, Ranked")], [up("reupA000001", "Every Invincible Villain, Ranked", "2027-03-10"), up("reupB000001", "Every Invincible Villain, Ranked", "2027-03-11")]);
+  t("a reupload (two uploads with the same title) is held, never guessed", [[...reupload.posted.keys()], reupload.ambiguous.length], [[], 1]);
 }
 
 section("Release safety — migrations, environments, the start policy");

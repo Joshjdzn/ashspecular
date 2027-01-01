@@ -13,19 +13,25 @@
  *                   how an old video with the same title used to complete a
  *                   future one
  *   time window     published no more than EARLY_DAYS before its air date
- *                   (early posting is fine, bounded) and not before the
- *                   video's late window either
+ *                   (early posting is fine, bounded) and no more than
+ *                   LATE_DAYS after it (late posting too) — both windows
+ *                   can be set by policy
  *   title           shared words, as supporting evidence
  *   uniqueness      no other scheduled video on the channel claims the same
  *                   upload as well, and no second upload fits the video as well
  *
  * and classified:
  *
- *   confirmed   explicit link; or the same title (≥ SAME_TITLE), inside the
- *               window, after creation, and unique both ways. Applied quietly.
+ *   verified    the video's own link names the upload, and it's inside the
+ *               window. Applied quietly.
+ *   confirmed   the same title (≥ SAME_TITLE), inside the window, after
+ *               creation, and unique both ways. Applied quietly.
  *   probable    a clearly similar title (≥ CLEAR_TITLE) within a day or two of
- *               the air date, after creation, unique. Applied, recorded as
- *               probable, listed (not alerted) so it can be undone.
+ *               the air date, after creation, unique. By default NOT applied
+ *               (S02-F05): it waits in the review queue, with the video
+ *               neither posted nor pushed, unless the studio's policy says
+ *               probable matches may clear work.
+ *   manual      a person confirmed it in the review queue.
  *   ambiguous   something plausible but not enough: two candidates, a retitle
  *               guess (the channel posted on the day but no title fits), or a
  *               fit that's too early. Not applied: it goes to the review queue
@@ -55,10 +61,16 @@ export function titleOverlap(a: string, b: string): number {
  * different numbers (Part 2 / Part 3, Top 10 / Top 5, 2026 / 2027) are
  * different videos however much else they share.
  */
+/** A title without the tags channels add after it: "(FNAF)", "[4K]", "| Specular FNAF", "- Full Movie". */
+export function withoutTags(t: string): string {
+  return t.replace(/\s*(\([^)]*\)|\[[^\]]*\]|\|.*|\s-\s.*)\s*$/g, "").trim() || t;
+}
+
 export function identityScore(a: string, b: string): number {
   const nums = (t: string) => new Set(t.match(/\d+/g) ?? []);
-  const x = nums(a), y = nums(b);
-  const o = titleOverlap(a, b);
+  const x = nums(withoutTags(a)), y = nums(withoutTags(b));
+  // The better of the raw titles and the titles without trailing tags (a tag isn't a different video).
+  const o = Math.max(titleOverlap(a, b), titleOverlap(withoutTags(a), withoutTags(b)));
   if (x.size && y.size && ([...x].some((n) => !y.has(n)) || [...y].some((n) => !x.has(n)))) return Math.min(o, 0.49);
   return o;
 }
@@ -69,12 +81,18 @@ export const SAME_TITLE = 0.8;
 export const CLEAR_TITLE = 0.5;
 /** Posted early: at most this many days before its air date. */
 export const EARLY_DAYS = 14;
+/** Posted late: at most this many days after its air date (S02-F05: an upper bound too). */
+export const LATE_DAYS = 14;
+export interface Windows { early: number; late: number }
+export const DEFAULT_WINDOWS: Windows = { early: EARLY_DAYS, late: LATE_DAYS };
 /** A probable match must be this close to the air date. */
 export const PROBABLE_DAYS = 2;
 /** Slack for "entered on the board after it was posted" (time zones, a late entry). */
 export const CREATION_SLACK_DAYS = 1;
 
-export type Confidence = "confirmed" | "probable" | "ambiguous" | "unmatched";
+export type Confidence = "verified" | "confirmed" | "probable" | "ambiguous" | "unmatched";
+/** What clears a video without a person: verified and confirmed, plus probable only when the policy allows. */
+export const applies = (c: Confidence, applyProbable = false) => c === "verified" || c === "confirmed" || (applyProbable && c === "probable");
 
 export interface Scheduled {
   id: number;
@@ -110,10 +128,14 @@ const dayNum = (d: string) => Date.parse(`${d}T12:00:00Z`) / 86_400_000;
 export const gapDays = (from: string, to: string) => Math.round(dayNum(to) - dayNum(from));
 
 /** Whether an upload is even eligible for a video: time, creation. Reasons when not. */
-export function eligible(s: Scheduled, u: Uploaded): { ok: boolean; why?: string } {
+export function eligible(s: Scheduled, u: Uploaded, w: Windows = DEFAULT_WINDOWS): { ok: boolean; why?: string } {
+  return eligibleIn(s, u, w);
+}
+function eligibleIn(s: Scheduled, u: Uploaded, w: Windows): { ok: boolean; why?: string } {
   if (!u.day) return { ok: true };
   if (s.created && gapDays(s.created, u.day) < -CREATION_SLACK_DAYS) return { ok: false, why: "published before this video was on the board" };
-  if (s.air && gapDays(s.air, u.day) < -EARLY_DAYS) return { ok: false, why: `published more than ${EARLY_DAYS} days before its air date` };
+  if (s.air && gapDays(s.air, u.day) < -w.early) return { ok: false, why: `published more than ${w.early} days before its air date` };
+  if (s.air && gapDays(s.air, u.day) > w.late) return { ok: false, why: `published more than ${w.late} days after its air date` };
   return { ok: true };
 }
 
@@ -122,7 +144,9 @@ export function eligible(s: Scheduled, u: Uploaded): { ok: boolean; why?: string
  * `channelPostedOnDay` says whether the channel put anything up around the
  * day (so an unfitting upload makes a video ambiguous rather than missed).
  */
-export function judgePublications(scheduled: Scheduled[], uploads: Uploaded[], opts: { others?: string[] } = {}): Judgement[] {
+export function judgePublications(scheduled: Scheduled[], uploads: Uploaded[], opts: { others?: string[]; windows?: Windows } = {}): Judgement[] {
+  const w = opts.windows ?? DEFAULT_WINDOWS;
+  const eligible = (s: Scheduled, u: Uploaded) => eligibleIn(s, u, w);
   const out = new Map<number, Judgement>();
   const used = new Set<string>();
   const others = opts.others ?? [];
@@ -146,13 +170,16 @@ export function judgePublications(scheduled: Scheduled[], uploads: Uploaded[], o
       recordId: s.id, confidence, videoId: u?.videoId ?? null, score: Math.round(score * 100) / 100, dayGap, reasons,
       candidates: considered.slice(0, 4).map((c) => ({ videoId: c.u.videoId, title: c.u.title, score: Math.round(c.score * 100) / 100, dayGap: c.dayGap })),
     });
-    if (u && (confidence === "confirmed" || confidence === "probable")) used.add(u.videoId);
+    if (u && (confidence === "verified" || confidence === "confirmed" || confidence === "probable")) used.add(u.videoId);
   };
 
-  // 1. Explicit links.
+  // 1. Explicit links — still only inside the window: a link pasted onto the wrong video, or to an old upload, isn't proof.
   for (const s of scheduled) {
     const linked = uploads.find((u) => s.linkedIds?.includes(u.videoId) && !used.has(u.videoId));
-    if (linked) record(s, "confirmed", linked, scoreOf(s, linked), gapOf(s, linked), ["the video's own link names this upload"]);
+    if (!linked) continue;
+    const e = eligible(s, linked);
+    if (e.ok) record(s, "verified", linked, scoreOf(s, linked), gapOf(s, linked), ["the video's own link names this upload", "published inside its window"]);
+    else record(s, "ambiguous", null, scoreOf(s, linked), gapOf(s, linked), [`its link names an upload that can't be it: ${e.why}`]);
   }
   // 2. The same title, eligible, unique both ways — best first.
   const strong = scheduled
@@ -206,14 +233,15 @@ export function judgePublications(scheduled: Scheduled[], uploads: Uploaded[], o
  * The daily check's answer in its older shape: posted (confirmed or
  * probable), missed (unmatched), and held for review (ambiguous).
  */
-export function matchPosts(scheduled: Scheduled[], uploads: Uploaded[], opts: { others?: string[] } = {}): { posted: Map<number, string>; missed: number[]; ambiguous: Judgement[]; judgements: Judgement[] } {
+export function matchPosts(scheduled: Scheduled[], uploads: Uploaded[], opts: { others?: string[]; windows?: Windows; applyProbable?: boolean } = {}): { posted: Map<number, string>; missed: number[]; ambiguous: Judgement[]; judgements: Judgement[] } {
   const judgements = judgePublications(scheduled, uploads, opts);
   const posted = new Map<number, string>();
-  for (const j of judgements) if ((j.confidence === "confirmed" || j.confidence === "probable") && j.videoId) posted.set(j.recordId, j.videoId);
+  for (const j of judgements) if (applies(j.confidence, opts.applyProbable) && j.videoId) posted.set(j.recordId, j.videoId);
   return {
     posted,
     missed: judgements.filter((j) => j.confidence === "unmatched").map((j) => j.recordId),
-    ambiguous: judgements.filter((j) => j.confidence === "ambiguous"),
+    // Held for a person: ambiguous, and probable unless the policy lets it clear work.
+    ambiguous: judgements.filter((j) => j.confidence === "ambiguous" || (j.confidence === "probable" && !opts.applyProbable)),
     judgements,
   };
 }

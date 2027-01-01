@@ -38,6 +38,8 @@ export const POLICY_DEFS: PolicyDef[] = [
   { key: "thumbnail.deadline", label: "Thumbnail due", describe: "Days before the upload the thumbnail is due (ET time).", fallback: { daysBefore: 2, time: "23:59" }, clean: (v) => daysTime(v, 21) },
   { key: "qa.deadline", label: "QA done", describe: "Days before the upload QA is finished (ET time).", fallback: { daysBefore: 1, time: "18:00" }, clean: (v) => daysTime(v, 14) },
   { key: "vo.edit_gate", label: "Editor can start on", describe: "A submitted VO (current rule) or only an approved one.", fallback: "submitted", clean: (v) => (v === "submitted" || v === "approved" ? v : null) },
+  { key: "publication.auto_apply_probable", label: "Probable upload matches", describe: "Whether a probable match (a clearly similar title, near the day) may mark a video uploaded by itself, or waits for you in Publications.", fallback: false, clean: (v) => (v === true || v === "true" || v === "yes" ? true : v === false || v === "false" || v === "no" ? false : null) },
+  { key: "publication.windows", label: "Upload match window", describe: "How many days early and late an upload may be and still be matched to its video.", fallback: { early: 14, late: 14 }, clean: (v) => { const o = v as { early?: unknown; late?: unknown } | null; const e = Number(o?.early), l = Number(o?.late); return Number.isInteger(e) && Number.isInteger(l) && e >= 0 && e <= 60 && l >= 0 && l <= 60 ? { early: e, late: l } : null; } },
   { key: "shorts.reserve_days_warn", label: "Shorts reserve warning", describe: "Warn when finished, unassigned Shorts cover fewer days than this.", fallback: 3, clean: (v) => intIn(v, 0, 60) },
 ];
 export const policyDef = (key: string) => POLICY_DEFS.find((d) => d.key === key);

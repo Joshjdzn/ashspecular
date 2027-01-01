@@ -29,7 +29,15 @@ import { auditSafely } from "../db/audit.js";
 import { pool } from "../db/pool.js";
 import { ORG_TZ, dateIn, instantIn, shiftDate } from "../parse/derive.js";
 import { getRecord, setUploaded, snapshotMoves, type MoveSnapshot, type StoredRecord } from "../db/records.js";
-import { EARLY_DAYS, SAME_TITLE, judgePublications, linkedVideoIds, matchPosts, titleOverlap } from "../web/postcheck.js";
+import { EARLY_DAYS, SAME_TITLE, applies, judgePublications, linkedVideoIds, matchPosts, titleOverlap, type Windows } from "../web/postcheck.js";
+import { loadPolicies } from "../db/people.js";
+import { resolvePolicy } from "../production/policy.js";
+
+/** The match policy in force today: the two windows, and whether probable matches clear work. */
+async function matchPolicy(day: string): Promise<{ windows: Windows; applyProbable: boolean }> {
+  const rows = await loadPolicies().catch((err) => (console.error("[postcheck] reading policies failed; using the defaults:", err), []));
+  return { windows: resolvePolicy<Windows>(rows, "publication.windows", { day }).value, applyProbable: resolvePolicy<boolean>(rows, "publication.auto_apply_probable", { day }).value };
+}
 import { applyMatch, queueReview } from "../db/publications.js";
 import { audit } from "../db/audit.js";
 import { inTransaction } from "../db/pool.js";
@@ -138,10 +146,11 @@ async function judgeDay(channel: string, day: string): Promise<ReturnType<typeof
        AND uploaded_at IS NULL AND title IS NOT NULL AND air_date BETWEEN $2::date - 3 AND $2::date + ${EARLY_DAYS}`,
     [channel, day],
   );
+  const policy = await matchPolicy(day);
   return matchPosts(
     due.map((d) => ({ id: Number(d.id), title: d.title ?? d.code ?? "", air: day, created: d.created, linkedIds: linkedVideoIds(d.links) })),
     ups.map((u) => ({ videoId: u.video_id, title: u.title, day: u.day })),
-    { others: others.map((o) => o.title) },
+    { others: others.map((o) => o.title), ...policy },
   );
 }
 
@@ -157,10 +166,11 @@ async function judgeChannel(channel: string, days: string[], today: string, push
   for (const day of days) {
     const match = await judgeDay(channel, day);
     for (const j of match.judgements) {
-      if ((j.confidence === "confirmed" || j.confidence === "probable") && j.videoId) {
+      if (match.posted.get(j.recordId) === j.videoId && j.videoId) {
         await applyMatch({ recordId: j.recordId, videoId: j.videoId, channel, confidence: j.confidence, source: "daily-check", score: j.score, dayGap: j.dayGap, reasons: j.reasons, candidates: j.candidates });
         result.posted.push({ recordId: j.recordId, videoId: j.videoId });
-      } else if (j.confidence === "ambiguous") {
+      } else if (j.confidence === "ambiguous" || j.confidence === "probable") {
+        // Held for a person (a probable match too, unless the policy lets it clear work): neither posted nor pushed.
         await queueReview(j, channel, "daily-check");
         result.held.push(j.recordId);
       }
@@ -374,13 +384,16 @@ export async function reconcilePosts(restore: (snaps: MoveSnapshot[]) => Promise
   );
   for (const channel of new Set(open.map((r) => r.channel))) {
     const mine = open.filter((r) => r.channel === channel);
+    const policy = await matchPolicy(today);
     const judgements = judgePublications(
       mine.map((r) => ({ id: Number(r.id), title: r.title, air: r.air, created: r.created, linkedIds: linkedVideoIds(r.links) })),
       ups.filter((u) => u.channel === channel).map((u) => ({ videoId: u.video_id, title: u.title, day: u.day })),
+      { windows: policy.windows },
     );
     for (const j of judgements) {
-      if (j.confidence === "ambiguous" && j.score >= SAME_TITLE) await queueReview(j, channel, "posted-after-all");
-      if (j.confidence !== "confirmed" || !j.videoId) continue;
+      if ((j.confidence === "ambiguous" && j.score >= SAME_TITLE) || (j.confidence === "probable" && !policy.applyProbable)) await queueReview(j, channel, "posted-after-all");
+      // Catching up on a video pushed as missed needs strong evidence: verified or confirmed only.
+      if (!applies(j.confidence, false) || !j.videoId) continue;
       const id = j.recordId;
       let restored = false;
       const { rows: pushes } = await pool.query<{ id: string; at: Date; snapshot: MoveSnapshot[] }>(
