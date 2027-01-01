@@ -3274,4 +3274,14 @@ ul.plain { list-style: none; padding: 0; margin: 8px 0; display: flex; flex-dire
 .meter span { display: block; height: 100%; background: #6FCF97; }
 fieldset { border: 1px solid var(--line); border-radius: 12px; padding: 8px 12px; margin: 0 0 10px; }
 fieldset legend { font-size: 12px; color: var(--ink3); padding: 0 4px; }
+/* Scheduling (Sprint 02) */
+.capgrid td, .capgrid th { text-align: center; min-width: 34px; padding: 6px 4px; }
+.capgrid th[scope=row] { text-align: left; white-space: nowrap; }
+.capgrid th.today { color: var(--ink); }
+.capgrid td.away { background: rgba(140,140,160,.15); color: var(--ink3); }
+.capgrid td.over { background: rgba(242,104,94,.22); color: #F7A49D; font-weight: 700; }
+.suggest { padding: 8px 0; border-bottom: 1px solid var(--line); }
+.suggest h3 { font-size: 14px; margin: 0 0 4px; }
+.cands li { padding: 3px 0; }
+.cands li.muted { opacity: .55; }
 `;

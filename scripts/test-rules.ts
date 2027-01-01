@@ -3677,6 +3677,40 @@ section("Production OS — deliverables, Bits format, timeline, batches (Sprint 
   t("batch progress counts ready and posted against the target", [d.batchProgress(10, ["ready", "posted", "editing", "assigned"]), d.batchProgress(0, [])], [{ made: 3, ready: 2, posted: 1, left: 7, pct: 30 }, { made: 0, ready: 0, posted: 0, left: 0, pct: 0 }]);
 }
 
+section("Scheduling service — capacity, conflicts, recommendations, scenarios (Sprint 02 §12)");
+{
+  const s = await import("../src/production/schedule.js");
+  const people = [
+    { id: 1, label: "Ana", roles: ["editor"], channels: ["Specular Anime"] },
+    { id: 2, label: "Ben", roles: ["editor"], channels: [] },
+    { id: 3, label: "Cam", roles: ["narrator"], channels: ["Specular Anime"] },
+  ];
+  const items = [
+    { id: 10, personId: 1, kind: "first_cut", channel: "Specular Anime", due: "2027-01-12", state: "open", title: "A" },
+    { id: 11, personId: 1, kind: "revision", channel: "Specular Anime", due: "2027-01-12", state: "changes", title: "B" },
+    { id: 12, personId: 1, kind: "final", channel: "Specular Anime", due: "2027-01-12", state: "submitted", title: "C" },
+    { id: 13, personId: 2, kind: "first_cut", channel: "Specular Manga", due: "2027-01-14", state: "open", title: "D" },
+    { id: 14, personId: null, kind: "first_cut", channel: "Specular Anime", due: "2027-01-13", state: "open", title: "E" },
+    { id: 15, personId: 2, kind: "first_cut", channel: "Specular Manga", due: "2027-01-12", state: "approved", title: "F" },
+  ];
+  const windows = [{ personId: 2, startsOn: "2027-01-14", endsOn: "2027-01-15", kind: "time_off", confidence: "confirmed" }];
+  t("capacity is bounded, with a fallback", [s.capacityOf(3), s.capacityOf(0), s.capacityOf("x"), s.capacityOf(99)], [3, 2, 2, 2]);
+  const c = s.scheduleConflicts(people, items, windows, "2027-01-10", 2);
+  t("conflicts: away on the due day, over capacity beyond the limit, unassigned soon; approved work ignored", c.map((x) => `${x.item.id}:${x.why}`).sort(), ["12:over_capacity", "13:away", "14:unassigned_soon"]);
+  t("over capacity flags only what's beyond the limit", c.filter((x) => x.why === "over_capacity").length, 1);
+  const grid = s.capacityGrid(people, items, windows, "2027-01-12", "2027-01-15", 2);
+  t("the grid counts due items per day, marks time away and over-capacity days", [grid[0]!.days[0], grid[1]!.days[2]!.away, grid[1]!.total], [{ day: "2027-01-12", due: 3, away: false, over: true }, true, 1]);
+  const r = s.recommend(items[4]!, people, items, windows, 2);
+  t("recommendations: the right role first, a lighter week before a busier one, a narrator last for a cut", [r.map((x) => x.person.label), r.find((x) => x.person.label === "Ana")!.blocked], [["Ben", "Ana", "Cam"], null]);
+  const full = s.recommend({ ...items[4]!, due: "2027-01-12" }, people, items, windows, 2);
+  t("someone already at capacity that day is listed last, blocked", [full.at(-1)!.person.label, full.at(-1)!.blocked], ["Ana", "already has 3 due that day"]);
+  t("…with reasons a person can read", r[0]!.reasons.some((x) => x.includes("first cut")), true);
+  const away = s.recommend({ ...items[4]!, due: "2027-01-15" }, people, items, windows, 2);
+  t("someone away on or just before the due day is blocked", away.find((x) => x.person.label === "Ben")!.blocked, "away on the due day");
+  const what = s.scenario(people, items, windows, "2027-01-10", 2, [{ personId: 1, startsOn: "2027-01-12", endsOn: "2027-01-12", kind: "time_off", confidence: "confirmed" }]);
+  t("a what-if shows only the clashes it would create", what.map((x) => `${x.item.id}:${x.why}`).sort(), ["10:away", "11:away", "12:away"]);
+}
+
 section("Release safety — test isolation, database TLS, proxies, audit redaction");
 {
   const { databaseProblem } = await import("./isolation.js");

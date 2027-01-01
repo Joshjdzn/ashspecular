@@ -6,6 +6,7 @@
 import type { ChannelScope } from "../auth/scope.js";
 import { scopeClause } from "../auth/scope.js";
 import { canMove, type DeliverableKind, type DeliverableState } from "../production/deliverables.js";
+import { capacityOf } from "../production/schedule.js";
 import { audit } from "./audit.js";
 import { inTransaction, pool } from "./pool.js";
 
@@ -196,4 +197,45 @@ export async function setBatchState(id: number, state: string): Promise<boolean>
   const r = await pool.query("UPDATE short_batches SET state = $2, updated_at = now() WHERE id = $1 RETURNING id", [id, state]);
   if (r.rows.length) await audit({ action: "shorts.batch.state", entityType: "short_batch", entityId: id, after: { state } });
   return r.rows.length > 0;
+}
+
+/** Give a deliverable to a person (or nobody). The scheduling page's recommendations post here through the route. */
+export async function assignDeliverable(id: number, personId: number | null, by: string): Promise<boolean> {
+  return inTransaction(async (c) => {
+    const { rows } = await c.query("SELECT person_id FROM deliverables WHERE id = $1 FOR UPDATE", [id]);
+    if (!rows[0]) return false;
+    await c.query("UPDATE deliverables SET person_id = $2, updated_at = now() WHERE id = $1", [id, personId]);
+    await audit({ action: "deliverable.assigned", entityType: "deliverable", entityId: id, before: { personId: rows[0].person_id === null ? null : Number(rows[0].person_id) }, after: { personId, by } }, c);
+    return true;
+  });
+}
+
+/** The facts the scheduling service needs, in its own shapes. */
+export async function scheduleFacts(scope: ChannelScope, today: string): Promise<{
+  people: Array<{ id: number; label: string; roles: string[]; channels: string[] }>;
+  windows: Array<{ personId: number; startsOn: string; endsOn: string; kind: string; confidence: string }>;
+  items: Array<{ id: number; personId: number | null; kind: string; channel: string; due: string | null; state: string; title: string }>;
+}> {
+  const params: unknown[] = [today];
+  const [p, w, d] = await Promise.all([
+    pool.query("SELECT id, display_name, roles, channels FROM people WHERE status = 'active' ORDER BY display_name"),
+    pool.query("SELECT person_id, to_char(starts_on, 'YYYY-MM-DD') AS s, to_char(ends_on, 'YYYY-MM-DD') AS e, kind, confidence FROM availability_windows WHERE person_id IS NOT NULL AND ends_on >= $1::date - 7", [today]),
+    pool.query(`SELECT d.id, d.person_id, d.kind, d.channel, to_char(d.due_at AT TIME ZONE 'America/New_York', 'YYYY-MM-DD') AS due, d.state, COALESCE(NULLIF(d.title, ''), r.title, d.kind) AS title
+                  FROM deliverables d LEFT JOIN records r ON r.id = d.record_id
+                 WHERE d.state IN ('open', 'changes', 'submitted') AND (d.due_at IS NULL OR d.due_at >= $1::date - 14)${scopeClause(scope, "d.channel", params)}`, params),
+  ]);
+  return {
+    people: p.rows.map((r) => ({ id: Number(r.id), label: String(r.display_name), roles: (r.roles as string[]) ?? [], channels: (r.channels as string[]) ?? [] })),
+    windows: w.rows.map((r) => ({ personId: Number(r.person_id), startsOn: String(r.s), endsOn: String(r.e), kind: String(r.kind), confidence: String(r.confidence) })),
+    items: d.rows.map((r) => ({ id: Number(r.id), personId: r.person_id === null ? null : Number(r.person_id), kind: String(r.kind), channel: String(r.channel), due: r.due ?? null, state: String(r.state), title: String(r.title) })),
+  };
+}
+
+export async function dailyCapacity(): Promise<number> {
+  const { rows } = await pool.query("SELECT value FROM app_settings WHERE key = 'schedule.daily_capacity'");
+  return capacityOf(rows[0]?.value);
+}
+export async function setDailyCapacity(n: number): Promise<void> {
+  await pool.query("INSERT INTO app_settings (key, value, secret) VALUES ('schedule.daily_capacity', $1, false) ON CONFLICT (key) DO UPDATE SET value = $1", [String(capacityOf(n))]);
+  await audit({ action: "schedule.capacity.set", entityType: "setting", entityId: "schedule.daily_capacity", after: { value: capacityOf(n) } });
 }

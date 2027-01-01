@@ -15,8 +15,11 @@ import { channelScope, seesChannel } from "../../auth/scope.js";
 import { hasDatabase } from "../../config.js";
 import {
   createDeliverable, decideExtension, deliverableDetail, getDeliverable, listDeliverables, listTemplates, moveDeliverable,
-  pendingExtensions, requestExtension, reviewVersion, submitVersion,
+  pendingExtensions, requestExtension, reviewVersion, submitVersion, assignDeliverable, scheduleFacts, dailyCapacity, setDailyCapacity,
 } from "../../db/deliverables.js";
+import { capacityGrid, recommend, scenario, scheduleConflicts, type SWindow } from "../../production/schedule.js";
+import { renderSchedule, type ScheduleView } from "../pages/schedule.js";
+import { dateIn, shiftDate } from "../../parse/derive.js";
 import { loadOne, scriptReview } from "../../db/lifecycle.js";
 import { pool } from "../../db/pool.js";
 import { ORG_TZ, instantIn } from "../../parse/derive.js";
@@ -127,6 +130,46 @@ export function registerDeliverables(app: FastifyInstance): void {
     const time = /^([01]\d|2[0-3]):[0-5]\d$/.test(b.time ?? "") ? String(b.time) : "18:00";
     await createDeliverable({ recordId: r.id, channel: r.channel, kind, title: formText(b.title).slice(0, 160), personId, dueAt: due ? instantIn(due, time, ORG_TZ) : null, by: who(request) });
     return reply.redirect(`/production/video/${r.id}?saved=${encodeURIComponent("Deliverable added.")}#deliverables`);
+  });
+
+  // ── scheduling (Sprint 02 §12) ───────────────────────────────────────────
+  app.get<{ Querystring: Record<string, string | undefined> }>("/production/schedule", async (request, reply) => {
+    const today = dateIn(ORG_TZ);
+    const scope = channelScope(request.principal);
+    const [facts, capacity] = hasDatabase ? await Promise.all([scheduleFacts(scope, today), dailyCapacity()]) : [{ people: [], windows: [], items: [] }, 2];
+    const to = shiftDate(today, 13);
+    const who = formId(request.query.who);
+    const from = safeDate(request.query.from);
+    let until = safeDate(request.query.to) ?? from;
+    if (from && until && until < from) until = from;
+    const person = facts.people.find((p) => p.id === who);
+    const extra: SWindow[] = person && from && until && Date.parse(until) - Date.parse(from) <= 92 * 86_400_000 ? [{ personId: person.id, startsOn: from, endsOn: until, kind: "time_off", confidence: "confirmed" }] : [];
+    const v: ScheduleView = {
+      today, capacity,
+      grid: capacityGrid(facts.people, facts.items, facts.windows, today, to, capacity),
+      conflicts: scheduleConflicts(facts.people, facts.items, facts.windows, today, capacity),
+      suggestions: facts.items.filter((i) => i.personId === null).sort((a, b) => (a.due ?? "9").localeCompare(b.due ?? "9")).slice(0, 12)
+        .map((i) => ({ id: i.id, title: i.title, kind: i.kind, channel: i.channel, due: i.due, candidates: recommend(i, facts.people, facts.items, facts.windows, capacity) })),
+      people: facts.people,
+      scenario: extra.length && person ? { personId: person.id, from: extra[0]!.startsOn, to: extra[0]!.endsOn, label: person.label, created: scenario(facts.people, facts.items, facts.windows, today, capacity, extra) } : null,
+      canEdit: Boolean(request.principal?.permissions.has("production.edit")),
+      msg: formText(request.query.msg).slice(0, 200),
+    };
+    return reply.type("text/html").send(renderSchedule(await shell("schedule"), v));
+  });
+
+  app.post<{ Body: { capacity?: string } }>("/production/schedule/capacity", async (request, reply) => {
+    if (hasDatabase) await setDailyCapacity(Number(request.body?.capacity));
+    return reply.redirect(`/production/schedule?msg=${encodeURIComponent("Capacity saved.")}#capacity`);
+  });
+
+  app.post<{ Params: { id: string }; Body: { person?: string } }>("/production/deliverables/:id/assign", async (request, reply) => {
+    const d = await managed(request, formId(request.params.id));
+    if (!d) return notFound(reply);
+    const personId = formId(request.body?.person);
+    if (personId && !(await directory()).some((p) => p.id === personId)) return reply.redirect(`/production/schedule?msg=${encodeURIComponent("That person isn't on the team.")}`);
+    await assignDeliverable(d.id, personId, who(request));
+    return reply.redirect(`/production/schedule?msg=${encodeURIComponent("Assigned.")}#suggest`);
   });
 
   // ── the contractor's side ─────────────────────────────────────────────────

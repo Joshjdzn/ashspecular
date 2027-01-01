@@ -861,6 +861,15 @@ open quickly however many videos there are.
   the end of the month, then put each Short in it. The bar shows how many are
   ready or posted against the target. A Short can only join its own channel's batch.
 - Limited managers see and change these only for their channels.
+- **Scheduling** (`/production/schedule`) puts deliverables, their deadlines
+  (from Production policies) and time away in one place: a two-week grid per
+  person (red = more due in a day than the capacity you set, 1–10, default 2),
+  *Needs a decision* (work due while someone's away, over capacity, or nobody
+  assigned within five days), and *Who could take it* — the best three people
+  for each unassigned deliverable with the reasons (their role, whether they
+  know the channel, how busy that week is, time away around the deadline).
+  *Give to…* assigns it and records who did. *What if someone's away?* shows
+  what would newly clash, without saving anything.
 
 ## Finance — where money comes from, where it goes, and whether each channel pays
 

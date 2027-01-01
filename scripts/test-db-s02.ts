@@ -517,5 +517,19 @@ async function productionOs({ t, pool, app, today, shiftDate }: Ctx): Promise<vo
   const refused = await post(`/production/shorts/${wrongCh}/batch`, { batch: String(batch) }, boss);
   const shorts = await get("/production/shorts", boss);
   t("a Short joins a batch of its own channel only; the page shows progress", [(await pool.query("SELECT batch_id FROM short_items WHERE id = $1", [s1])).rows[0].batch_id === String(batch) || Number((await pool.query("SELECT batch_id FROM short_items WHERE id = $1", [s1])).rows[0].batch_id) === batch, decodeURIComponent(String(refused.headers.location)).includes("own channel"), shorts.body.includes("1 of 4 made")], [true, true, true]);
+  // Scheduling: an unassigned deliverable gets suggestions; assigning is one click and audited; a what-if saves nothing.
+  await pool.query("UPDATE people SET roles = ARRAY['editor'], channels = ARRAY['Specular Anime'] WHERE id = $1", [person]);
+  const open = Number((await pool.query("INSERT INTO deliverables (record_id, channel, kind, due_at) VALUES ($1, 'Specular Anime', 'first_cut', now() + interval '2 days') RETURNING id", [rec])).rows[0].id);
+  const sched = await get("/production/schedule", boss);
+  t("Scheduling lists the unassigned deliverable with who could take it", [sched.statusCode, sched.body.includes(`/production/deliverables/${open}/assign`), sched.body.includes("Nobody assigned")], [200, true, true]);
+  await post(`/production/deliverables/${open}/assign`, { person: String(person) }, boss);
+  t("giving it to someone sets them and records it", [Number((await pool.query("SELECT person_id FROM deliverables WHERE id = $1", [open])).rows[0].person_id), Number((await pool.query("SELECT count(*)::int AS n FROM audit_events WHERE action = 'deliverable.assigned' AND entity_id = $1", [String(open)])).rows[0].n)], [person, 1]);
+  const windowsBefore = Number((await pool.query("SELECT count(*)::int AS n FROM availability_windows")).rows[0].n);
+  const whatIf = await get(`/production/schedule?who=${person}&from=${today}&to=${shiftDate(today, 6)}`, boss);
+  t("a what-if shows the clash it would create and saves nothing", [whatIf.body.includes("If Synthetic Editor is away"), whatIf.body.includes("Away that day"), Number((await pool.query("SELECT count(*)::int AS n FROM availability_windows")).rows[0].n)], [true, true, windowsBefore]);
+  await post("/production/schedule/capacity", { capacity: "99" }, boss);
+  t("capacity stays inside its bounds", (await pool.query("SELECT value FROM app_settings WHERE key = 'schedule.daily_capacity'")).rows[0].value, "2");
+  t("a manager of other channels doesn't see this channel's work there", (await get("/production/schedule", manga)).body.includes(`/production/deliverables/${open}`), false);
+
   t("a manager of other channels can't plan or change batches there", [(await post("/production/shorts/batches", { channel: "Specular Gaming Bits", format: "bits", target: "3" }, manga)).statusCode, (await post(`/production/shorts/batches/${batch}/state`, { state: "done" }, manga)).statusCode], [403, 403]);
 }
