@@ -2348,10 +2348,10 @@ section("Title check: how close a title is to every video, and why");
 section("Posting check");
 t("titles: the same video reads as the same, a different one doesn't", [titleOverlap("What If Freddy Joined The Avengers?", "What If FREDDY Joined the Avengers? (FNAF)") >= 0.5, titleOverlap("What If Batman Was In The Boys?", "What If Spider-Man Was In The Boys?") >= 0.5], [true, false]);
 const pcm = matchPosts(
-  [{ id: 1, title: "What If Freddy Joined The Avengers?" }, { id: 2, title: "Could Springtrap Survive Resident Evil?" }, { id: 3, title: "What If Foxy Was In The Boys?" }],
-  [{ videoId: "v1", title: "Springtrap Vs Umbrella Corp" }, { videoId: "v2", title: "What If Freddy Joined the Avengers? (FNAF)" }],
+  [{ id: 1, title: "What If Freddy Joined The Avengers?", air: "2026-09-29", created: "2026-09-01" }, { id: 2, title: "Could Springtrap Survive Resident Evil?", air: "2026-09-29", created: "2026-09-01" }, { id: 3, title: "What If Foxy Was In The Boys?", air: "2026-09-29", created: "2026-09-01" }],
+  [{ videoId: "v1", title: "Springtrap Vs Umbrella Corp", day: "2026-09-29" }, { videoId: "v2", title: "What If Freddy Joined the Avengers? (FNAF)", day: "2026-09-29" }],
 );
-t("matched by title first, a retitled upload stands in for the next, the rest missed", [[...pcm.posted.entries()], pcm.missed], [[[1, "v2"], [2, "v1"]], [3]]);
+t("matched by title; an upload whose title fits nothing is NOT taken for a video — both unmatched videos are held for review, not posted or missed", [[...pcm.posted.entries()], pcm.missed, pcm.ambiguous.map((a) => a.recordId)], [[[1, "v2"]], [], [2, 3]]);
 t("nothing uploaded: everything missed", matchPosts([{ id: 7, title: "X" }], []).missed, [7]);
 const missedPage = renderRecord(shellFix, mk({ id: 240, category: "stories", channel: "Specular FNAF", title: "Foxy In The Boys", airDate: "2026-09-30" }), { missed: { id: 5, day: "2026-09-29", pushedTo: "2026-09-30", moved: 2 } });
 t("the record says it was pushed, with It was posted to put it back", [missedPage.includes("Not seen on Specular FNAF on 9/29/2026, so it was pushed to 9/30/2026 with 2 later videos"), missedPage.includes('action="/missed/5/undo"')], [true, true]);
@@ -3283,6 +3283,45 @@ section("Every route is behind the sign-in");
   await app.close();
 }
 
+
+
+section("Publication reconciliation — identity evidence, not title alone (F01/F02)");
+{
+  const { judgePublications, matchPosts: mp, linkedVideoIds } = await import("../src/web/postcheck.js");
+  const fut = { id: 10, title: "Could Goku Survive The Purge?", air: "2027-02-10", created: "2027-01-05" };
+  const old = { videoId: "old00000001", title: "Could Goku Survive The Purge?", day: "2025-06-01" };
+  t("F01: a future video stays open when only an OLD upload has its title (published before it was on the board)", judgePublications([fut], [old])[0]!.confidence, "unmatched");
+  t("…and says why", judgePublications([fut], [old])[0]!.reasons[0]!.includes("before this video was on the board"), true);
+  t("F02: an unrelated upload (score 0) never completes a scheduled video", (() => { const r = mp([{ id: 1, title: "What If Gojo Joined Star Wars?", air: "2027-01-10", created: "2027-01-01" }], [{ videoId: "unrel000001", title: "Top 10 Minecraft Builds", day: "2027-01-10" }]); return [r.posted.size, r.ambiguous.length]; })(), [0, 1]);
+  const early = judgePublications([fut], [{ videoId: "early000001", title: "Could Goku Survive The Purge?", day: "2027-02-03" }])[0]!;
+  t("legitimate early posting: the same title a week early, after it was on the board, is confirmed", [early.confidence, early.videoId, early.dayGap], ["confirmed", "early000001", -7]);
+  t("…but not more than EARLY_DAYS (14) before its air date", judgePublications([fut], [{ videoId: "early000002", title: "Could Goku Survive The Purge?", day: "2027-01-20" }])[0]!.confidence, "unmatched");
+  const late = judgePublications([{ ...fut, air: "2027-01-10" }], [{ videoId: "late0000001", title: "Could Goku Survive The Purge?", day: "2027-01-13" }])[0]!;
+  t("posted late: the same title three days after is confirmed", [late.confidence, late.dayGap], ["confirmed", 3]);
+  const retitled = judgePublications([{ ...fut, air: "2027-01-10" }], [{ videoId: "retit000001", title: "Could GOKU survive the Purge?!", day: "2027-01-10" }])[0]!;
+  t("retitled in punctuation and case only: confirmed", retitled.confidence, "confirmed");
+  const reworded = judgePublications([{ id: 11, title: "What If Naruto Joined The Avengers?", air: "2027-01-10", created: "2027-01-01" }], [{ videoId: "rewor000001", title: "What If Naruto Joined The Avengers Team", day: "2027-01-11" }])[0]!;
+  t("retitled a little (a word changed), a day late, the only candidate: probable", [reworded.confidence, reworded.videoId], ["probable", "rewor000001"]);
+  const two = judgePublications([{ ...fut, air: "2027-01-10" }], [{ videoId: "dupe0000001", title: "Could Goku Survive The Purge?", day: "2027-01-09" }, { videoId: "dupe0000002", title: "Could Goku Survive The Purge?", day: "2027-01-10" }])[0]!;
+  t("two uploads with its title (a re-upload): ambiguous, with both as evidence", [two.confidence, two.candidates.map((c) => c.videoId).sort()], ["ambiguous", ["dupe0000001", "dupe0000002"]]);
+  const series = judgePublications(
+    [{ id: 20, title: "Every FNAF Ending Ranked Part 2", air: "2027-01-10", created: "2027-01-01" }, { id: 21, title: "Every FNAF Ending Ranked Part 3", air: "2027-01-17", created: "2027-01-01" }],
+    [{ videoId: "series00002", title: "Every FNAF Ending Ranked Part 2", day: "2027-01-10" }],
+  );
+  t("recurring series: Part 2 is confirmed for Part 2, Part 3 stays open", series.map((j) => [j.recordId, j.confidence, j.videoId]), [[20, "confirmed", "series00002"], [21, "unmatched", null]]);
+  const sameDay = judgePublications(
+    [{ id: 30, title: "What If Luffy Was In Bleach?", air: "2027-01-10", created: "2027-01-01" }, { id: 31, title: "Could Batman Stop Thanos?", air: "2027-01-10", created: "2027-01-01" }],
+    [{ videoId: "sameday0001", title: "Could Batman Stop Thanos?", day: "2027-01-10" }, { videoId: "sameday0002", title: "What If Luffy Was In Bleach?", day: "2027-01-10" }],
+  );
+  t("two videos scheduled for one day: each gets its own upload", sameDay.map((j) => [j.recordId, j.videoId]), [[30, "sameday0002"], [31, "sameday0001"]]);
+  const linked = judgePublications([{ ...fut, title: "Working title", linkedIds: linkedVideoIds(["https://youtu.be/linkd000001"]) }], [{ videoId: "linkd000001", title: "Totally different final title", day: "2027-02-10" }])[0]!;
+  t("an explicit link on the video confirms whatever the title", [linked.confidence, linked.videoId], ["confirmed", "linkd000001"]);
+  t("YouTube ids are read from links in every usual form", linkedVideoIds(["https://www.youtube.com/watch?v=abcdefghijk&t=1", { url: "https://youtube.com/shorts/ABCDEFGHIJK" }, "https://example.com"]), ["abcdefghijk", "ABCDEFGHIJK"]);
+  const rival = judgePublications([{ id: 40, title: "What If Gojo Was In The Boys?", air: "2027-01-10", created: "2027-01-01" }, { id: 41, title: "What If Gojo Was In The Boys?", air: "2027-01-12", created: "2027-01-01" }], [{ videoId: "rival000001", title: "What If Gojo Was In The Boys?", day: "2027-01-10" }]);
+  const partTwo = judgePublications([{ id: 42, title: "What If Gojo Was In The Boys?", air: "2027-01-10", created: "2027-01-01" }, { id: 43, title: "What If Gojo Was In The Boys Part 2?", air: "2027-01-12", created: "2027-01-01" }], [{ videoId: "rival000002", title: "What If Gojo Was In The Boys?", day: "2027-01-10" }]);
+  t("…while a 'Part 2' doesn't compete for the un-numbered upload", partTwo.map((j) => j.confidence), ["confirmed", "unmatched"]);
+t("an upload two scheduled videos could both claim is not auto-applied to either", rival.map((j) => j.confidence), ["ambiguous", "ambiguous"]);
+}
 
 section("Release safety — migrations, environments, the start policy");
 {

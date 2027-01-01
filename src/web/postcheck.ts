@@ -1,12 +1,39 @@
 /**
- * The daily posting check, the part that decides: which of the videos a
- * channel had scheduled for a day went up, judged against what the channel
- * actually uploaded around then.
+ * Deciding whether a scheduled video went up — the pure part of the posting
+ * check and of "posted after all". No database here; jobs/postcheck.ts feeds
+ * it records and uploads and acts on the answer.
  *
- * A title that clearly matches (most of its words shared) claims its upload
- * first. Then any upload nobody claimed stands in for a scheduled video
- * nobody matched — titles often change at upload — earliest scheduled first.
- * Whatever is left had nothing go up: missed.
+ * A match is never taken on title alone. Each (video, upload) pair is judged
+ * on identity evidence:
+ *
+ *   explicit link   the video's own links name the upload's YouTube id
+ *   channel         only uploads on the video's channel are considered
+ *   creation        an upload published before the video was even entered
+ *                   on the board (less a day of slack) can't be it — that's
+ *                   how an old video with the same title used to complete a
+ *                   future one
+ *   time window     published no more than EARLY_DAYS before its air date
+ *                   (early posting is fine, bounded) and not before the
+ *                   video's late window either
+ *   title           shared words, as supporting evidence
+ *   uniqueness      no other scheduled video on the channel claims the same
+ *                   upload as well, and no second upload fits the video as well
+ *
+ * and classified:
+ *
+ *   confirmed   explicit link; or the same title (≥ SAME_TITLE), inside the
+ *               window, after creation, and unique both ways. Applied quietly.
+ *   probable    a clearly similar title (≥ CLEAR_TITLE) within a day or two of
+ *               the air date, after creation, unique. Applied, recorded as
+ *               probable, listed (not alerted) so it can be undone.
+ *   ambiguous   something plausible but not enough: two candidates, a retitle
+ *               guess (the channel posted on the day but no title fits), or a
+ *               fit that's too early. Not applied: it goes to the review queue
+ *               with its evidence, and the video isn't pushed as missed
+ *               either while it waits.
+ *   unmatched   nothing on the channel could be it: missed, as before.
+ *
+ * A channel having posted something is not proof a particular video went up.
  */
 const FILLER = new Set("a an the of to in on and or vs x is was were be what if could would how full movie".split(" "));
 const words = (t: string) =>
@@ -23,27 +50,182 @@ export function titleOverlap(a: string, b: string): number {
   return n / (x.size + y.size - n);
 }
 
-export interface Scheduled { id: number; title: string }
-export interface Uploaded { videoId: string; title: string }
+/**
+ * Title evidence for identity: shared words, except that two titles naming
+ * different numbers (Part 2 / Part 3, Top 10 / Top 5, 2026 / 2027) are
+ * different videos however much else they share.
+ */
+export function identityScore(a: string, b: string): number {
+  const nums = (t: string) => new Set(t.match(/\d+/g) ?? []);
+  const x = nums(a), y = nums(b);
+  const o = titleOverlap(a, b);
+  if (x.size && y.size && ([...x].some((n) => !y.has(n)) || [...y].some((n) => !x.has(n)))) return Math.min(o, 0.49);
+  return o;
+}
 
-export function matchPosts(scheduled: Scheduled[], uploads: Uploaded[], strong = 0.5): { posted: Map<number, string>; missed: number[] } {
-  const posted = new Map<number, string>();
+/** All but the same title. */
+export const SAME_TITLE = 0.8;
+/** Clearly the same video, retitled a little (punctuation, a word). */
+export const CLEAR_TITLE = 0.5;
+/** Posted early: at most this many days before its air date. */
+export const EARLY_DAYS = 14;
+/** A probable match must be this close to the air date. */
+export const PROBABLE_DAYS = 2;
+/** Slack for "entered on the board after it was posted" (time zones, a late entry). */
+export const CREATION_SLACK_DAYS = 1;
+
+export type Confidence = "confirmed" | "probable" | "ambiguous" | "unmatched";
+
+export interface Scheduled {
+  id: number;
+  title: string;
+  /** Its air date, YYYY-MM-DD. Absent in old callers: the window is then not applied. */
+  air?: string | null;
+  /** When it was entered on the board, YYYY-MM-DD in the studio's zone. */
+  created?: string | null;
+  /** YouTube ids named in its own links. */
+  linkedIds?: string[];
+}
+
+export interface Uploaded {
+  videoId: string;
+  title: string;
+  /** Published day, YYYY-MM-DD in the studio's zone. */
+  day?: string;
+}
+
+export interface Judgement {
+  recordId: number;
+  confidence: Confidence;
+  videoId: string | null;
+  score: number;
+  /** Upload day minus air day (negative: posted early). */
+  dayGap: number | null;
+  reasons: string[];
+  /** Other uploads that were considered, for the review queue. */
+  candidates: Array<{ videoId: string; title: string; score: number; dayGap: number | null }>;
+}
+
+const dayNum = (d: string) => Date.parse(`${d}T12:00:00Z`) / 86_400_000;
+export const gapDays = (from: string, to: string) => Math.round(dayNum(to) - dayNum(from));
+
+/** Whether an upload is even eligible for a video: time, creation. Reasons when not. */
+export function eligible(s: Scheduled, u: Uploaded): { ok: boolean; why?: string } {
+  if (!u.day) return { ok: true };
+  if (s.created && gapDays(s.created, u.day) < -CREATION_SLACK_DAYS) return { ok: false, why: "published before this video was on the board" };
+  if (s.air && gapDays(s.air, u.day) < -EARLY_DAYS) return { ok: false, why: `published more than ${EARLY_DAYS} days before its air date` };
+  return { ok: true };
+}
+
+/**
+ * Judge every scheduled video against the uploads, each upload used once.
+ * `channelPostedOnDay` says whether the channel put anything up around the
+ * day (so an unfitting upload makes a video ambiguous rather than missed).
+ */
+export function judgePublications(scheduled: Scheduled[], uploads: Uploaded[], opts: { others?: string[] } = {}): Judgement[] {
+  const out = new Map<number, Judgement>();
   const used = new Set<string>();
-  // Clear title matches, best first.
-  const pairs = scheduled
-    .flatMap((s) => uploads.map((u) => ({ s, u, o: titleOverlap(s.title, u.title) })))
-    .filter((p) => p.o >= strong)
-    .sort((a, b) => b.o - a.o);
-  for (const p of pairs) {
-    if (posted.has(p.s.id) || used.has(p.u.videoId)) continue;
-    posted.set(p.s.id, p.u.videoId);
-    used.add(p.u.videoId);
-  }
-  // Retitled at upload: an unclaimed upload counts for an unmatched video.
-  const spare = uploads.filter((u) => !used.has(u.videoId));
+  const others = opts.others ?? [];
+  const scoreOf = (s: Scheduled, u: Uploaded) => identityScore(s.title, u.title);
+  /** Not yet tied to an upload (unjudged, or held as ambiguous). */
+  const unresolved = (o: Scheduled) => !out.get(o.id)?.videoId;
+  const gapOf = (s: Scheduled, u: Uploaded) => (s.air && u.day ? gapDays(s.air, u.day) : null);
+  const cand = (s: Scheduled) =>
+    uploads
+      .filter((u) => !used.has(u.videoId))
+      .map((u) => ({ u, score: scoreOf(s, u), dayGap: gapOf(s, u), elig: eligible(s, u) }))
+      .sort((a, b) => b.score - a.score || Math.abs(a.dayGap ?? 0) - Math.abs(b.dayGap ?? 0));
+  /** Uploads worth showing as evidence: a real title match, or one posted right around the day. */
+  const worthShowing = (s: Scheduled) => {
+    const all = cand(s);
+    const titled = all.filter((c) => c.score >= CLEAR_TITLE);
+    return titled.length ? titled : all.filter((c) => c.dayGap !== null && Math.abs(c.dayGap) <= PROBABLE_DAYS);
+  };
+  const record = (s: Scheduled, confidence: Confidence, u: Uploaded | null, score: number, dayGap: number | null, reasons: string[], considered = worthShowing(s)) => {
+    out.set(s.id, {
+      recordId: s.id, confidence, videoId: u?.videoId ?? null, score: Math.round(score * 100) / 100, dayGap, reasons,
+      candidates: considered.slice(0, 4).map((c) => ({ videoId: c.u.videoId, title: c.u.title, score: Math.round(c.score * 100) / 100, dayGap: c.dayGap })),
+    });
+    if (u && (confidence === "confirmed" || confidence === "probable")) used.add(u.videoId);
+  };
+
+  // 1. Explicit links.
   for (const s of scheduled) {
-    if (posted.has(s.id) || !spare.length) continue;
-    posted.set(s.id, spare.shift()!.videoId);
+    const linked = uploads.find((u) => s.linkedIds?.includes(u.videoId) && !used.has(u.videoId));
+    if (linked) record(s, "confirmed", linked, scoreOf(s, linked), gapOf(s, linked), ["the video's own link names this upload"]);
   }
-  return { posted, missed: scheduled.filter((s) => !posted.has(s.id)).map((s) => s.id) };
+  // 2. The same title, eligible, unique both ways — best first.
+  const strong = scheduled
+    .filter((s) => !out.has(s.id))
+    .flatMap((s) => uploads.map((u) => ({ s, u, score: scoreOf(s, u) })))
+    .filter((p) => p.score >= SAME_TITLE && eligible(p.s, p.u).ok)
+    .sort((a, b) => b.score - a.score);
+  for (const p of strong) {
+    if (out.has(p.s.id) || used.has(p.u.videoId)) continue;
+    // A rival is another open video the upload fits nearly as well (within 0.1).
+    const rivalsForUpload = scheduled.filter((o) => o.id !== p.s.id && unresolved(o) && scoreOf(o, p.u) >= Math.max(CLEAR_TITLE, p.score - 0.1) && eligible(o, p.u).ok);
+    const rivalUploads = uploads.filter((v) => v.videoId !== p.u.videoId && !used.has(v.videoId) && scoreOf(p.s, v) >= SAME_TITLE && eligible(p.s, v).ok);
+    const otherClaims = others.filter((t) => identityScore(t, p.u.title) >= SAME_TITLE);
+    if (rivalsForUpload.length || rivalUploads.length || otherClaims.length) {
+      record(p.s, "ambiguous", null, p.score, gapOf(p.s, p.u), [
+        rivalsForUpload.length ? `another scheduled video fits this upload too (${rivalsForUpload.length})` : "",
+        rivalUploads.length ? `${rivalUploads.length + 1} uploads fit this video` : "",
+        otherClaims.length ? "another of the channel's videos has this title" : "",
+      ].filter(Boolean));
+      continue;
+    }
+    record(p.s, "confirmed", p.u, p.score, gapOf(p.s, p.u), ["the same title", "published inside its window, after it was on the board", "no other video or upload competes"]);
+  }
+  // 3. Clearly similar, close to the day, unique: probable.
+  for (const s of scheduled.filter((x) => !out.has(x.id))) {
+    const fits = cand(s).filter((c) => c.score >= CLEAR_TITLE && c.elig.ok && (c.dayGap === null || Math.abs(c.dayGap) <= PROBABLE_DAYS));
+    if (fits.length === 1 && !scheduled.some((o) => o.id !== s.id && unresolved(o) && scoreOf(o, fits[0]!.u) >= CLEAR_TITLE)) {
+      const f = fits[0]!;
+      record(s, "probable", f.u, f.score, f.dayGap, ["a clearly similar title (retitled a little)", `within ${PROBABLE_DAYS} days of its air date`, "no other candidate"]);
+    } else if (fits.length > 1) {
+      record(s, "ambiguous", null, fits[0]!.score, fits[0]!.dayGap, [`${fits.length} similar uploads around its day`]);
+    }
+  }
+  // 4. What's left: ambiguous if the channel posted something plausible, else unmatched.
+  for (const s of scheduled.filter((x) => !out.has(x.id))) {
+    const c = cand(s);
+    const plausible = c.filter((x) => x.elig.ok && (x.dayGap === null || (x.dayGap >= -1 && x.dayGap <= PROBABLE_DAYS)) && !others.some((t) => identityScore(t, x.u.title) >= CLEAR_TITLE));
+    const tooEarly = c.filter((x) => !x.elig.ok && x.score >= SAME_TITLE);
+    if (plausible.length) {
+      record(s, "ambiguous", null, plausible[0]!.score, plausible[0]!.dayGap, ["the channel posted around its day, but no title fits: retitled, or a different video?"], plausible);
+    } else if (tooEarly.length) {
+      record(s, "unmatched", null, tooEarly[0]!.score, tooEarly[0]!.dayGap, [`a same-titled upload exists but can't be this one: ${tooEarly[0]!.elig.why}`], tooEarly);
+    } else {
+      record(s, "unmatched", null, 0, null, ["nothing on the channel could be it"], []);
+    }
+  }
+  return scheduled.map((s) => out.get(s.id)!);
+}
+
+/**
+ * The daily check's answer in its older shape: posted (confirmed or
+ * probable), missed (unmatched), and held for review (ambiguous).
+ */
+export function matchPosts(scheduled: Scheduled[], uploads: Uploaded[], opts: { others?: string[] } = {}): { posted: Map<number, string>; missed: number[]; ambiguous: Judgement[]; judgements: Judgement[] } {
+  const judgements = judgePublications(scheduled, uploads, opts);
+  const posted = new Map<number, string>();
+  for (const j of judgements) if ((j.confidence === "confirmed" || j.confidence === "probable") && j.videoId) posted.set(j.recordId, j.videoId);
+  return {
+    posted,
+    missed: judgements.filter((j) => j.confidence === "unmatched").map((j) => j.recordId),
+    ambiguous: judgements.filter((j) => j.confidence === "ambiguous"),
+    judgements,
+  };
+}
+
+/** YouTube ids named in a record's links. */
+export function linkedVideoIds(links: unknown): string[] {
+  const out = new Set<string>();
+  const list = Array.isArray(links) ? links : [];
+  for (const l of list) {
+    const url = typeof l === "string" ? l : typeof l === "object" && l ? String((l as { url?: unknown }).url ?? "") : "";
+    const m = /(?:youtu\.be\/|youtube\.com\/(?:watch\?(?:.*&)?v=|shorts\/|live\/|embed\/))([A-Za-z0-9_-]{11})/.exec(url);
+    if (m) out.add(m[1]!);
+  }
+  return [...out];
 }

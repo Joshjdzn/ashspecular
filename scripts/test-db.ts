@@ -182,7 +182,10 @@ t("every page opens with a little of everything in it", await crawl(), []);
       kind: "assignment", code, title, category: "stories", channel, tag: null, air_date: air, stage: "script",
       word_count: 3000, assignee: null, script_due: null, vo_due: null, deadline: null, version: null, links: [], brief: null, note: null, confidence: 0.9,
     } as never, "", new Date());
-    return Number(await saveRecord(record, { messageId: `pc-${code}`, channelId: "c", guildId: null, author: "ash", url: "", raw: "", parsedBy: "pattern" }));
+    const id = Number(await saveRecord(record, { messageId: `pc-${code}`, channelId: "c", guildId: null, author: "ash", url: "", raw: "", parsedBy: "pattern" }));
+    // Assignments are entered weeks before they air; the posting check won't take an upload older than the entry.
+    await pool.query("UPDATE records SET created_at = now() - interval '30 days' WHERE id = $1", [id]);
+    return id;
   };
   const link = (channel: string, readAt: Date) =>
     pool.query(
@@ -1457,7 +1460,7 @@ const { CHANNELS: CHANNELS_E2E } = await import("../src/catalog.js");
     const ch = "Specular Verse";
     await pool.query("INSERT INTO youtube_channels (channel, input) VALUES ($1, 'x') ON CONFLICT (channel) DO NOTHING", [ch]);
     const mk = async (code: string, title: string, air: string) => Number((await pool.query(
-      "INSERT INTO records (kind, category, channel, code, title, air_date, status, parsed_by, confidence, source_message_id, raw_content) VALUES ('assignment', 'stories', $1, $2, $3, $4::date, 'open', 'test', 1, $5, '') RETURNING id",
+      "INSERT INTO records (kind, category, channel, code, title, air_date, status, parsed_by, confidence, source_message_id, raw_content, created_at) VALUES ('assignment', 'stories', $1, $2, $3, $4::date, 'open', 'test', 1, $5, '', now() - interval '30 days') RETURNING id",
       [ch, code, title, air, `pa-${code}`],
     )).rows[0].id);
     const dn = await mk("PA-1", "Could The Death Note Kill Deadpool?", shiftDate(today, -2));
@@ -1468,6 +1471,11 @@ const { CHANNELS: CHANNELS_E2E } = await import("../src/catalog.js");
     await pool.query("UPDATE records SET air_date = $2::date WHERE id = $1", [later, shiftDate(today, 4)]);
     await pool.query("INSERT INTO missed_posts (record_id, channel, day, pushed_to, moved, snapshot) VALUES ($1, $2, $3::date - 2, $3::date, 1, $4)", [dn, ch, today, JSON.stringify(snaps)]);
     await pool.query("INSERT INTO uploads (video_id, channel, title, published_at, url, format, board) VALUES ('postedAft01', $1, 'Could the Death Note Kill Deadpool?', now() - interval '4 days', 'https://youtu.be/postedAft01', 'long', true), ('postedAft02', $1, 'Could Iron Man Outsmart Thanos?', now() - interval '1 day', 'https://youtu.be/postedAft02', 'long', true)", [ch]);
+    // The Verse case above left an open video with this very title on the channel: two candidates, one upload.
+    const unclear = await reconcilePosts(restoreMoves, today);
+    const queued = (await pool.query("SELECT status, confidence, video_id FROM publication_matches WHERE record_id = $1", [dn])).rows;
+    t("Posted after all with two open videos of the same title on the channel: neither is marked uploaded; it waits in the review queue with the upload as evidence", [unclear.length, queued], [0, [{ status: "review", confidence: "ambiguous", video_id: "postedAft01" }]]);
+    await pool.query("UPDATE records SET status = 'removed' WHERE channel = $1 AND code LIKE 'VV-%'", [ch]);
     const found = await reconcilePosts(restoreMoves, today);
     const st = async (id: number) => (await pool.query("SELECT to_char(air_date, 'YYYY-MM-DD') AS d, uploaded_at IS NOT NULL AS up, posted_video_id AS v FROM records WHERE id = $1", [id])).rows[0];
     t("Posted after all: a video called not posted that's up under the same title is marked uploaded, and its channel's schedule goes back; a different video with a similar title isn't taken for it", [
@@ -1533,6 +1541,12 @@ const { CHANNELS: CHANNELS_E2E } = await import("../src/catalog.js");
     await pool.query("UPDATE records SET status = 'removed' WHERE id = $1", [rec]);
   }
   t("every page opens with the production queue", await crawl(), []);
+}
+
+// ── Sprint 01 ───────────────────────────────────────────────────────────────
+{
+  const { sprintDbTests } = await import("./test-db-sprint.js");
+  await sprintDbTests({ t, pool, app, cookie, today, shiftDate });
 }
 
 await app.close();

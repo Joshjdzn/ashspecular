@@ -13,7 +13,8 @@
  * view counts.
  */
 import { CHANNELS } from "../catalog.js";
-import { pool } from "../db/pool.js";
+import { audit } from "../db/audit.js";
+import { inTransaction, pool } from "../db/pool.js";
 import { releasePost } from "./postcheck.js";
 import { formatFor } from "../web/targets.js";
 import { youtubeQuotaHit } from "../db/keys.js";
@@ -249,25 +250,114 @@ export async function latestUploads(): Promise<Map<string, Date>> {
   return new Map(rows.map((r) => [r.channel, r.at]));
 }
 
-/** Save a channel's pasted link. Clearing the box removes the channel and its uploads. */
+/**
+ * Save a channel's pasted link. Never deletes history:
+ *   - the same text: nothing to do;
+ *   - new text (a corrected URL, a handle, an alias): saved, and read again —
+ *     when it resolves to the same YouTube channel nothing else changes
+ *     (reconcileIdentity); when it's a genuinely different channel, the old
+ *     one's uploads are archived under their own label, not counted as the
+ *     new channel's;
+ *   - cleared: disconnected — the link goes, every upload and its views stay.
+ * Each change is in the audit trail.
+ */
 export async function setChannelLink(channel: string, input: string): Promise<void> {
   const value = input.trim();
+  const { rows } = await pool.query<{ input: string; youtube_id: string | null }>("SELECT input, youtube_id FROM youtube_channels WHERE channel = $1", [channel]);
+  const before = rows[0] ?? null;
   if (!value) {
-    await pool.query("DELETE FROM youtube_channels WHERE channel = $1", [channel]);
-    await pool.query("DELETE FROM uploads WHERE channel = $1", [channel]);
+    if (!before) return;
+    await inTransaction(async (c) => {
+      await c.query("DELETE FROM youtube_channels WHERE channel = $1", [channel]);
+      await c.query("UPDATE youtube_channel_identities SET status = 'disconnected', ended_at = now() WHERE channel = $1 AND status = 'active'", [channel]);
+      await audit({ action: "channel.link.disconnected", entityType: "channel", entityId: channel, before: { input: before.input, youtubeId: before.youtube_id }, after: { input: null }, reason: "link cleared; uploads and view history kept" }, c);
+    });
     return;
   }
-  const { rows } = await pool.query<{ input: string }>("SELECT input FROM youtube_channels WHERE channel = $1", [channel]);
-  if (rows[0]?.input === value) return;
-  // A new link is a new channel: forget what the old one resolved to.
-  await pool.query(
-    `INSERT INTO youtube_channels (channel, input) VALUES ($1, $2)
-     ON CONFLICT (channel) DO UPDATE SET input = $2, youtube_id = NULL, title = NULL, error = NULL,
-       checked_at = NULL, backfilled_at = NULL, avatar_colour = NULL, avatar_url = NULL,
-       avatar_checked_at = NULL, avatar_error = NULL, updated_at = now()`,
-    [channel, value],
+  if (before?.input === value) return;
+  // A changed link is read again; whether it's the same YouTube channel is decided when it resolves.
+  await inTransaction(async (c) => {
+    await c.query(
+      `INSERT INTO youtube_channels (channel, input) VALUES ($1, $2)
+       ON CONFLICT (channel) DO UPDATE SET input = $2, youtube_id = NULL, error = NULL, checked_at = NULL, updated_at = now()`,
+      [channel, value],
+    );
+    await audit({ action: before ? "channel.link.changed" : "channel.link.added", entityType: "channel", entityId: channel, before: before ? { input: before.input, youtubeId: before.youtube_id } : undefined, after: { input: value } }, c);
+  });
+}
+
+/** The label a replaced channel's uploads are kept under: never a board channel's name. */
+export const archiveLabel = (channel: string, youtubeId: string) => `${channel} · archived ${youtubeId}`;
+
+/**
+ * A link resolved to `youtubeId`. Keep the channel's identity history true:
+ *   same channel as the active identity   nothing moves (history intact);
+ *   first identity                         recorded, and legacy uploads claimed;
+ *   an archived/disconnected one again     reactivated, its archived uploads brought back;
+ *   a different channel                    the old identity archived with its uploads,
+ *                                          the new one active (no shared history).
+ * When a replaced channel was only re-linked (the same UC id), the full
+ * history read is skipped: everything is already here.
+ */
+export async function reconcileIdentity(channel: string, youtubeId: string, title: string | null, input: string): Promise<"same" | "first" | "reactivated" | "replaced"> {
+  return inTransaction(async (c) => {
+    const { rows: ids } = await c.query<{ id: string; youtube_id: string; status: string; archive_label: string | null }>(
+      "SELECT id, youtube_id, status, archive_label FROM youtube_channel_identities WHERE channel = $1 FOR UPDATE",
+      [channel],
+    );
+    const active = ids.find((i) => i.status === "active");
+    const known = ids.find((i) => i.youtube_id === youtubeId);
+    if (active?.youtube_id === youtubeId) {
+      await c.query("UPDATE youtube_channel_identities SET input = $2, title = COALESCE($3, title) WHERE id = $1", [active.id, input, title]);
+      await c.query("UPDATE youtube_channels SET backfilled_at = COALESCE(backfilled_at, now()), other_backfilled_at = COALESCE(other_backfilled_at, now()) WHERE channel = $1", [channel]);
+      return "same";
+    }
+    let outcome: "first" | "reactivated" | "replaced" = active ? "replaced" : known ? "reactivated" : "first";
+    if (active) {
+      const label = archiveLabel(channel, active.youtube_id);
+      await c.query("UPDATE youtube_channel_identities SET status = 'archived', archive_label = $2, ended_at = now() WHERE id = $1", [active.id, label]);
+      const moved = await c.query("UPDATE uploads SET channel = $3 WHERE channel = $1 AND youtube_channel_id = $2", [channel, active.youtube_id, label]);
+      await audit({ action: "channel.identity.archived", entityType: "channel", entityId: channel, before: { youtubeId: active.youtube_id }, after: { archiveLabel: label, uploadsArchived: moved.rowCount ?? 0 }, reason: `linked to a different YouTube channel (${youtubeId})` }, c);
+    }
+    if (known) {
+      await c.query("UPDATE youtube_channel_identities SET status = 'active', ended_at = NULL, input = $2, title = COALESCE($3, title) WHERE id = $1", [known.id, input, title]);
+      if (known.archive_label) {
+        const back = await c.query("UPDATE uploads SET channel = $1 WHERE channel = $2 AND youtube_channel_id = $3", [channel, known.archive_label, youtubeId]);
+        await audit({ action: "channel.identity.reactivated", entityType: "channel", entityId: channel, after: { youtubeId, uploadsRestored: back.rowCount ?? 0 } }, c);
+      }
+      if (outcome === "replaced") outcome = "reactivated";
+      await c.query("UPDATE youtube_channels SET backfilled_at = COALESCE(backfilled_at, now()) WHERE channel = $1", [channel]);
+    } else {
+      await c.query("INSERT INTO youtube_channel_identities (channel, youtube_id, title, input, status) VALUES ($1, $2, $3, $4, 'active')", [channel, youtubeId, title, input]);
+      // Uploads read before identities were kept (no id): they are this channel's.
+      if (!active) await c.query("UPDATE uploads SET youtube_channel_id = $2 WHERE channel = $1 AND youtube_channel_id IS NULL", [channel, youtubeId]);
+      // A genuinely new channel: read its whole history fresh.
+      if (active) await c.query("UPDATE youtube_channels SET backfilled_at = NULL, other_backfilled_at = NULL, title = NULL, avatar_colour = NULL, avatar_url = NULL, avatar_checked_at = NULL, avatar_error = NULL WHERE channel = $1", [channel]);
+      await audit({ action: "channel.identity.linked", entityType: "channel", entityId: channel, after: { youtubeId, outcome } }, c);
+    }
+    return outcome;
+  });
+}
+
+export interface ChannelIdentity {
+  youtubeId: string;
+  title: string | null;
+  status: string;
+  archiveLabel: string | null;
+  linkedAt: Date;
+  endedAt: Date | null;
+  uploads: number;
+}
+
+/** Every YouTube channel a board channel has been, newest first, with how many uploads each holds. */
+export async function channelIdentities(channel: string): Promise<ChannelIdentity[]> {
+  const { rows } = await pool.query(
+    `SELECT i.youtube_id, i.title, i.status, i.archive_label, i.linked_at, i.ended_at,
+            (SELECT count(*)::int FROM uploads u WHERE u.youtube_channel_id = i.youtube_id) AS uploads
+       FROM youtube_channel_identities i WHERE i.channel = $1 ORDER BY i.linked_at DESC`,
+    [channel],
   );
-  if (rows.length) await pool.query("DELETE FROM uploads WHERE channel = $1", [channel]);
+  return rows.map((r) => ({ youtubeId: String(r.youtube_id), title: r.title ?? null, status: String(r.status), archiveLabel: r.archive_label ?? null, linkedAt: r.linked_at, endedAt: r.ended_at ?? null, uploads: Number(r.uploads) }));
 }
 
 /**
@@ -278,18 +368,19 @@ export async function setChannelLink(channel: string, input: string): Promise<vo
  * (a backfill), "ignore" leaves them (the free feed, when a key reads the same
  * videos exactly: two sources taking turns would lose part of each gain).
  */
-async function saveVideos(channel: string, videos: FeedVideo[], format: "long" | "short" | "unknown", board: boolean, views: "count" | "store" | "ignore"): Promise<number> {
+async function saveVideos(channel: string, videos: FeedVideo[], format: "long" | "short" | "unknown", board: boolean, views: "count" | "store" | "ignore", youtubeId: string | null = null): Promise<number> {
   let added = 0;
   for (const v of videos) {
     const { rows } = await pool.query<{ inserted: boolean }>(
-      `INSERT INTO uploads (video_id, channel, title, published_at, url, format, board)
-       VALUES ($1, $2, $3, $4, $5, $6, $7)
+      `INSERT INTO uploads (video_id, channel, title, published_at, url, format, board, youtube_channel_id)
+       VALUES ($1, $2, $3, $4, $5, $6, $7, $8)
        ON CONFLICT (video_id) DO UPDATE SET title = EXCLUDED.title, channel = EXCLUDED.channel,
+         youtube_channel_id = COALESCE(EXCLUDED.youtube_channel_id, uploads.youtube_channel_id),
          format = CASE WHEN EXCLUDED.format = 'unknown' THEN COALESCE(uploads.format, 'unknown') ELSE EXCLUDED.format END,
          board = CASE WHEN EXCLUDED.format <> 'unknown' THEN EXCLUDED.board WHEN uploads.gone_at IS NOT NULL THEN COALESCE(uploads.gone_board, uploads.board) ELSE uploads.board END,
          gone_at = NULL, gone_board = NULL
        RETURNING (xmax = 0) AS inserted`,
-      [v.videoId, channel, v.title, v.publishedAt, v.url, format, board],
+      [v.videoId, channel, v.title, v.publishedAt, v.url, format, board, youtubeId],
     );
     if (rows[0]?.inserted) added += 1;
   }
@@ -457,9 +548,9 @@ export async function markAlerted(videoId: string): Promise<void> {
  */
 async function readOtherFormat(channel: string, id: string, format: "long" | "short", key: string, backfill: boolean, fetcher: Fetcher): Promise<number> {
   const feed = format === "long" ? await readLongFormFeed(id, fetcher) : await readShortsFeed(id, fetcher);
-  let added = await saveVideos(channel, feed.videos, feed.fromList ? format : "unknown", false, key ? "ignore" : "count");
+  let added = await saveVideos(channel, feed.videos, feed.fromList ? format : "unknown", false, key ? "ignore" : "count", id);
   if (key && backfill) {
-    added += await saveVideos(channel, await readFullHistory(id, key, fetcher, format), format, false, "store");
+    added += await saveVideos(channel, await readFullHistory(id, key, fetcher, format), format, false, "store", id);
     await pool.query("UPDATE youtube_channels SET other_backfilled_at = now() WHERE channel = $1", [channel]);
   }
   return added;
@@ -476,6 +567,8 @@ export async function syncUploads(fetcher: Fetcher = fetch): Promise<{ channels:
   const { rows } = await pool.query<{ channel: string; input: string; youtube_id: string | null; backfilled_at: Date | null; other_backfilled_at: Date | null }>(
     "SELECT channel, input, youtube_id, backfilled_at, other_backfilled_at FROM youtube_channels",
   );
+  /** Re-read each row's backfill state after an identity decision may have changed it. */
+  const fresh = async (channel: string) => (await pool.query<{ backfilled_at: Date | null; other_backfilled_at: Date | null }>("SELECT backfilled_at, other_backfilled_at FROM youtube_channels WHERE channel = $1", [channel])).rows[0];
   let added = 0;
   let errors = 0;
   for (const row of rows.filter((r) => known.has(r.channel))) {
@@ -488,14 +581,16 @@ export async function syncUploads(fetcher: Fetcher = fetch): Promise<{ channels:
         if ("error" in resolved) throw new Error(resolved.error);
         id = resolved.id;
         await pool.query("UPDATE youtube_channels SET youtube_id = $2 WHERE channel = $1", [row.channel, id]);
+        await reconcileIdentity(row.channel, id, null, row.input);
+        Object.assign(row, await fresh(row.channel));
       }
       const feed = format === "long" ? await readLongFormFeed(id, fetcher) : await readShortsFeed(id, fetcher);
       // With a key, its views come exactly from the API below; the feed's only set a first value.
-      added += await saveVideos(row.channel, feed.videos, feed.fromList ? format : "unknown", true, key ? "ignore" : "count");
+      added += await saveVideos(row.channel, feed.videos, feed.fromList ? format : "unknown", true, key ? "ignore" : "count", id);
       // With a key, each video's own status says it (refreshViews); without, the feed does.
       if (!key && feed.fromList) await goneFromFeed(row.channel, feed.videos, format);
       if (key && !row.backfilled_at) {
-        added += await saveVideos(row.channel, await readFullHistory(id, key, fetcher, format), format, true, "store");
+        added += await saveVideos(row.channel, await readFullHistory(id, key, fetcher, format), format, true, "store", id);
         await pool.query("UPDATE youtube_channels SET backfilled_at = now() WHERE channel = $1", [row.channel]);
       }
       // The other format too, for Network Overview; the board's own pages don't read it.

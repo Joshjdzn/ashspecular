@@ -48,6 +48,8 @@ export const NAME_COLUMNS: ReadonlyArray<[table: string, column: string, unique:
   ["network_format_days", "channel", true],
   ["network_alerts", "channel", false],
   ["channel_narration", "channel", true],
+  ["publication_matches", "channel", false],
+  ["youtube_channel_identities", "channel", false],
 ];
 /** Tables that keep a list of channel names. */
 export const NAME_ARRAYS: ReadonlyArray<[table: string, column: string]> = [

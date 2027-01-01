@@ -58,6 +58,7 @@ import { registerEvenOut } from "./routes/evenout.js";
 import { registerChannelReset } from "./routes/channelreset.js";
 import { registerNarration } from "./routes/narration.js";
 import { registerProduction } from "./routes/production.js";
+import { registerPublications } from "./routes/publications.js";
 import { startNarrationJobs } from "../jobs/narration.js";
 
 /**
@@ -232,6 +233,7 @@ export async function buildApp(opts: { everyRoute?: boolean; onRoute?: (method: 
     registerChannelReset(app);
     registerNarration(app);
     registerProduction(app);
+    registerPublications(app);
   }
 
   app.get<{ Querystring: { out?: string } }>("/login", async (request, reply) =>
