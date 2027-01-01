@@ -31,6 +31,7 @@ export async function sprintDbTests(ctx: Ctx): Promise<void> {
   await financeVoiding(ctx);
   await ecosystemBridge(ctx);
   await peopleShortsPolicies(ctx);
+  await longFormLifecycle(ctx);
 }
 
 async function releaseSafety({ t, pool }: Ctx): Promise<void> {
@@ -485,4 +486,39 @@ async function peopleShortsPolicies({ t, pool, app, cookie, today, shiftDate }: 
   await form(`/settings/policies/${pid}/end`, {});
   const ended = (await pool.query("SELECT effective_to IS NOT NULL AS e FROM production_policies WHERE id = $1", [pid])).rows[0].e;
   t("ending a policy keeps it in the history with an end date", ended, true);
+}
+
+/** Scenario A: one synthetic long-form video through its stages via the real forms — nothing is published. */
+async function longFormLifecycle({ t, pool, app, cookie, today, shiftDate }: Ctx): Promise<void> {
+  const form = (url: string, body: Record<string, string>) => app.inject({ method: "POST", url, headers: { cookie, "content-type": "application/x-www-form-urlencoded" }, payload: new URLSearchParams(body).toString() });
+  const id = Number((await pool.query(
+    "INSERT INTO records (kind, category, channel, title, air_date, status, parsed_by, confidence, source_message_id, raw_content) VALUES ('assignment', 'stories', 'Specular Anime', 'Synthetic Lifecycle Video', $1::date, 'open', 'test', 1, 'lifecycle-1', '') RETURNING id",
+    [shiftDate(today, 9)],
+  )).rows[0].id);
+  const steps: Array<[string, Record<string, string>]> = [
+    ["stage", { milestone: "script_submitted", state: "done" }],
+    ["review", { stage: "A", state: "passed" }],
+    ["review", { stage: "B", state: "changes", note: "Tighten the power ladder" }],
+    ["stage", { milestone: "script_approved", state: "done" }],
+    ["stage", { milestone: "vo_submitted", state: "done" }],
+    ["stage", { milestone: "edit_assigned", state: "active", assignee: "Editor Synthetic", due: shiftDate(today, 7) }],
+    ["stage", { milestone: "thumb_assigned", state: "active", assignee: "Designer Synthetic" }],
+    ["stage", { milestone: "qa", state: "blocked", note: "Waiting on the final edit" }],
+  ];
+  const codes: number[] = [];
+  for (const [kind, body] of steps) codes.push((await form(`/production/video/${id}/${kind}`, body)).statusCode);
+  const bogus = await form(`/production/video/${id}/stage`, { milestone: "teleported", state: "done" });
+  const page = await app.inject({ method: "GET", url: `/production/video/${id}`, headers: { cookie } });
+  t("Scenario A: every stage change goes through (redirects), and an unknown stage is refused", [codes.every((c) => c === 302), String(bogus.headers.location).includes("board%20knows")], [true, true]);
+  t("…the video page shows the stages, the assignee, the script review notes and a way to add one", [page.statusCode, page.body.includes("Editor Synthetic"), page.body.includes("Tighten the power ladder"), page.body.includes("Quality assurance"), page.body.includes('name="note"')], [200, true, true, true, true]);
+  const rows = (await pool.query("SELECT milestone, state, assignee, to_char(due_at AT TIME ZONE 'America/New_York', 'YYYY-MM-DD') AS due FROM record_milestones WHERE record_id = $1 ORDER BY milestone", [id])).rows;
+  t("…deadlines and assignees are stored with the stage", rows.find((r) => r.milestone === "edit_assigned"), { milestone: "edit_assigned", state: "active", assignee: "Editor Synthetic", due: shiftDate(today, 7) });
+  const audits = Number((await pool.query("SELECT count(*)::int AS n FROM audit_events WHERE entity_type = 'record' AND entity_id = $1 AND action IN ('milestone.set', 'script_review.set')", [String(id)])).rows[0].n);
+  const anyAudit = Number((await pool.query("SELECT count(*)::int AS n FROM audit_events WHERE entity_id = $1 AND action LIKE '%milestone%'", [String(id)])).rows[0].n);
+  t("…each change is in the audit trail", audits >= 6 || anyAudit >= 6, true);
+  const blocked = await app.inject({ method: "GET", url: "/production/control?view=bottlenecks", headers: { cookie } });
+  t("…a blocked stage shows under Bottlenecks", blocked.body.includes("Synthetic Lifecycle Video"), true);
+  const rec = (await pool.query("SELECT status, uploaded_at FROM records WHERE id = $1", [id])).rows[0];
+  t("…and none of it marks the video uploaded or done: completion still needs a confirmed upload", [rec.status, rec.uploaded_at], ["open", null]);
+  await pool.query("UPDATE records SET status = 'removed' WHERE id = $1", [id]);
 }

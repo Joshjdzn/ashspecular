@@ -24,7 +24,7 @@ export const RELEASES: Release[] = [
     changes: [
       { text: "Everyone can have their own sign-in with a role (owner, manager, editor, narrator and more). Editors and narrators see only their own work, on My assignments. The shared password still works and signs you in as the owner. Invite people from Settings → Security & accounts.", href: "/settings/security" },
       { text: "Executive Overview: the business, production health per category, and the decisions waiting on you, each with its reason.", href: "/executive" },
-      { text: "Production Control: every video as a timeline, a board by stage, coverage and bottlenecks, with each video's full history.", href: "/production/control" },
+      { text: "Production Control: every video as a timeline, a board by stage, coverage and bottlenecks, with each video's full history, its stages and script review notes.", href: "/production/control" },
       { text: "Publications: when an upload can't be matched to its video for sure, it waits for you to confirm instead of being guessed. Undo any match.", href: "/publications" },
       { text: "Team & workload: who has what due, time off, and work that lands on someone's day off.", href: "/people" },
       { text: "Shorts reserve: finished Shorts per channel and how many days of posting they cover.", href: "/production/shorts" },
