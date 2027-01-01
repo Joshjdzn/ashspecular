@@ -6,6 +6,8 @@
  * Nothing here edits a video's own record — its deadlines, status and time
  * stay exactly as they are. Who records its VO lives beside it.
  */
+import { voidEntry } from "./finvoid.js";
+import { currentContext } from "../context.js";
 import { inTransaction, pool, type Db } from "./pool.js";
 import { getRecord, openStoriesVideos, setStatus, voOwnerSql, type StoredRecord } from "./records.js";
 import { minutesSpent, runningTimer, stopTimer } from "./timers.js";
@@ -750,8 +752,8 @@ export async function unapproveVo(recordId: number): Promise<StepResult> {
       const { rows } = await db.query("SELECT status FROM fin_expenses WHERE id = $1", [a.expenseId]);
       if (rows[0]?.status === "unpaid") {
         await db.query("UPDATE vo_assignments SET expense_id = NULL WHERE record_id = $1", [recordId]);
-        await db.query("DELETE FROM fin_expenses WHERE id = $1", [a.expenseId]);
-        note += " · its unpaid expense removed";
+        await voidEntry("expense", a.expenseId, currentContext().actor.label || "board", "VO approval undone", db);
+        note += " · its unpaid expense voided (restorable)";
       } else if (rows[0]) note += " · its expense was already paid, so it stays";
     }
     await db.query("UPDATE vo_assignments SET approved_at = NULL WHERE record_id = $1", [recordId]);

@@ -28,6 +28,7 @@ export async function sprintDbTests(ctx: Ctx): Promise<void> {
   await credentialRotation(ctx);
   await jobsAndReadOnlyPages(ctx);
   await accountsAndPermissions(ctx);
+  await financeVoiding(ctx);
 }
 
 async function releaseSafety({ t, pool }: Ctx): Promise<void> {
@@ -322,4 +323,27 @@ async function accountsAndPermissions({ t, pool, app, routes, fill }: Ctx): Prom
   const audits = (await pool.query("SELECT action FROM audit_events WHERE entity_type IN ('account', 'invitation') ORDER BY id")).rows.map((r) => r.action);
   t("account changes, invitations and sign-ins are in the audit trail", ["account.updated", "invitation.created", "invitation.accepted", "account.signin", "account.signin.failed", "account.reset.created", "account.password.set"].every((a) => audits.includes(a)), true);
   await pool.query("UPDATE records SET status = 'removed' WHERE id = ANY($1)", [[rec, other]]);
+}
+
+async function financeVoiding({ t, pool, today }: Ctx): Promise<void> {
+  const { saveExpense, deleteExpense, addAttachment, deleteRecurring, saveRecurring, markPaid } = await import("../src/db/finance.js");
+  const { restoreVoided, listVoided } = await import("../src/db/finvoid.js");
+  const id = await saveExpense({ amount: 4200, date: today, payee: "SYNTHETIC Stock Audio", personId: null, type: "one_off", categoryId: null, companyId: null, methodId: null, recordId: null, status: "unpaid", isAdvance: false, unitsVideos: null, unitsMinutes: null, calculated: null, notes: "SYNTHETIC", splits: [{ channel: "Specular Anime", weight: 1 }], review: [] } as never);
+  await addAttachment(id, { filename: "synthetic-receipt.pdf", mime: "application/pdf", data: Buffer.from("%PDF-1.4 synthetic") });
+  await markPaid([id], today);
+  await deleteExpense(id);
+  const gone = (await pool.query("SELECT count(*)::int AS n FROM fin_expenses WHERE id = $1", [id])).rows[0].n;
+  const v = (await listVoided()).find((x) => x.entityId === id && x.entity === "expense")!;
+  const kept = (await pool.query("SELECT count(*)::int AS n FROM fin_voided_attachments WHERE voided_id = $1", [v.id])).rows[0].n;
+  t("finance: deleting an expense voids it — it leaves the live books but its row, split and attachment bytes are kept", [gone, Boolean(v), kept], [0, true, 1]);
+  await restoreVoided(v.id, "test");
+  const back = (await pool.query("SELECT e.payee, e.status, (SELECT count(*)::int FROM fin_expense_splits s WHERE s.expense_id = e.id) AS splits, (SELECT count(*)::int FROM fin_attachments a WHERE a.expense_id = e.id) AS files FROM fin_expenses e WHERE e.id = $1", [id])).rows[0];
+  t("…and restoring it brings it back with the same id, its split, its attachment and its paid status", back, { payee: "SYNTHETIC Stock Audio", status: "paid", splits: 1, files: 1 });
+  const rid = await saveRecurring({ kind: "subscription", vendor: "SYNTHETIC Plan", personId: null, amount: 900, frequency: "monthly", nextBill: today, categoryId: null, companyId: null, methodId: null, autoPost: false, postStatus: "unpaid", active: true, notes: "", splits: [], review: [], voiceId: null } as never);
+  await deleteRecurring(rid);
+  const vr = (await listVoided()).find((x) => x.entityId === rid && x.entity === "recurring")!;
+  await restoreVoided(vr.id, "test");
+  t("…a voided subscription restores too", (await pool.query("SELECT vendor FROM fin_recurring WHERE id = $1", [rid])).rows[0]?.vendor, "SYNTHETIC Plan");
+  const actions = (await pool.query("SELECT action FROM audit_events WHERE entity_type = 'fin_expenses' AND entity_id IN ($1, $2) ORDER BY id", [String(id), `${id}`])).rows.map((r) => r.action);
+  t("…each step is in the audit trail: created, marked paid, voided, restored", ["finance.expense.created", "finance.expense.marked-paid", "finance.expense.voided", "finance.expense.restored"].every((a) => actions.includes(a)), true);
 }
