@@ -2,6 +2,7 @@
  * Channel reset: one channel's preview (a GET, changes nothing), applying it
  * and its Undo (POSTs). See web/channelreset.ts for how the plan is made.
  */
+import { voApproved, voStage } from "../../narration/status.js";
 import type { FastifyInstance } from "fastify";
 import { CHANNELS } from "../../catalog.js";
 import { channelUpcoming, clearResetUndo, getResetUndo, lastUploadDay, moveAir, restoreMoves, saveResetUndo, snapshotMoves, type StoredRecord } from "../../db/records.js";
@@ -23,7 +24,8 @@ const undoKey = (channel: string) => `channel_reset_undo:${channel}` as const;
 
 /** How far along a video is: its VO in, its VO to record, or no script yet. */
 function readiness(r: StoredRecord): ResetVideo["ready"] {
-  if (r.status === "done" || r.voState === "approved") return "cut";
+  // Ready to cut = an approved deliverable (narration/status.ts); a submitted VO awaiting approval isn't yet.
+  if (voApproved(voStage(r))) return "cut";
   if (r.noScriptAt || !scriptFor({ id: r.id, code: r.code, title: r.title })) return "script";
   return "vo";
 }

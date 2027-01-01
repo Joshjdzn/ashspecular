@@ -1970,6 +1970,12 @@ t("…My Day says which day it's still on, with End my day", [banner.includes("s
   ], [gap("Specular Force", "2026-10-25"), gap("Specular Force", "2026-10-26"), gap("Specular Verse", "2026-10-27")]);
   t("…numbers unique across the studio count in the order uploads come up", glob.map((g) => g.code), ["VIDEO-034", "VIDEO-036"]);
   t("…no codes yet: none shown", withCodes([gap("Specular Force", "2026-10-25")], [])[0]!.code, undefined);
+  const own = withCodes([gap("Specular Anime", "2026-10-25"), gap("Specular Studios", "2026-10-26"), gap("Specular Anime", "2026-10-28"), gap("Specular Manga", "2026-10-29")], [
+    { channel: "Specular Studios", code: "STU-920" }, { channel: "Specular Anime", code: "ANM-915" }, { channel: "Specular Anime", code: "ANM-916" }, { channel: "Specular Studios", code: "STU-918" },
+  ]);
+  t("F14: each channel is offered its own prefix and sequence (Anime gets ANM, never STU); a channel with no codes gets none", own.map((g) => g.code), ["ANM-917", "STU-921", "ANM-918", undefined]);
+  const mixed = withCodes([gap("Specular Anime", "2026-10-25")], [{ channel: "Specular Anime", code: "VIDEO-012" }, { channel: "Specular Anime", code: "ANM-101" }, { channel: "Specular Anime", code: "ANM-102" }]);
+  t("…a channel that once used another prefix follows the one it uses most", mixed[0]!.code, "ANM-103");
 }
 
 // A Specular batch with a compilation's title shows the title in My Day.
@@ -3339,6 +3345,36 @@ section("Stored credentials — versioned encryption independent of the sign-in 
   t("legacy values stay readable after a data key is configured (until rotated)", openValue(legacy, { ...legacyEnv, DATA_ENCRYPTION_KEY: k1 }), "sk-test-legacy");
   t("a malformed key is refused, not half-used", dataKeys({ DATA_ENCRYPTION_KEY: "short" }).problems.length, 1);
   t("a tampered value doesn't open", openValue(v2.slice(0, -4) + "AAAA", { DATA_ENCRYPTION_KEY: k1 }), null);
+}
+
+
+section("Operational day boundary — the 3 AM Shorts day on the wall clock (F08)");
+{
+  const { shortsDay: sd, operationalDay } = await import("../src/parse/derive.js");
+  t("spring forward: 3:30 AM EDT on 3/14/2027 belongs to 3/14 (the baseline said 3/13)", sd(new Date("2027-03-14T07:30:00Z")), "2027-03-14");
+  t("fall back: 2:30 AM EST on 11/7/2027 belongs to 11/6 (the baseline said 11/7)", sd(new Date("2027-11-07T07:30:00Z")), "2027-11-06");
+  t("spring forward: 1:59 AM EST (before the jump) is still the day before", sd(new Date("2027-03-14T06:59:00Z")), "2027-03-13");
+  t("fall back: the first 1:30 AM (EDT) and the second (EST) both belong to 11/6", [sd(new Date("2027-11-07T05:30:00Z")), sd(new Date("2027-11-07T06:30:00Z"))], ["2027-11-06", "2027-11-06"]);
+  t("fall back: 3:00 AM EST on 11/7 starts 11/7", sd(new Date("2027-11-07T08:00:00Z")), "2027-11-07");
+  t("ordinary winter: 2:59 AM is yesterday, 3:00 AM is today", [sd(new Date("2027-01-15T07:59:00Z")), sd(new Date("2027-01-15T08:00:00Z"))], ["2027-01-14", "2027-01-15"]);
+  t("ordinary summer: 2:59 AM EDT is yesterday, 3:00 AM EDT is today", [sd(new Date("2027-07-15T06:59:00Z")), sd(new Date("2027-07-15T07:00:00Z"))], ["2027-07-14", "2027-07-15"]);
+  t("year boundary: 1 AM on 1/1 is still 12/31", sd(new Date("2028-01-01T06:00:00Z")), "2027-12-31");
+  t("leap year: 2 AM on 3/1/2028 belongs to 2/29", sd(new Date("2028-03-01T07:00:00Z")), "2028-02-29");
+  t("a configured boundary (midnight) is the calendar date; another zone reads its own wall clock", [operationalDay(new Date("2027-03-14T07:30:00Z"), "America/New_York", 0), operationalDay(new Date("2027-03-14T22:00:00Z"), "Asia/Kolkata", 3)], ["2027-03-14", "2027-03-15"]);
+}
+
+
+section("One voiceover status model (F13)");
+{
+  const { voStage, voApproved, readyForEditing, readyForEditingSql } = await import("../src/narration/status.js");
+  const stages = [
+    voStage({ status: "open", voOwner: "owner" }), voStage({ status: "done", voOwner: "owner" }), voStage({ status: "open", voOwner: "narrator", voState: "assigned" }),
+    voStage({ status: "open", voOwner: "narrator", voState: "submitted" }), voStage({ status: "open", voOwner: "narrator", voState: "revisions" }), voStage({ status: "done", voOwner: "narrator", voState: "approved" }),
+  ];
+  t("stages keep assigned, submitted, revisions and approved apart; your own recording is its own stage", stages, ["owner-pending", "owner-recorded", "assigned", "submitted", "revisions", "approved"]);
+  t("a submitted VO is not an approved deliverable", [voApproved("submitted"), voApproved("approved"), voApproved("owner-recorded")], [false, true, true]);
+  t("editor assignment: the current rule lets a submitted VO go to an editor; a channel on the 'approved' policy waits", [readyForEditing("submitted"), readyForEditing("submitted", "approved"), readyForEditing("revisions"), readyForEditing("owner-recorded", "approved")], [true, false, false, true]);
+  t("the SQL rule says the same, and refuses an unsafe alias", [readyForEditingSql("r"), readyForEditingSql("r", "approved"), (() => { try { readyForEditingSql("r; drop"); return "ran"; } catch { return "refused"; } })()], ["(r.status = 'done' OR vo_state(r.id) IN ('submitted', 'approved'))", "(r.status = 'done' OR vo_state(r.id) IN ('approved'))", "refused"]);
 }
 
 section("Release safety — migrations, environments, the start policy");

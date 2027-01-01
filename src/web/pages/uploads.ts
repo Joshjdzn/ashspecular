@@ -3,6 +3,7 @@
  * against its channel's usual, Shorts' daily view, ideas from what worked,
  * Gaming's series, and one channel on its own page.
  */
+import { voApproved, voStage } from "../../narration/status.js";
 import { CATEGORIES, CHANNELS, type CategoryId, contrastRatio } from "../../catalog.js";
 import { type ChannelCadence, type DailyCadence, type PaceState, STORIES_EVERY_DAYS, dayOf, daysBetween } from "../cadence.js";
 import type { ChannelLink, Upload } from "../../jobs/youtube.js";
@@ -470,7 +471,9 @@ export function boardStage(r: StoredRecord, today: string): { group: BoardGroup;
   if (r.uploadedAt) return { group: "uploaded", label: "Uploaded", tone: "ok" };
   if (r.pausedAt) return { group: "paused", label: "Paused", tone: "" };
   const group: BoardGroup = !r.airDate ? "unscheduled" : r.airDate < today ? "overdue" : "upcoming";
-  if (r.status === "done" || r.voState === "approved") return { group, label: "VO in · to cut", tone: group === "overdue" ? "late" : "ok" };
+  const stage = voStage(r);
+  if (voApproved(stage)) return { group, label: "VO in · to cut", tone: group === "overdue" ? "late" : "ok" };
+  if (stage === "submitted") return { group, label: `${r.voNarrator ? `${r.voNarrator}: ` : ""}VO submitted · awaiting approval`, tone: group === "overdue" ? "late" : "wait" };
   if (r.noScriptAt || !scriptFor({ id: r.id, code: r.code, title: r.title })) return { group, label: "Waiting on its script", tone: group === "overdue" ? "late" : "warn" };
   if (r.voOwner === "narrator") {
     const who = r.voNarrator ? `${r.voNarrator}: ` : "";

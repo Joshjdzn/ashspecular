@@ -2,6 +2,7 @@
  * The production plan's one studio-wide setting: the margin, how many days
  * before an upload's latest safe assign-by day to assign it (MARGIN_BOUNDS).
  */
+import { DEFAULT_EDIT_GATE, readyForEditingSql } from "../narration/status.js";
 import { randomUUID } from "node:crypto";
 import { pool } from "./pool.js";
 import { saveRecord } from "./records.js";
@@ -61,7 +62,7 @@ export async function assignFromBoard(a: BoardAssignment, by = "board"): Promise
  * the narrator's VO is submitted or approved. Until then no editor can be
  * given it. One rule, used by the list and by Assign video itself.
  */
-const VO_READY = (r: string) => `(${r}.status = 'done' OR vo_state(${r}.id) IN ('submitted', 'approved'))`;
+const VO_READY = (r: string) => readyForEditingSql(r, DEFAULT_EDIT_GATE);
 
 /**
  * Videos that need an editor, on the 6-day schedule: not uploaded, not
