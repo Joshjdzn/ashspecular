@@ -3777,6 +3777,25 @@ section("Assistant — links, board data, caps (Sprint 02 §33)");
   t("the system prompt treats board data as data", a.SYSTEM.includes("ignore it"), true);
 }
 
+section("Team — delivery metrics, hiring moves, goals (Sprint 02 §15–§27)");
+{
+  const tr = await import("../src/team/rules.js");
+  const d = (h: number) => new Date(Date.UTC(2027, 0, 10, h));
+  const facts = [
+    { personId: 1, dueAt: d(12), firstSubmittedAt: d(10), approvedAt: d(14), versions: 1, state: "approved" },
+    { personId: 1, dueAt: d(12), firstSubmittedAt: d(13), approvedAt: d(15), versions: 2, state: "approved" },
+    { personId: 1, dueAt: d(12), firstSubmittedAt: d(11), approvedAt: d(16), versions: 1, state: "approved" },
+    { personId: 1, dueAt: d(1), firstSubmittedAt: null, approvedAt: null, versions: 0, state: "open" },
+    { personId: 2, dueAt: d(12), firstSubmittedAt: d(11), approvedAt: d(12), versions: 1, state: "approved" },
+  ];
+  const m = tr.workforceMetrics(facts, d(20));
+  t("delivery metrics: on time by first hand-in, first pass, open and late", [m[0]!.finished, Math.round((m[0]!.onTimeRate ?? 0) * 100), Math.round((m[0]!.firstPassRate ?? 0) * 100), m[0]!.avgVersions, m[0]!.open, m[0]!.late], [3, 67, 67, 1.3, 1, 1]);
+  t("rates need at least three finished pieces", [m[1]!.onTimeRate, m[1]!.firstPassRate], [null, null]);
+  t("hiring moves one step forward or closes; hired is final; closed can reopen", [tr.hiringMoves("applied"), tr.hiringMoves("offer"), tr.hiringMoves("hired"), tr.hiringMoves("declined")], [["screening", "declined", "withdrawn"], ["hired", "declined", "withdrawn"], [], ["screening"]]);
+  t("goal progress is capped 0–100; no value is null", [tr.goalProgress(50, 200), tr.goalProgress(500, 200), tr.goalProgress(null, 10), tr.goalProgress(3, 0)], [25, 100, null, 100]);
+  t("article slugs are plain", [tr.slugOf("Bits: no AI imagery!"), tr.slugOf("***")], ["bits-no-ai-imagery", "article"]);
+}
+
 section("Release safety — test isolation, database TLS, proxies, audit redaction");
 {
   const { databaseProblem } = await import("./isolation.js");

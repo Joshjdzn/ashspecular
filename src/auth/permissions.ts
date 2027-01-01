@@ -119,6 +119,8 @@ export const ROUTE_RULES: Rule[] = [
   { test: /^\/(revisions|reviews)(\/|$)/, get: "revisions.use", post: "revisions.use" },
   { test: /^\/scripts(\/|$)/, get: "scripts.use", post: "scripts.use" },
   { test: /^\/(calendar\/reset|calendar\/even|channel\/[^/]+\/reset)/, get: "production.schedule", post: "production.schedule" },
+  // Team: everyone signed in can read published policies; each tab and action checks its own permission (routes/team.ts).
+  { test: /^\/team(\/|$)/, get: "self" as Permission, post: "self" as Permission },
   // The assistant reads only what the asker can already see (ai/assistant.ts); asking spends a call, so it's a POST.
   { test: /^\/assistant$/, get: "production.view", post: "production.view" },
   // The inbox: marking your own items done or snoozed changes only your view.

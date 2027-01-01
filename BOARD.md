@@ -848,6 +848,27 @@ with disappears by itself and anything still true comes back after a snooze.
 A manager limited to some channels sees only those channels' items. My Day
 shows the top three under **Needs you**.
 
+## Team (Sprint 02)
+
+`/team`, with tabs:
+- **Knowledge & policies** — guides, policies and templates. Everyone signed in
+  (contractors too) reads published ones; people who manage the team write them.
+  Every change to the text is a new version, kept. A policy has *I've read this*;
+  managers see how many accounts have read the current version.
+- **Goals** — a target measured automatically (revenue last month, uploads this
+  month, deliverables on time, Shorts ready) or by hand, with progress.
+- **Delivery** — per person over 90 days: finished deliverables, on time (first
+  version by the deadline), first pass (approved without changes), versions,
+  open and late now. Rates need three finished pieces. They describe delivery to
+  help plan and support; they never trigger anything.
+- **Cases** (team managers only) — a private record: what happened, notes, and
+  the outcome someone decided. The board never issues strikes, suspends anyone,
+  ends contracts or changes pay; the audit history records that a case exists,
+  not what it says.
+- **Hiring** (team managers only) — candidates by stage (applied → screening →
+  paid trial → offer → hired). Stages are notes: nothing is sent and no account
+  is made; invite a new hire yourself from Settings → Security.
+
 ## Assistant (Sprint 02)
 
 `/assistant`: ask a question ("What's late this week?", "What needs me today?").

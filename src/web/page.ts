@@ -203,6 +203,7 @@ export const NAV: Array<{ id: string; label: string; items: NavItem[] }> = [
     { key: "myday", label: "My Day", href: "/my-day", perm: "production.view" },
     { key: "dashboard", label: "Dashboard", href: "/", perm: "production.view" },
     { key: "me", label: "My assignments", href: "/me", perm: "assignments.own" },
+    { key: "team", label: "Team", href: "/team", perm: "production.view" },
   ] },
   { id: "production", label: "Production", items: [
     { key: "control", label: "Production Control", href: "/production/control", perm: "production.view" },

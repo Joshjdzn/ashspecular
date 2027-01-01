@@ -77,6 +77,7 @@ import { registerInvoices } from "./routes/invoices.js";
 import { registerGrowth } from "./routes/growth.js";
 import { registerRules } from "./routes/rules.js";
 import { registerAssistant } from "./routes/assistant.js";
+import { registerTeam } from "./routes/team.js";
 import { runRules } from "../db/rules.js";
 import { registerEcosystem } from "./routes/ecosystem.js";
 import { registerPeople } from "./routes/people.js";
@@ -391,6 +392,7 @@ export async function buildApp(opts: { everyRoute?: boolean; onRoute?: (method: 
     registerGrowth(app);
     registerRules(app);
     registerAssistant(app);
+    registerTeam(app);
     registerEcosystem(app);
     registerPeople(app);
   }

@@ -72,6 +72,9 @@ export const SCOPED_ROUTES: ScopedRoute[] = [
   { test: /^\/assign-video\/(\d+)$/, methods: ["POST"], entity: "record" },
   { test: /^\/people$/, methods: ["GET"] },
   { test: /^\/search$/, methods: ["GET"] },
+  // Team: knowledge only for limited accounts (routes/team.ts hides the other tabs and refuses their actions).
+  { test: /^\/team$/, methods: ["GET"] },
+  { test: /^\/team\/knowledge\/(\d+)\/ack$/, methods: ["POST"] },
   { test: /^\/inbox(\/[A-Za-z0-9_-]{24}\/(done|snooze|clear))?$/, methods: ["GET", "POST"] },
   { test: /^\/assistant$/, methods: ["GET", "POST"] },
 ];

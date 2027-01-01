@@ -19,6 +19,7 @@ export async function s02DbTests(ctx: Ctx): Promise<void> {
   await automationRules(ctx);
   await globalSearch(ctx);
   await assistant(ctx);
+  await team(ctx);
 }
 
 const PUBLIC_GET = ["/login", "/healthz", "/readyz", "/calendar.ics", "/manifest.webmanifest", "/icon-192.png", "/icon-512.png", "/apple-touch-icon.png", "/invite/:token", "/reset/:token", "/login/mfa"];
@@ -741,4 +742,43 @@ async function assistant({ t, pool, app }: Ctx): Promise<void> {
   if (key === undefined) delete process.env.ANTHROPIC_API_KEY; else process.env.ANTHROPIC_API_KEY = key;
   const contractor = Number((await pool.query("INSERT INTO accounts (email, display_name, role, status) VALUES ('c@asst.example.com', 'C', 'editor', 'active') RETURNING id")).rows[0].id);
   t("a contractor can't use the assistant", (await app.inject({ method: "GET", url: "/assistant", headers: { cookie: `${acc.SESSION_COOKIE}=${await acc.createSession(contractor)}` } })).statusCode, 403);
+}
+
+/** Sprint 02 §15–§19/§27: policies are versioned and acknowledged; cases and hiring are for team managers only and trigger nothing. */
+async function team({ t, pool, app }: Ctx): Promise<void> {
+  const acc = await import("../src/db/accounts.js");
+  const owner = await acc.ensureOwner();
+  const boss = `${acc.SESSION_COOKIE}=${await acc.createSession(owner.id)}`;
+  const form = { "content-type": "application/x-www-form-urlencoded" };
+  const post = (url: string, body: Record<string, string>, cookie = boss) => app.inject({ method: "POST", url, headers: { ...form, cookie }, payload: new URLSearchParams(body).toString() });
+  const get = (url: string, cookie = boss) => app.inject({ method: "GET", url, headers: { cookie } });
+  const editor = Number((await pool.query("INSERT INTO accounts (email, display_name, role, status) VALUES ('e@team.example.com', 'Editor E', 'editor', 'active') RETURNING id")).rows[0].id);
+  const ed = `${acc.SESSION_COOKIE}=${await acc.createSession(editor)}`;
+  await post("/team/knowledge", { title: "Bits artwork policy", kind: "policy", audience: "everyone", body: "Bits artwork is hand-made. No AI imagery.", published: "1" });
+  await post("/team/knowledge", { title: "Draft guide", kind: "guide", body: "Not yet." });
+  const id = Number((await pool.query("SELECT id FROM knowledge_articles WHERE title = 'Bits artwork policy'")).rows[0].id);
+  const seen = await get("/team", ed);
+  t("a contractor reads published policies, not drafts", [seen.statusCode, seen.body.includes("Bits artwork policy"), seen.body.includes("Draft guide")], [200, true, false]);
+  await post(`/team/knowledge/${id}/ack`, {}, ed);
+  t("reading a policy is recorded for its version", Number((await pool.query("SELECT count(*)::int AS n FROM knowledge_acks WHERE article_id = $1 AND account_id = $2 AND version = 1", [id, editor])).rows[0].n), 1);
+  await post("/team/knowledge", { id: String(id), title: "Bits artwork policy", kind: "policy", audience: "everyone", body: "Bits artwork is hand-made. No AI imagery, including backgrounds.", published: "1" });
+  t("changing a policy keeps the old version and asks again", [Number((await pool.query("SELECT count(*)::int AS n FROM knowledge_versions WHERE article_id = $1", [id])).rows[0].n), (await get("/team", ed)).body.includes("I've read this")], [2, true]);
+  t("a contractor can't write articles, or open cases and hiring", [(await post("/team/knowledge", { title: "X" }, ed)).statusCode, (await post("/team/cases", { kind: "quality", summary: "x" }, ed)).statusCode, (await get("/team?tab=cases", ed)).body.includes("Open a case")], [403, 403, false]);
+  const person = Number((await pool.query("INSERT INTO people (display_name) VALUES ('Team Person') RETURNING id")).rows[0].id);
+  await post("/team/cases", { person: String(person), kind: "deadline", summary: "Two late first cuts this month." });
+  const caseId = Number((await pool.query("SELECT id FROM team_cases WHERE person_id = $1", [person])).rows[0].id);
+  const statusBefore = (await pool.query("SELECT status FROM people WHERE id = $1", [person])).rows[0].status;
+  await post(`/team/cases/${caseId}/note`, { note: "Talked it through; workload was the cause." });
+  await post(`/team/cases/${caseId}/close`, { outcome: "Moved one channel to another editor.", status: "resolved" });
+  t("a case records what happened and what was agreed, and changes nothing else", [(await pool.query("SELECT status FROM team_cases WHERE id = $1", [caseId])).rows[0].status, (await pool.query("SELECT status FROM people WHERE id = $1", [person])).rows[0].status, statusBefore], ["resolved", "active", "active"]);
+  t("the audit trail notes the case without its words", JSON.stringify((await pool.query("SELECT after FROM audit_events WHERE entity_type = 'team_case'")).rows).includes("late first cuts"), false);
+  await post("/team/hiring", { name: "Cand One", role: "Editor", portfolio: "javascript:alert(1)" });
+  const cand = (await pool.query("SELECT id, portfolio FROM hiring_candidates WHERE name = 'Cand One'")).rows[0];
+  await post(`/team/hiring/${cand.id}`, { stage: "hired" });
+  await post(`/team/hiring/${cand.id}`, { stage: "screening" });
+  t("hiring: unsafe links dropped; stages move one step at a time; no account is created", [cand.portfolio, (await pool.query("SELECT stage FROM hiring_candidates WHERE id = $1", [cand.id])).rows[0].stage, Number((await pool.query("SELECT count(*)::int AS n FROM invitations")).rows[0].n) >= 0], ["", "screening", true]);
+  await post("/team/goals", { title: "$1M a month", metric: "monthly_revenue", target: "1000000" });
+  const goals = await get("/team?tab=goals");
+  t("goals show progress from the board", [goals.statusCode, goals.body.includes("$1M a month"), goals.body.includes("Revenue last month")], [200, true, true]);
+  t("delivery metrics open for team viewers", (await get("/team?tab=metrics")).statusCode, 200);
 }

@@ -347,6 +347,7 @@ export function registerSecurity(app: FastifyInstance): void {
       <p class="hint">Only what's assigned to you. ${p.personId ? "" : "Your account isn't linked to a person on the team yet, so nothing can be shown: ask the owner."}</p>
       ${rows.length ? `<div class="tablewrap"><table class="tbl"><thead><tr><th>Video</th><th>Channel</th><th>Work</th><th>Due</th><th>Airs</th></tr></thead><tbody>${rows.map((r) => `<tr><td>${esc(r.title ?? "Untitled")}</td><td>${esc(r.channel ?? "")}</td><td>${r.kind === "editing" ? "Edit · first cut" : `Voiceover · ${esc(r.state)}`}</td><td>${r.due ? `${esc(renderIn(r.due, ORG_TZ, "ET"))}<br><span class="sub">${esc(renderIn(r.due, TEAM_TZ, "IST"))}</span>` : "—"}</td><td>${r.air ? esc(usDate(r.air)) : "—"}</td></tr>`).join("")}</tbody></table></div>` : `<div class="empty">Nothing assigned to you right now.</div>`}
       </section>
-      ${p.personId ? portalDeliverables(mineDeliverables) + portalAvailability(away) : ""}${fin ? portalInvoices(myInvoices, today) : ""}`));
+      ${p.personId ? portalDeliverables(mineDeliverables) + portalAvailability(away) : ""}${fin ? portalInvoices(myInvoices, today) : ""}
+      <p class="hint"><a href="/team">Studio guides and policies →</a></p>`));
   });
 }
