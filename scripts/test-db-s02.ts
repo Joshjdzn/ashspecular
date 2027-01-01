@@ -17,6 +17,7 @@ export async function s02DbTests(ctx: Ctx): Promise<void> {
   await invoices(ctx);
   await growthPlan(ctx);
   await automationRules(ctx);
+  await globalSearch(ctx);
 }
 
 const PUBLIC_GET = ["/login", "/healthz", "/readyz", "/calendar.ics", "/manifest.webmanifest", "/icon-192.png", "/icon-512.png", "/apple-touch-icon.png", "/invite/:token", "/reset/:token", "/login/mfa"];
@@ -693,4 +694,23 @@ async function automationRules({ t, pool, app }: Ctx): Promise<void> {
   t("only automation managers can see or change rules", (await app.inject({ method: "GET", url: "/automation/rules", headers: { cookie: `${acc.SESSION_COOKIE}=${await acc.createSession(pm)}` } })).statusCode, 403);
   const page = await app.inject({ method: "GET", url: "/automation/rules", headers: { cookie: boss } });
   t("the rules page shows each rule and what fired", [page.statusCode, page.body.includes("Late cuts"), page.body.includes("Would have"), page.body.includes("Notified")], [200, true, true, true]);
+}
+
+/** Sprint 02 §35 and S02-F01: search covers deliverables, people, invoices and pages — each only where the person has access. */
+async function globalSearch({ t, pool, app, today }: Ctx): Promise<void> {
+  const acc = await import("../src/db/accounts.js");
+  const owner = await acc.ensureOwner();
+  const boss = `${acc.SESSION_COOKIE}=${await acc.createSession(owner.id)}`;
+  await pool.query("INSERT INTO records (kind, category, channel, title, air_date, status, parsed_by, confidence, source_message_id, raw_content) VALUES ('assignment', 'stories', 'Specular Manga', 'Zebracorn Secret', $1::date, 'open', 'test', 1, 'search-1', '')", [today]);
+  await pool.query("INSERT INTO deliverables (channel, kind, title) VALUES ('Specular Manga', 'thumbnail', 'Zebracorn Thumb')");
+  const anime = Number((await pool.query("INSERT INTO accounts (email, display_name, role, status, channels) VALUES ('a@search.example.com', 'A', 'production_manager', 'active', ARRAY['Specular Anime']) RETURNING id")).rows[0].id);
+  const scoped = `${acc.SESSION_COOKIE}=${await acc.createSession(anime)}`;
+  const mine = await app.inject({ method: "GET", url: "/search?q=zebracorn", headers: { cookie: boss } });
+  const theirs = await app.inject({ method: "GET", url: "/search?q=zebracorn", headers: { cookie: scoped } });
+  t("search finds records and deliverables for an unrestricted account", [mine.statusCode, mine.body.includes("Zebracorn Secret"), mine.body.includes("Zebracorn Thumb")], [200, true, true]);
+  t("a channel-limited account finds nothing from other channels", [theirs.statusCode, theirs.body.includes("Zebracorn Secret"), theirs.body.includes("Zebracorn Thumb")], [200, false, false]);
+  const pages = await app.inject({ method: "GET", url: "/search?q=invoice", headers: { cookie: boss } });
+  t("search also finds pages you can open", pages.body.includes('href="/finance/invoices"'), true);
+  const wild = await app.inject({ method: "GET", url: "/search?q=%25%25", headers: { cookie: boss } });
+  t("a % typed in the box is searched for, not a wildcard", wild.body.includes("Zebracorn Secret"), false);
 }

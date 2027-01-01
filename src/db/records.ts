@@ -1096,13 +1096,15 @@ export async function listBatchesOn(date: string): Promise<StoredRecord[]> {
  * full-text search — at this size it is instant, and it matches partial words
  * the way people actually type them ("deadp", "VIDEO-0").
  */
-export async function search(query: string, limit = 60): Promise<StoredRecord[]> {
-  const q = `%${query.trim()}%`;
+export async function search(query: string, limit = 60, channels: string[] | null = null): Promise<StoredRecord[]> {
+  // Wildcards typed in the search box are searched for, not used as wildcards.
+  const q = `%${query.trim().replace(/[\\%_]/g, (c) => `\\${c}`)}%`;
   const { rows } = await pool.query<Row>(
-    `${SELECT} WHERE title ILIKE $1 OR code ILIKE $1 OR channel ILIKE $1
-       OR brief ILIKE $1 OR note ILIKE $1 OR raw_content ILIKE $1
+    `${SELECT} WHERE (title ILIKE $1 OR code ILIKE $1 OR channel ILIKE $1
+       OR brief ILIKE $1 OR note ILIKE $1 OR raw_content ILIKE $1)
+       AND ($3::text[] IS NULL OR channel = ANY($3::text[]))
      ORDER BY (status = 'removed') ASC, (status = 'done') ASC, created_at DESC LIMIT $2`,
-    [q, limit],
+    [q, limit, channels],
   );
   return rows.map(hydrate);
 }

@@ -3300,4 +3300,7 @@ fieldset legend { font-size: 12px; color: var(--ink3); padding: 0 4px; }
 .g-sim .gfill { background: #B99CE6; }
 .ggoal { position: absolute; top: -3px; bottom: -3px; width: 2px; background: #EE9A55; }
 .simform { display: grid; grid-template-columns: repeat(auto-fill, minmax(220px, 1fr)); gap: 8px 14px; align-items: end; }
+/* Global search (Sprint 02) */
+.searchmore { margin-bottom: 14px; }
+.searchh { font-size: 13px; letter-spacing: .12em; text-transform: uppercase; color: var(--ink3); margin: 10px 4px; }
 `;

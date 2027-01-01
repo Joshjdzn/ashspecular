@@ -848,6 +848,14 @@ with disappears by itself and anything still true comes back after a snooze.
 A manager limited to some channels sees only those channels' items. My Day
 shows the top three under **Needs you**.
 
+## Search (Sprint 02)
+
+The search box (or Ctrl K / `/`, then Enter) now finds pages you can open,
+deliverables, people (with Team access), invoices (with Finance access), and
+videos and records as before. A manager limited to some channels only finds
+those channels' videos and deliverables. Characters like `%` are searched for
+as typed.
+
 ## Automation rules (Sprint 02)
 
 Automation Centre → **Rules** (`/automation/rules`). A rule says *when this has
