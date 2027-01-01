@@ -29,6 +29,7 @@ export async function sprintDbTests(ctx: Ctx): Promise<void> {
   await jobsAndReadOnlyPages(ctx);
   await accountsAndPermissions(ctx);
   await financeVoiding(ctx);
+  await ecosystemBridge(ctx);
 }
 
 async function releaseSafety({ t, pool }: Ctx): Promise<void> {
@@ -346,4 +347,84 @@ async function financeVoiding({ t, pool, today }: Ctx): Promise<void> {
   t("…a voided subscription restores too", (await pool.query("SELECT vendor FROM fin_recurring WHERE id = $1", [rid])).rows[0]?.vendor, "SYNTHETIC Plan");
   const actions = (await pool.query("SELECT action FROM audit_events WHERE entity_type = 'fin_expenses' AND entity_id IN ($1, $2) ORDER BY id", [String(id), `${id}`])).rows.map((r) => r.action);
   t("…each step is in the audit trail: created, marked paid, voided, restored", ["finance.expense.created", "finance.expense.marked-paid", "finance.expense.voided", "finance.expense.restored"].every((a) => actions.includes(a)), true);
+}
+
+/** Ecosystem Bridge foundations against a mock peer (this test signs as the peer). No network: app.inject only. */
+async function ecosystemBridge({ t, pool, app, cookie }: Ctx): Promise<void> {
+  const bridge = await import("../src/ecosystem/bridge.js");
+  const { PROTOCOL } = await import("../src/ecosystem/contracts.js");
+  const acc = await import("../src/db/accounts.js");
+  const { randomBytes } = await import("node:crypto");
+  const conns = await bridge.listConnections();
+  t("bridge: both connections exist and start disabled, with no scopes or credential", conns.map((c) => [c.peer, c.status, c.scopes.length, c.keyId]), [["ash-hq", "disabled", 0, null], ["entertainment-os", "disabled", 0, null]]);
+  const page = await app.inject({ method: "GET", url: "/settings/ecosystem", headers: { cookie } });
+  t("bridge: the owner's page opens, shows the kill switch off and says foundation only", [page.statusCode, page.body.includes("nothing is sent or accepted"), page.body.includes("foundation only")], [200, true, true]);
+  const adminId = Number((await pool.query("INSERT INTO accounts (email, display_name, role, status) VALUES ('admin-eco@example.com', 'Admin Ada (synthetic)', 'administrator', 'active') RETURNING id")).rows[0].id);
+  const adminC = `${acc.SESSION_COOKIE}=${await acc.createSession(adminId)}`;
+  const denied = await app.inject({ method: "GET", url: "/settings/ecosystem", headers: { cookie: adminC } });
+  const deniedPost = await app.inject({ method: "POST", url: "/settings/ecosystem/ash-hq/status", headers: { cookie: adminC, "content-type": "application/x-www-form-urlencoded" }, payload: "status=active" });
+  t("bridge: an administrator can't open or change connections (owner only)", [denied.statusCode, deniedPost.statusCode], [403, 403]);
+
+  const path = "/bridge/v1/ash-hq/inbound";
+  let secret = "", keyId = "";
+  const msg = (kind: string, payload: unknown, extra: Record<string, unknown> = {}) => JSON.stringify({ protocol: PROTOCOL, messageId: `m-${randomBytes(5).toString("hex")}`, kind, occurredAt: new Date().toISOString(), sentAt: new Date().toISOString(), payload, ...extra });
+  const send = (body: string, o: { nonce?: string; ts?: number; key?: string; sec?: string; url?: string } = {}) => {
+    const ts = String(o.ts ?? Math.floor(Date.now() / 1000));
+    const nonce = o.nonce ?? randomBytes(12).toString("hex");
+    const url = o.url ?? path;
+    return app.inject({ method: "POST", url, headers: { "content-type": "application/json", "x-bridge-key": o.key ?? keyId, "x-bridge-timestamp": ts, "x-bridge-nonce": nonce, "x-bridge-signature": bridge.sign(o.sec ?? secret, "POST", url, ts, nonce, body) }, payload: body });
+  };
+  const win = { externalId: "w1", kind: "time_off", startsOn: "2030-03-02", endsOn: "2030-03-06", confidence: "confirmed" };
+  const before = process.env.ECOSYSTEM_BRIDGE_LIVE;
+  try {
+    delete process.env.ECOSYSTEM_BRIDGE_LIVE;
+    const off = await send(msg("availability.window", win));
+    t("bridge: with the kill switch off the endpoint refuses (503) without a session cookie being the reason", off.statusCode, 503);
+    process.env.ECOSYSTEM_BRIDGE_LIVE = "on";
+    t("bridge: a connection that's disabled refuses everything", (await send(msg("availability.window", win))).statusCode, 403);
+    t("bridge: an unknown peer never reaches the handler (sent to sign-in)", (await send(msg("availability.window", win), { url: "/bridge/v1/someone-else/inbound" })).statusCode, 302);
+    await bridge.setConnection("ash-hq", { status: "active" }, "test");
+    t("bridge: an enabled connection with no credential refuses", (await send(msg("availability.window", win))).statusCode, 401);
+    ({ keyId, secret } = await bridge.rotateCredential("ash-hq", "test"));
+    const stored = (await pool.query("SELECT secret_sealed AS credential FROM eco_connections WHERE peer = 'ash-hq'")).rows[0]?.credential as string;
+    t("bridge: the credential is stored sealed, never as the secret itself", [stored.includes(secret), stored.length > 20], [false, true]);
+    t("bridge: a wrong signature is refused", (await send(msg("availability.window", win), { sec: "not-the-secret" })).statusCode, 401);
+    t("bridge: a request from 10 minutes ago is refused", (await send(msg("availability.window", win), { ts: Math.floor(Date.now() / 1000) - 600 })).statusCode, 401);
+    t("bridge: without the availability scope, availability is refused", (await send(msg("availability.window", win))).statusCode, 403);
+    await bridge.setConnection("ash-hq", { scopes: ["in:availability"] }, "test");
+    const priv = await send(msg("availability.window", { ...win, reason: "doctor's appointment" }));
+    const priv2 = await send(msg("availability.window", { ...win, extra: { health: "x" } }));
+    t("bridge: private fields (a reason, health) are refused, not stored", [priv.statusCode, priv2.statusCode, JSON.stringify(priv.json()).includes("private fields")], [422, 422, true]);
+    t("bridge: an invalid payload (end before start) is refused", (await send(msg("availability.window", { ...win, endsOn: "2030-03-01" }))).statusCode, 422);
+    t("bridge: a kind with no contract is refused", (await send(msg("journal.entry", { text: "x" }))).statusCode, 422);
+    const ok = msg("availability.window", win);
+    const nonce = randomBytes(12).toString("hex");
+    const good = await send(ok, { nonce });
+    const row = (await pool.query("SELECT kind, starts_on::text AS s, ends_on::text AS e, source FROM availability_windows WHERE external_id = 'w1'")).rows[0];
+    t("bridge: a valid signed window is accepted and stored as dates only, marked from Ash HQ", [good.statusCode, row], [200, { kind: "time_off", s: "2030-03-02", e: "2030-03-06", source: "ash-hq" }]);
+    t("bridge: the same signed request again is a replay and refused", (await send(ok, { nonce })).statusCode, 409);
+    const dup = await send(ok);
+    t("bridge: the same message re-sent (new nonce) is a harmless duplicate", [dup.statusCode, dup.json().duplicate], [200, true]);
+    const older = await send(msg("availability.window", { ...win, endsOn: "2030-03-09" }, { occurredAt: new Date(Date.now() - 3600_000).toISOString() }));
+    const still = (await pool.query("SELECT ends_on::text AS e FROM availability_windows WHERE external_id = 'w1'")).rows[0]?.e;
+    t("bridge: an older update arriving late doesn't overwrite a newer one", [older.statusCode, older.json().stale, still], [200, true, "2030-03-06"]);
+    const big = await send(msg("availability.window", { ...win, pad: "x".repeat(70 * 1024) }));
+    t("bridge: an oversized request is refused before it's read", big.statusCode, 413);
+    await bridge.setConnection("ash-hq", { status: "paused" }, "test");
+    t("bridge: pausing the connection stops it at once", (await send(msg("availability.window", win))).statusCode, 403);
+    await bridge.setConnection("ash-hq", { status: "revoked" }, "test");
+    await bridge.setConnection("ash-hq", { status: "active" }, "test");
+    t("bridge: after disconnecting, the old credential never works again", (await send(msg("availability.window", win))).statusCode, 401);
+    const hist = await app.inject({ method: "GET", url: "/settings/ecosystem", headers: { cookie } });
+    t("bridge: sync history shows accepted and refused messages", [hist.body.includes("accepted"), hist.body.includes("rejected")], [true, true]);
+    const audits = Number((await pool.query("SELECT count(*)::int AS n FROM audit_events WHERE action LIKE 'ecosystem.%'")).rows[0].n);
+    t("bridge: every decision is in the audit trail", audits > 10, true);
+    t("bridge: an outbound address must be https and not a private network", [bridge.outboundUrlProblem("http://example.com") !== null, bridge.outboundUrlProblem("https://127.0.0.1") !== null, bridge.outboundUrlProblem("https://ash.example.com")], [true, true, null]);
+    const exp = await bridge.buildExport("ash-hq", "out:finance.summary", await bridge.getConnection("ash-hq"), { today: "2030-03-01" });
+    t("bridge: an export for a scope that isn't granted is refused", exp.ok, false);
+  } finally {
+    if (before === undefined) delete process.env.ECOSYSTEM_BRIDGE_LIVE; else process.env.ECOSYSTEM_BRIDGE_LIVE = before;
+    await bridge.setConnection("ash-hq", { status: "disabled", scopes: [] }, "test");
+    await pool.query("UPDATE accounts SET status = 'suspended' WHERE id = $1", [adminId]);
+  }
 }

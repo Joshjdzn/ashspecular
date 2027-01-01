@@ -68,6 +68,7 @@ import { registerSecurity } from "./routes/security.js";
 import { registerExecutive } from "./routes/executive.js";
 import { registerOperations } from "./routes/operations.js";
 import { registerProductionControl } from "./routes/productioncontrol.js";
+import { registerEcosystem } from "./routes/ecosystem.js";
 import { startNarrationJobs } from "../jobs/narration.js";
 import { scheduleJob } from "../jobs/runner.js";
 import { dueBillsPreview, postDueBills } from "../db/finance.js";
@@ -83,10 +84,13 @@ import { ORG_TZ, dateIn } from "../parse/derive.js";
  *   /manifest.webmanifest, /icon-*.png  the Home Screen app's name and icons:
  *             no data, and iOS fetches them without cookies.
  * Plus, by prefix: /invite/<token> and /reset/<token> — a one-time link is
- * the credential there (hashed in the database, expiring, single use).
+ * the credential there (hashed in the database, expiring, single use) — and
+ * POST /bridge/v1/<peer>/inbound, where a signed request (HMAC, timestamp,
+ * single-use nonce) from an enabled ecosystem connection is the credential;
+ * it answers 503 while ECOSYSTEM_BRIDGE_LIVE is off.
  */
 const PUBLIC = new Set(["/login", "/healthz", "/readyz", "/manifest.webmanifest", "/icon-192.png", "/icon-512.png", "/apple-touch-icon.png"]);
-const PUBLIC_PREFIX = /^\/(invite|reset)\/[A-Za-z0-9_-]{20,80}$/;
+const PUBLIC_PREFIX = /^\/((invite|reset)\/[A-Za-z0-9_-]{20,80}|bridge\/v1\/(ash-hq|entertainment-os)\/inbound)$/;
 
 declare module "fastify" {
   interface FastifyRequest {
@@ -331,6 +335,7 @@ export async function buildApp(opts: { everyRoute?: boolean; onRoute?: (method: 
     registerExecutive(app);
     registerOperations(app);
     registerProductionControl(app);
+    registerEcosystem(app);
   }
 
   app.get<{ Querystring: { out?: string; next?: string } }>("/login", async (request, reply) =>

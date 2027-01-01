@@ -3400,6 +3400,28 @@ section("Production lifecycle — honest history (no fabricated stages)");
   t("board columns follow the lifecycle", [columnOf(old, { uploaded: true, hasScript: true, noScript: false }), columnOf(fresh, { uploaded: false, hasScript: true, noScript: false }), columnOf(lifecycle({ ...base, noScript: true }), { uploaded: false, hasScript: false, noScript: true })], ["published", "voiceover", "needs-script"]);
 }
 
+
+section("Production policy engine — the studio's editing deadlines, DST-correct");
+{
+  const { editingDeadlines, resolvePolicy, localTimeProblem } = await import("../src/production/policy.js");
+  const est = editingDeadlines([], "2027-01-07");
+  t("upload 1/7/2027 (EST): initial edit 1/6 12:00 AM ET = 10:30 AM IST; revisions 1/6 12:00 PM ET = 10:30 PM IST", est.map((d) => [d.et, d.ist]), [["1/6/2027 @ 12:00 AM ET", "1/6/2027 @ 10:30 AM IST"], ["1/6/2027 @ 12:00 PM ET", "1/6/2027 @ 10:30 PM IST"]]);
+  const edt = editingDeadlines([], "2027-07-07");
+  t("during EDT the same policy is 9:30 AM and 9:30 PM IST", edt.map((d) => d.ist), ["7/6/2027 @ 9:30 AM IST", "7/6/2027 @ 9:30 PM IST"]);
+  const around = editingDeadlines([], "2027-03-15");
+  t("an upload the day after spring-forward: 12:00 AM ET on 3/14 is still EST (the change is at 2 AM)", [around[0]!.et, around[0]!.ist, around[0]!.problem], ["3/14/2027 @ 12:00 AM ET", "3/14/2027 @ 10:30 AM IST", null]);
+  t("nonexistent and doubled local times are detected, not silently moved", [localTimeProblem("2027-03-14", "02:30")?.includes("doesn't exist"), localTimeProblem("2027-11-07", "01:30")?.includes("happens twice"), localTimeProblem("2027-11-07", "12:00")], [true, true, null]);
+  const rows = [
+    { id: 1, scope: "studio" as const, scopeKey: "", key: "edit.initial_deadline", value: { daysBefore: 2, time: "00:00" }, effectiveFrom: "2027-02-01", effectiveTo: null },
+    { id: 2, scope: "channel" as const, scopeKey: "Specular Anime", key: "edit.initial_deadline", value: { daysBefore: 3, time: "09:00" }, effectiveFrom: "2027-03-01", effectiveTo: null },
+    { id: 3, scope: "channel" as const, scopeKey: "Specular Manga", key: "edit.initial_deadline", value: { daysBefore: 99, time: "nope" }, effectiveFrom: "2027-01-01", effectiveTo: null },
+  ];
+  t("policies: the default before any takes effect, the studio's from its date, a channel's over the studio's, an invalid one ignored", [
+    resolvePolicy(rows, "edit.initial_deadline", { day: "2027-01-10" }).value, resolvePolicy(rows, "edit.initial_deadline", { day: "2027-02-10", channel: "Specular Anime" }).value,
+    resolvePolicy(rows, "edit.initial_deadline", { day: "2027-03-10", channel: "Specular Anime" }).value, resolvePolicy(rows, "edit.initial_deadline", { day: "2027-03-10", channel: "Specular Manga" }).value,
+  ], [{ daysBefore: 1, time: "00:00" }, { daysBefore: 2, time: "00:00" }, { daysBefore: 3, time: "09:00" }, { daysBefore: 2, time: "00:00" }]);
+}
+
 section("Release safety — migrations, environments, the start policy");
 {
   const { compareHistory, historyProblem, checksumOf, isTransactional } = await import("../src/db/migrate.js");
