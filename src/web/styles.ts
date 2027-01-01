@@ -3243,4 +3243,6 @@ ul.plain { list-style: none; padding: 0; margin: 8px 0; display: flex; flex-dire
   aside { height: 100dvh; }
   .scriptsframe { height: calc(100dvh - 150px); }
 }
+/* Team & workload: columns a phone can do without */
+@media (max-width: 760px) { .hide-phone { display: none; } }
 `;

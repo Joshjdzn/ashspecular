@@ -771,8 +771,9 @@ from before a video existed never matches it.
 
 **Team & workload** (`/people`): each person's overdue work and what's due
 in the next 7 and 14 days, time off and unavailability (dates only, no
-reasons), and **Conflicts**: work due on a day its person is off, or on a
-studio day off, with what to do. Editors' due dates are their first cuts,
+reasons), and **Conflicts**: work due on a day its person is off, with what to do.
+Your own days off (Settings → Days off) count only against your work, and
+only what still lands on one after the board has moved it. Editors' due dates are their first cuts,
 from the editing policy.
 
 **Shorts reserve** (`/production/shorts`): Shorts tracked one by one (idea

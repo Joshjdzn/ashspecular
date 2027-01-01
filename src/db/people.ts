@@ -65,9 +65,9 @@ export async function loadWork(today: string): Promise<WorkItem[]> {
   const since = shiftDate(today, -14), until = shiftDate(today, 45);
   const [owner, narr, edit, policies] = await Promise.all([
     pool.query(
-      `SELECT id, COALESCE(title, code, 'Untitled') AS title, channel, to_char((vo_due AT TIME ZONE '${ORG_TZ}')::date, 'YYYY-MM-DD') AS due
+      `SELECT id, COALESCE(title, code, 'Untitled') AS title, channel, to_char((off_placed(id, vo_due) AT TIME ZONE '${ORG_TZ}')::date, 'YYYY-MM-DD') AS due
          FROM records WHERE status = 'open' AND batch_no IS NULL AND paused_at IS NULL AND kind <> 'review' AND vo_due IS NOT NULL
-          AND ${voOwnerSql()} IS DISTINCT FROM 'narrator' AND (vo_due AT TIME ZONE '${ORG_TZ}')::date BETWEEN $1::date AND $2::date`,
+          AND ${voOwnerSql()} IS DISTINCT FROM 'narrator' AND (off_placed(id, vo_due) AT TIME ZONE '${ORG_TZ}')::date BETWEEN $1::date AND $2::date`,
       [since, until],
     ),
     pool.query(
@@ -96,7 +96,7 @@ export async function loadWork(today: string): Promise<WorkItem[]> {
   return items;
 }
 
-export async function studioDaysOff(since: string): Promise<Set<string>> {
+export async function ownerDaysOff(since: string): Promise<Set<string>> {
   const { rows } = await pool.query("SELECT to_char(day, 'YYYY-MM-DD') AS d FROM days_off WHERE day >= $1::date", [since]);
   return new Set(rows.map((r) => String(r.d)));
 }

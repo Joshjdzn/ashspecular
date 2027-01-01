@@ -3435,7 +3435,8 @@ section("Availability and conflicts — work that lands on someone's time off (S
   t("a first cut due inside an editor's time off conflicts; the day after doesn't", c.filter((x) => x.item.who === "editor:Sam").map((x) => x.item.recordId), [1]);
   t("your tentative unavailability is flagged as tentative", c.find((x) => x.item.who === "owner")?.tentative, true);
   t("working hours never count as a conflict", c.some((x) => x.item.who === "editor:Lee"), false);
-  t("work due on a studio day off is flagged as that", c.find((x) => x.item.recordId === 5)?.why, "studio_day_off");
+  t("your days off don't count against an editor's work", c.some((x) => x.item.recordId === 5), false);
+  t("…but your own work still landing on one is flagged", findConflicts([item("owner", "2027-03-20", 6)], [], new Set(["2027-03-20"]))[0]?.why, "owner_day_off");
   t("a window only matches its own person", findConflicts([item("editor:Other", "2027-03-04")], windows, new Set()).length, 0);
   const loads = workload([{ who: "editor:Sam", label: "Sam", role: "editor" }], [item("editor:Sam", "2027-02-27"), item("editor:Sam", "2027-03-04"), item("editor:Sam", "2027-03-12")], windows, "2027-03-01", "2027-03-08", "2027-03-15");
   t("workload counts overdue, the next 7 and 14 days, and days off ahead", loads[0], { who: "editor:Sam", label: "Sam", role: "editor", overdue: 1, next7: 1, next14: 2, offDays: 5 });

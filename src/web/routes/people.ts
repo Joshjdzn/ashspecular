@@ -6,7 +6,7 @@
 import type { FastifyInstance } from "fastify";
 import { CATEGORY_IDS, CHANNELS } from "../../catalog.js";
 import { hasDatabase } from "../../config.js";
-import { addPolicy, addShort, addWindow, endPolicy, listShorts, loadPeople, loadPolicies, loadWindows, loadWork, removeWindow, setShortState, shortsReserveFacts, studioDaysOff } from "../../db/people.js";
+import { addPolicy, addShort, addWindow, endPolicy, listShorts, loadPeople, loadPolicies, loadWindows, loadWork, removeWindow, setShortState, shortsReserveFacts, ownerDaysOff } from "../../db/people.js";
 import { ORG_TZ, dateIn, shiftDate } from "../../parse/derive.js";
 import { editingDeadlines, deadlineFor, resolvePolicy, type PolicyRow } from "../../production/policy.js";
 import { formId, formText, safeDate } from "../http.js";
@@ -23,7 +23,7 @@ export function registerPeople(app: FastifyInstance): void {
     const today = dateIn(ORG_TZ);
     const s = await shell("people");
     const [{ people, directory }, windows, items, off] = hasDatabase
-      ? await Promise.all([loadPeople(), loadWindows(shiftDate(today, -1)), loadWork(today), studioDaysOff(today)])
+      ? await Promise.all([loadPeople(), loadWindows(shiftDate(today, -1)), loadWork(today), ownerDaysOff(today)])
       : [{ people: [], directory: [] }, [], [], new Set<string>()];
     const visible = request.principal?.channels ? items.filter((i) => request.principal!.channels!.includes(i.channel ?? "")) : items;
     const upcoming = visible.filter((i) => i.due >= today);

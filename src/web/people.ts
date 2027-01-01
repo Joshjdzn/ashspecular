@@ -32,18 +32,24 @@ export interface WorkItem {
 export interface Conflict {
   item: WorkItem;
   window: Window | null;
-  /** 'time_off' / 'unavailable' from a window, 'studio_day_off' from the studio calendar. */
-  why: "time_off" | "unavailable" | "studio_day_off";
+  /** 'time_off' / 'unavailable' from a window, 'owner_day_off' from your days off (Settings → Days off). */
+  why: "time_off" | "unavailable" | "owner_day_off";
   tentative: boolean;
 }
 
-/** Work due on a day its person is off (time off or unavailable), or on a studio day off. Working hours never conflict. */
-export function findConflicts(items: WorkItem[], windows: Window[], studioDaysOff: Set<string>): Conflict[] {
+/**
+ * Work due on a day its person is off (time off or unavailable). Your days
+ * off (days_off) count only against your own work: they're yours, not the
+ * studio's, and editors and narrators keep working. Pass your work with its
+ * deadlines as placed (the board already moves them off your days off), so
+ * only what still lands on one shows. Working hours never conflict.
+ */
+export function findConflicts(items: WorkItem[], windows: Window[], ownerDaysOff: Set<string>): Conflict[] {
   const out: Conflict[] = [];
   for (const item of items) {
     const w = windows.find((x) => x.who === item.who && x.kind !== "working_hours" && x.startsOn <= item.due && item.due <= x.endsOn);
     if (w) out.push({ item, window: w, why: w.kind as "time_off" | "unavailable", tentative: w.confidence === "tentative" });
-    else if (studioDaysOff.has(item.due)) out.push({ item, window: null, why: "studio_day_off", tentative: false });
+    else if (item.who === "owner" && ownerDaysOff.has(item.due)) out.push({ item, window: null, why: "owner_day_off", tentative: false });
   }
   return out.sort((a, b) => a.item.due.localeCompare(b.item.due) || a.item.who.localeCompare(b.item.who));
 }
