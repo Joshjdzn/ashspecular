@@ -3546,6 +3546,23 @@ section("Publication confidence and time boundaries (S02-F05)");
   t("a reupload (two uploads with the same title) is held, never guessed", [[...reupload.posted.keys()], reupload.ambiguous.length], [[], 1]);
 }
 
+section("Ecosystem Bridge outbound guard (S02-F09)");
+{
+  const { privateAddress, urlProblem, safePost } = await import("../src/ecosystem/net.js");
+  t("private, loopback, link-local, CGNAT, multicast and mapped addresses are refused; public ones aren't", ["10.1.2.3", "127.0.0.1", "169.254.169.254", "100.64.0.1", "172.20.0.1", "192.168.1.1", "224.0.0.1", "::1", "fd00::1", "fe80::1", "::ffff:10.0.0.1", "8.8.8.8", "2606:4700::1111"].map(privateAddress), [true, true, true, true, true, true, true, true, true, true, true, false, false]);
+  t("only the approved https origin, default port, no credentials", [urlProblem("http://ash.example.com/x", "https://ash.example.com"), urlProblem("https://evil.example.com/x", "https://ash.example.com"), urlProblem("https://u:p@ash.example.com/x", "https://ash.example.com"), urlProblem("https://ash.example.com:8443/x", "https://ash.example.com"), urlProblem("https://ash.example.com/bridge", "https://ash.example.com"), urlProblem("https://ash.example.com/x", null)],
+    ["must use https", "origin https://evil.example.com isn't the approved https://ash.example.com", "must not contain credentials", "must use the default https port", null, "no approved origin for this connection"]);
+  const chunks = async function* (parts: string[]) { for (const p of parts) yield Buffer.from(p); };
+  const err = async (f: () => Promise<unknown>) => { try { await f(); return "ok"; } catch (e) { return (e as Error).message; } };
+  const origin = "https://ash.example.com";
+  t("a host that resolves to a private address is refused before any connection (DNS rebinding guard)", await err(() => safePost(`${origin}/in`, origin, "{}", {}, { resolve: async () => [{ address: "127.0.0.1", family: 4 }], transport: async () => { throw new Error("must not connect"); } })), "refused: ash.example.com resolves to a private or reserved address");
+  t("a redirect is refused, not followed", await err(() => safePost(`${origin}/in`, origin, "{}", {}, { resolve: async () => [{ address: "93.184.216.34", family: 4 }], transport: async () => ({ status: 302, headers: { location: "http://169.254.169.254/" }, chunks: chunks([]) }) })), "refused: the peer answered with a redirect (302); redirects aren't followed");
+  t("an oversized response is cut off", await err(() => safePost(`${origin}/in`, origin, "{}", {}, { maxBytes: 10, resolve: async () => [{ address: "93.184.216.34", family: 4 }], transport: async () => ({ status: 200, headers: {}, chunks: chunks(["12345678", "90abc"]) }) })), "refused: the response is larger than 10 bytes");
+  let pinned = "";
+  const okRes = await safePost(`${origin}/in`, origin, "{}", {}, { resolve: async () => [{ address: "93.184.216.34", family: 4 }], transport: async (_u, address) => { pinned = address; return { status: 200, headers: {}, chunks: chunks(["{\"ok\":true}"]) }; } });
+  t("…and a normal call is pinned to the address that was checked", [okRes.status, okRes.body, pinned], [200, "{\"ok\":true}", "93.184.216.34"]);
+}
+
 section("Release safety — migrations, environments, the start policy");
 {
   const { compareHistory, historyProblem, checksumOf, isTransactional } = await import("../src/db/migrate.js");

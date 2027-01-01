@@ -9,6 +9,7 @@ export async function s02DbTests(ctx: Ctx): Promise<void> {
   await authorizationMatrix(ctx);
   await jobFencing(ctx);
   await identitySequences(ctx);
+  await bridgeSync(ctx);
 }
 
 const PUBLIC_GET = ["/login", "/healthz", "/readyz", "/calendar.ics", "/manifest.webmanifest", "/icon-192.png", "/icon-512.png", "/apple-touch-icon.png", "/invite/:token", "/reset/:token"];
@@ -232,4 +233,75 @@ async function identitySequences({ t, pool }: Ctx): Promise<void> {
   t("two link updates at once: one replaces, the other sees it's the same; one active identity; A's uploads archived once", [race.slice().sort(), actives, await archivedA(c3)], [["replaced", "same"], 1, 3]);
   const views = Number((await pool.query("SELECT count(*)::int AS n FROM uploads WHERE video_id LIKE '%A0' OR video_id LIKE '%A1' OR video_id LIKE '%Aleg'")).rows[0].n);
   t("no upload was deleted in any of these sequences", views >= 9, true);
+}
+
+/** S02-F07..F09: atomic, versioned, tombstoned sync; throttled refusals; rate limits; disconnect cleanup. Mock peer only. */
+async function bridgeSync({ t, pool, app }: Ctx): Promise<void> {
+  const bridge = await import("../src/ecosystem/bridge.js");
+  const { PROTOCOL } = await import("../src/ecosystem/contracts.js");
+  const { randomBytes } = await import("node:crypto");
+  await bridge.listConnections();
+  bridge.resetRateWindows();
+  const before = process.env.ECOSYSTEM_BRIDGE_LIVE;
+  process.env.ECOSYSTEM_BRIDGE_LIVE = "on";
+  try {
+    await bridge.setConnection("ash-hq", { status: "active", scopes: ["in:availability"] }, "test");
+    const { keyId, secret } = await bridge.rotateCredential("ash-hq", "test");
+    const path = "/bridge/v1/ash-hq/inbound";
+    const send = (body: string, o: { key?: string; sec?: string } = {}) => {
+      const ts = String(Math.floor(Date.now() / 1000)), nonce = randomBytes(12).toString("hex");
+      return app.inject({ method: "POST", url: path, headers: { "content-type": "application/json", "x-bridge-key": o.key ?? keyId, "x-bridge-timestamp": ts, "x-bridge-nonce": nonce, "x-bridge-signature": bridge.sign(o.sec ?? secret, "POST", path, ts, nonce, body) }, payload: body });
+    };
+    const msg = (revision: number, payload: unknown) => JSON.stringify({ protocol: PROTOCOL, messageId: `s02-${randomBytes(5).toString("hex")}`, kind: "availability.window", occurredAt: new Date().toISOString(), sentAt: new Date().toISOString(), revision, payload });
+    const win = (extra: Record<string, unknown> = {}) => ({ externalId: "tomb-1", kind: "time_off", startsOn: "2031-05-04", endsOn: "2031-05-08", confidence: "confirmed", ...extra });
+    const row = async () => (await pool.query("SELECT ends_on::text AS e FROM availability_windows WHERE external_id = 'tomb-1' AND source = 'ash-hq'")).rows[0]?.e ?? null;
+
+    // Out of order: revision 3 arrives before revision 2.
+    const r3 = await send(msg(3, win({ endsOn: "2031-05-10" })));
+    const r2 = await send(msg(2, win({ endsOn: "2031-05-06" })));
+    t("out of order: revision 3 applies; revision 2 arriving later is stale and changes nothing", [r3.statusCode, r2.json().stale, await row()], [200, true, "2031-05-10"]);
+    // Deleted at revision 4; an older revision 3 replayed as a new message can't bring it back.
+    const del = await send(msg(4, { externalId: "tomb-1", deleted: true }));
+    const zombie = await send(msg(3, win({ endsOn: "2031-05-10" })));
+    const tomb = (await pool.query("SELECT deleted, revision FROM eco_records WHERE external_id = 'tomb-1'")).rows[0];
+    t("a deletion leaves a tombstone: the window is gone and an older revision can't recreate it", [del.statusCode, zombie.json().stale, await row(), tomb.deleted, Number(tomb.revision)], [200, true, null, true, 4]);
+    const reborn = await send(msg(5, win({ endsOn: "2031-05-12" })));
+    t("…a newer revision from the source may bring it back deliberately", [reborn.statusCode, await row()], [200, "2031-05-12"]);
+    const deletionWithPrivate = await send(msg(6, { externalId: "tomb-1", deleted: true, reason: "private" }));
+    t("a deletion carries only the id: anything more (a reason) is refused", deletionWithPrivate.statusCode, 422);
+    const oldProtocol = await send(JSON.stringify({ protocol: "specular-bridge/provisional-0", messageId: "old-1", kind: "availability.window", occurredAt: new Date().toISOString(), sentAt: new Date().toISOString(), payload: win() }));
+    t("the old protocol (no revisions) is refused", oldProtocol.statusCode, 400);
+
+    // Concurrent: the same revision twice at once applies once.
+    const same = msg(7, win({ endsOn: "2031-05-14" }));
+    const pair = await Promise.all([send(same), send(same)]);
+    const applied = Number((await pool.query("SELECT count(*)::int AS n FROM eco_messages WHERE message_id = $1 AND status = 'accepted'", [JSON.parse(same).messageId])).rows[0].n);
+    t("the same message twice at once is applied once (the other is a duplicate or stale)", [pair.every((r) => r.statusCode === 200), applied], [true, 1]);
+
+    // Unauthenticated flood: counted, throttled, not audited one by one.
+    const auditBefore = Number((await pool.query("SELECT count(*)::int AS n FROM audit_events WHERE action LIKE 'ecosystem.inbound%'")).rows[0].n);
+    const msgsBefore = Number((await pool.query("SELECT count(*)::int AS n FROM eco_messages")).rows[0].n);
+    const flood: number[] = [];
+    for (let i = 0; i < bridge.MAX_REFUSALS_PER_MINUTE + 5; i++) flood.push((await send(msg(100 + i, win()), { sec: "wrong-secret" })).statusCode);
+    const auditAfter = Number((await pool.query("SELECT count(*)::int AS n FROM audit_events WHERE action LIKE 'ecosystem.inbound%'")).rows[0].n);
+    const msgsAfter = Number((await pool.query("SELECT count(*)::int AS n FROM eco_messages")).rows[0].n);
+    const counted = Number((await pool.query("SELECT refused_count FROM eco_connections WHERE peer = 'ash-hq'")).rows[0].refused_count);
+    t(`a flood of ${flood.length} badly signed requests: refused (then throttled with 429), no audit or message rows, one counter`, [flood.slice(0, 3), flood.at(-1), auditAfter - auditBefore, msgsAfter - msgsBefore, counted >= 1], [[401, 401, 401], 429, 0, 0, true]);
+    bridge.resetRateWindows();
+
+    // Disconnect: imported records archived (kept, out of conflicts), native windows untouched; idempotent.
+    await pool.query("INSERT INTO availability_windows (person_id, kind, starts_on, ends_on, source) VALUES (NULL, 'time_off', '2031-06-01', '2031-06-02', 'manual')");
+    const first = await bridge.cleanupImported("ash-hq", "archive", "test");
+    const second = await bridge.cleanupImported("ash-hq", "archive", "test");
+    const native = Number((await pool.query("SELECT count(*)::int AS n FROM availability_windows WHERE source = 'manual' AND archived_at IS NULL AND starts_on = '2031-06-01'")).rows[0].n);
+    const { loadWindows } = await import("../src/db/people.js");
+    const listed = (await loadWindows("2031-01-01")).some((w) => w.source === "ash-hq");
+    t("disconnect cleanup (archive): imported windows archived and no longer used for conflicts; a second run changes nothing; native windows untouched", [first.windows >= 1, second.windows, native, listed], [true, 0, 1, false]);
+    await bridge.cleanupImported("ash-hq", "remove", "test");
+    t("…remove deletes only what this connection imported", Number((await pool.query("SELECT count(*)::int AS n FROM availability_windows WHERE source = 'ash-hq'")).rows[0].n), 0);
+  } finally {
+    if (before === undefined) delete process.env.ECOSYSTEM_BRIDGE_LIVE; else process.env.ECOSYSTEM_BRIDGE_LIVE = before;
+    await bridge.setConnection("ash-hq", { status: "disabled", scopes: [] }, "test");
+    bridge.resetRateWindows();
+  }
 }

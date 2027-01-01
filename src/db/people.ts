@@ -44,7 +44,7 @@ export async function loadWindows(since: string): Promise<Window[]> {
   const { rows } = await pool.query(
     `SELECT w.id, w.person_id, w.kind, to_char(w.starts_on, 'YYYY-MM-DD') AS s, to_char(w.ends_on, 'YYYY-MM-DD') AS e, w.source, w.confidence, p.display_name
        FROM availability_windows w LEFT JOIN people p ON p.id = w.person_id
-      WHERE w.ends_on >= $1::date ORDER BY w.starts_on, w.id LIMIT 500`,
+      WHERE w.ends_on >= $1::date AND w.archived_at IS NULL ORDER BY w.starts_on, w.id LIMIT 500`,
     [since],
   );
   const out: Window[] = [];

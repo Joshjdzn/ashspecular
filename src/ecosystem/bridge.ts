@@ -12,6 +12,7 @@
  * X-Bridge-Nonce (single use, remembered 10 minutes) and X-Bridge-Signature =
  * hex HMAC-SHA256(secret, method \n path \n timestamp \n nonce \n sha256(body)).
  */
+import type pg from "pg";
 import { createHash, createHmac, randomBytes, timingSafeEqual } from "node:crypto";
 import { isIP } from "node:net";
 import { audit } from "../db/audit.js";
@@ -114,92 +115,178 @@ export type InboundResult = { status: number; body: Record<string, unknown> };
 const reject = (status: number, error: string): InboundResult => ({ status, body: { ok: false, error } });
 
 /**
- * Handle one inbound message. Order: kill switch → connection state →
- * credentials → freshness → replay → envelope → scope → sensitive fields →
- * payload schema → duplicate → out-of-order → apply. Every outcome that gets
- * as far as a known connection is recorded (eco_messages) and audited.
+ * Unauthenticated refusals are counted, not audited one by one (S02-F09):
+ * an in-memory window per peer and a single throttled counter row. A flood of
+ * bad requests can't grow the audit trail or the message log.
+ */
+const refusals = new Map<string, { windowStart: number; n: number }>();
+const REFUSAL_WINDOW_MS = 60_000;
+export const MAX_REFUSALS_PER_MINUTE = 30;
+/** Accepted messages per connection per minute (authenticated senders). */
+export const MAX_MESSAGES_PER_MINUTE = 120;
+const accepted = new Map<string, { windowStart: number; n: number }>();
+function bump(map: Map<string, { windowStart: number; n: number }>, key: string, now: number): number {
+  const w = map.get(key);
+  if (!w || now - w.windowStart > REFUSAL_WINDOW_MS) { map.set(key, { windowStart: now, n: 1 }); return 1; }
+  w.n += 1;
+  return w.n;
+}
+async function countRefusal(peer: string, reason: string, now: number): Promise<void> {
+  const n = bump(refusals, peer, now);
+  // The first refusal in a window is written; the rest of the window only counts in memory, flushed on the next write.
+  if (n === 1 || n % MAX_REFUSALS_PER_MINUTE === 0) {
+    await pool.query("UPDATE eco_connections SET refused_count = refused_count + $2, last_refused_at = now(), last_refused_reason = $3 WHERE peer = $1", [peer, n === 1 ? 1 : MAX_REFUSALS_PER_MINUTE, reason.slice(0, 120)])
+      .catch((err) => console.error("[bridge] couldn't count a refusal:", err));
+  }
+}
+/** Tests only: forget the rate windows. */
+export const resetRateWindows = () => { refusals.clear(); accepted.clear(); };
+
+/**
+ * Handle one inbound message.
+ *
+ * Before any database write, cheaply and without recording each attempt:
+ * kill switch → size → peer → throttle → credentials → freshness → signature.
+ * Then ONE transaction (S02-F07): the connection row is locked (a revoke in
+ * flight waits, and a revoked connection is seen as such) → key still current
+ * → nonce (replay) → envelope → scope → private fields → schema → duplicate
+ * message → record revision (stale and tombstones, S02-F08) → apply → ledger
+ * → cursor → outcome. Either all of it happens or none of it.
  */
 export async function handleInbound(peer: string, headers: Record<string, string | string[] | undefined>, rawBody: string, path: string, now = Date.now()): Promise<InboundResult> {
   if (!bridgeLive()) return reject(503, "the bridge is switched off");
   if (Buffer.byteLength(rawBody) > MAX_BODY) return reject(413, "too large");
+  if ((refusals.get(peer)?.n ?? 0) >= MAX_REFUSALS_PER_MINUTE && now - (refusals.get(peer)?.windowStart ?? 0) <= REFUSAL_WINDOW_MS) return reject(429, "too many refused requests; slow down");
   const conn = await getConnection(peer);
   if (!conn) return reject(404, "unknown peer");
-  if (conn.status !== "active") return reject(403, `connection is ${conn.status}`);
+  const refuse = async (status: number, reason: string) => { await countRefusal(peer, reason, now); return reject(status, reason); };
+  if (conn.status !== "active") return refuse(403, `connection is ${conn.status}`);
   const h = (k: string) => { const v = headers[k]; return Array.isArray(v) ? v[0] ?? "" : v ?? ""; };
   const keyId = h("x-bridge-key"), ts = h("x-bridge-timestamp"), nonce = h("x-bridge-nonce"), sig = h("x-bridge-signature");
-  if (!conn.keyId || !conn.secret || keyId !== conn.keyId) return record(conn, null, "rejected", "invalid or revoked credentials", 401);
-  if (!/^\d{9,11}$/.test(ts) || Math.abs(now / 1000 - Number(ts)) > CLOCK_SKEW_S) return record(conn, null, "rejected", "stale or missing timestamp", 401);
-  if (!/^[A-Za-z0-9_-]{16,80}$/.test(nonce)) return record(conn, null, "rejected", "missing nonce", 401);
+  if (!conn.keyId || !conn.secret || keyId !== conn.keyId) return refuse(401, "invalid or revoked credentials");
+  if (!/^\d{9,11}$/.test(ts) || Math.abs(now / 1000 - Number(ts)) > CLOCK_SKEW_S) return refuse(401, "stale or missing timestamp");
+  if (!/^[A-Za-z0-9_-]{16,80}$/.test(nonce)) return refuse(401, "missing nonce");
   const expected = Buffer.from(sign(conn.secret, "POST", path, ts, nonce, rawBody));
   const given = Buffer.from(sig);
-  if (expected.length !== given.length || !timingSafeEqual(expected, given)) return record(conn, null, "rejected", "bad signature", 401);
-  await pool.query("DELETE FROM eco_nonces WHERE seen_at < now() - make_interval(mins => $1)", [NONCE_TTL_MIN]);
-  const fresh = await pool.query("INSERT INTO eco_nonces (connection_id, nonce) VALUES ($1, $2) ON CONFLICT DO NOTHING RETURNING nonce", [conn.id, nonce]);
-  if (!fresh.rows.length) return record(conn, null, "rejected", "replayed request", 409);
-  let json: unknown;
+  if (expected.length !== given.length || !timingSafeEqual(expected, given)) return refuse(401, "bad signature");
+  // Authenticated from here: a per-connection rate limit, then the transaction.
+  if (bump(accepted, peer, now) > MAX_MESSAGES_PER_MINUTE) return reject(429, "rate limit: too many messages this minute");
+
   try {
-    json = JSON.parse(rawBody);
-  } catch {
-    return record(conn, null, "rejected", "not JSON", 400);
+    return await inTransaction(async (c) => {
+      const locked = await c.query("SELECT id, status, key_id, scopes FROM eco_connections WHERE id = $1 FOR UPDATE", [conn.id]);
+      const live = locked.rows[0];
+      // Revoked, paused or re-keyed while this request was in flight: refused, nothing written.
+      if (!live || live.status !== "active" || live.key_id !== keyId) return reject(403, "the connection changed while this message was in flight");
+      const scopes = (live.scopes as string[]) ?? [];
+      await c.query("DELETE FROM eco_nonces WHERE seen_at < now() - make_interval(mins => $1)", [NONCE_TTL_MIN]);
+      const fresh = await c.query("INSERT INTO eco_nonces (connection_id, nonce) VALUES ($1, $2) ON CONFLICT DO NOTHING RETURNING nonce", [conn.id, nonce]);
+      if (!fresh.rows.length) return outcome(c, conn, null, "rejected", "replayed request", 409);
+      let json: unknown;
+      try {
+        json = JSON.parse(rawBody);
+      } catch {
+        return outcome(c, conn, null, "rejected", "not JSON", 400);
+      }
+      const env = Envelope.safeParse(json);
+      if (!env.success) return outcome(c, conn, null, "rejected", `invalid envelope: ${env.error.issues[0]?.path.join(".") ?? ""} ${env.error.issues[0]?.message ?? "schema"}`.trim(), 400);
+      const m = env.data;
+      const spec = INBOUND[m.kind];
+      if (!spec) return outcome(c, conn, m, "rejected", `unsupported kind ${m.kind}`, 422);
+      if (!scopes.includes(spec.scope)) return outcome(c, conn, m, "rejected", `scope ${spec.scope} not granted`, 403);
+      const bad = forbiddenFields(m.payload);
+      if (bad.length) return outcome(c, conn, m, "rejected", `private fields refused: ${bad.slice(0, 5).join(", ")}`, 422);
+      const payload = spec.schema.safeParse(m.payload);
+      if (!payload.success) return outcome(c, conn, m, "rejected", `invalid payload: ${payload.error.issues[0]?.path.join(".") ?? ""} ${payload.error.issues[0]?.message ?? ""}`, 422);
+      // The same message again (a retry): harmless, nothing applied twice.
+      const dup = await c.query("SELECT 1 FROM eco_messages WHERE connection_id = $1 AND direction = 'in' AND message_id = $2 AND status = 'accepted'", [conn.id, m.messageId]);
+      if (dup.rows.length) return { status: 200, body: { ok: true, duplicate: true } };
+      const data = payload.data as { externalId: string; deleted?: true };
+      // The record's version: only a higher revision applies; a tombstone stays dead against older ones.
+      const seen = await c.query("SELECT revision, deleted FROM eco_records WHERE connection_id = $1 AND kind = $2 AND external_id = $3 FOR UPDATE", [conn.id, m.kind, data.externalId]);
+      const prior = seen.rows[0] as { revision: string; deleted: boolean } | undefined;
+      if (prior && Number(prior.revision) >= m.revision) {
+        return outcome(c, conn, m, "stale", Number(prior.revision) === m.revision ? "this revision was already applied" : `revision ${m.revision} is older than ${prior.revision}${prior.deleted ? " (deleted)" : ""}`, 200);
+      }
+      await apply(c, conn, m.kind, data);
+      await c.query(
+        `INSERT INTO eco_records (connection_id, kind, external_id, revision, deleted, message_id, occurred_at) VALUES ($1, $2, $3, $4, $5, $6, $7)
+         ON CONFLICT (connection_id, kind, external_id) DO UPDATE SET revision = $4, deleted = $5, message_id = $6, occurred_at = $7, applied_at = now()`,
+        [conn.id, m.kind, data.externalId, m.revision, Boolean(data.deleted), m.messageId, m.occurredAt],
+      );
+      await c.query("UPDATE eco_connections SET last_sync_at = now(), last_error = NULL, cursor_in = $2 WHERE id = $1", [conn.id, m.messageId]);
+      return outcome(c, conn, m, "accepted", null, 200);
+    });
+  } catch (err) {
+    console.error("[bridge] inbound message failed:", err);
+    return reject(500, "couldn't process the message; nothing was applied");
   }
-  const env = Envelope.safeParse(json);
-  if (!env.success) return record(conn, null, "rejected", `invalid envelope: ${env.error.issues[0]?.message ?? "schema"}`, 400);
-  const m = env.data;
-  const spec = INBOUND[m.kind];
-  if (!spec) return record(conn, m, "rejected", `unsupported kind ${m.kind}`, 422);
-  if (!conn.scopes.includes(spec.scope)) return record(conn, m, "rejected", `scope ${spec.scope} not granted`, 403);
-  const bad = forbiddenFields(m.payload);
-  if (bad.length) return record(conn, m, "rejected", `private fields refused: ${bad.slice(0, 5).join(", ")}`, 422);
-  const payload = spec.schema.safeParse(m.payload);
-  if (!payload.success) return record(conn, m, "rejected", `invalid payload: ${payload.error.issues[0]?.path.join(".") ?? ""} ${payload.error.issues[0]?.message ?? ""}`, 422);
-  const dup = await pool.query("SELECT 1 FROM eco_messages WHERE connection_id = $1 AND direction = 'in' AND message_id = $2 AND status = 'accepted'", [conn.id, m.messageId]);
-  if (dup.rows.length) return { status: 200, body: { ok: true, duplicate: true } };
-  const applied = await apply(conn, m.kind, payload.data, new Date(m.occurredAt));
-  if (applied === "stale") return record(conn, m, "stale", "an update from later has already been applied", 200);
-  await pool.query("UPDATE eco_connections SET last_sync_at = now(), last_error = NULL, cursor_in = $2 WHERE id = $1", [conn.id, m.messageId]);
-  return record(conn, m, "accepted", null, 200);
 }
 
-async function record(conn: Connection, m: { messageId: string; kind: string; occurredAt: string } | null, status: "accepted" | "rejected" | "stale", reason: string | null, http: number): Promise<InboundResult> {
-  const messageId = m?.messageId ?? `unauth-${randomBytes(6).toString("hex")}`;
-  await pool.query(
-    `INSERT INTO eco_messages (connection_id, direction, message_id, kind, status, reason, occurred_at) VALUES ($1, 'in', $2, $3, $4, $5, $6)
+/** Record an authenticated message's outcome (in the caller's transaction) and audit it. */
+async function outcome(c: Pick<pg.PoolClient, "query">, conn: Connection, m: { messageId: string; kind: string; occurredAt: string; revision?: number } | null, status: "accepted" | "rejected" | "stale", reason: string | null, http: number): Promise<InboundResult> {
+  const messageId = m?.messageId ?? `unparsed-${randomBytes(6).toString("hex")}`;
+  await c.query(
+    `INSERT INTO eco_messages (connection_id, direction, message_id, kind, status, reason, occurred_at, revision) VALUES ($1, 'in', $2, $3, $4, $5, $6, $7)
      ON CONFLICT (connection_id, direction, message_id) DO UPDATE SET status = EXCLUDED.status, reason = EXCLUDED.reason`,
-    [conn.id, messageId, m?.kind ?? "unknown", status, reason, m?.occurredAt ?? null],
-  ).catch((err) => console.error("[bridge] couldn't record a message:", err));
-  if (status !== "accepted") await pool.query("UPDATE eco_connections SET last_error = $2 WHERE id = $1", [conn.id, reason]).catch(() => undefined);
-  await audit({ action: `ecosystem.inbound.${status}`, entityType: "eco_connection", entityId: conn.peer, after: { kind: m?.kind ?? null, messageId: m?.messageId ?? null }, reason, result: status === "rejected" ? "refused" : "ok", actor: { type: "integration", id: null, label: conn.peer } });
+    [conn.id, messageId, m?.kind ?? "unknown", status, reason, m?.occurredAt ?? null, m?.revision ?? null],
+  );
+  if (status === "rejected") await c.query("UPDATE eco_connections SET last_error = $2 WHERE id = $1", [conn.id, reason]);
+  await audit({ action: `ecosystem.inbound.${status}`, entityType: "eco_connection", entityId: conn.peer, after: { kind: m?.kind ?? null, messageId: m?.messageId ?? null, revision: m?.revision ?? null }, reason, result: status === "rejected" ? "refused" : "ok", actor: { type: "integration", id: null, label: conn.peer } }, c);
   return { status: http, body: status === "accepted" ? { ok: true } : status === "stale" ? { ok: true, stale: true } : { ok: false, error: reason } };
 }
 
-/** Apply an accepted message. Availability becomes a window (no reasons); research becomes a suggestion for a person to accept. */
-async function apply(conn: Connection, kind: string, data: unknown, occurredAt: Date): Promise<"applied" | "stale"> {
+/** Apply an accepted message. Availability becomes a window (dates only); research a suggestion for a person to keep. A deletion removes the imported copy only. */
+async function apply(c: Pick<pg.PoolClient, "query">, conn: Connection, kind: string, data: { externalId: string; deleted?: true }): Promise<void> {
   if (kind === "availability.window") {
-    const w = data as { externalId: string; kind: string; startsOn: string; endsOn: string; startTime?: string; endTime?: string; confidence: string; deleted?: boolean };
-    const { rows } = await pool.query("SELECT created_at FROM availability_windows WHERE connection_id = $1 AND external_id = $2", [conn.id, w.externalId]);
-    if (rows[0] && (rows[0].created_at as Date) > occurredAt) return "stale";
-    if (w.deleted) {
-      await pool.query("DELETE FROM availability_windows WHERE connection_id = $1 AND external_id = $2 AND source = 'ash-hq'", [conn.id, w.externalId]);
-      return "applied";
+    if (data.deleted) {
+      await c.query("DELETE FROM availability_windows WHERE connection_id = $1 AND external_id = $2 AND source = 'ash-hq'", [conn.id, data.externalId]);
+      return;
     }
-    await pool.query(
-      `INSERT INTO availability_windows (person_id, kind, starts_on, ends_on, start_time, end_time, source, confidence, external_id, connection_id, created_at)
-       VALUES (NULL, $1, $2, $3, $4, $5, 'ash-hq', $6, $7, $8, $9)
-       ON CONFLICT (connection_id, external_id) WHERE external_id IS NOT NULL DO UPDATE SET kind = $1, starts_on = $2, ends_on = $3, start_time = $4, end_time = $5, confidence = $6, created_at = $9`,
-      [w.kind, w.startsOn, w.endsOn, w.startTime ?? null, w.endTime ?? null, w.confidence, w.externalId, conn.id, occurredAt],
+    const w = data as unknown as { externalId: string; kind: string; startsOn: string; endsOn: string; startTime?: string; endTime?: string; confidence: string };
+    await c.query(
+      `INSERT INTO availability_windows (person_id, kind, starts_on, ends_on, start_time, end_time, source, confidence, external_id, connection_id)
+       VALUES (NULL, $1, $2, $3, $4, $5, 'ash-hq', $6, $7, $8)
+       ON CONFLICT (connection_id, external_id) WHERE external_id IS NOT NULL DO UPDATE SET kind = $1, starts_on = $2, ends_on = $3, start_time = $4, end_time = $5, confidence = $6, archived_at = NULL`,
+      [w.kind, w.startsOn, w.endsOn, w.startTime ?? null, w.endTime ?? null, w.confidence, w.externalId, conn.id],
     );
-    return "applied";
+    return;
   }
   if (kind === "research.item") {
-    const r = data as { externalId: string; kind: string; title: string; body: string; sourceUrl?: string };
-    await pool.query(
+    if (data.deleted) {
+      // A suggestion someone already kept stays (it's ours now); an undecided one goes.
+      await c.query("DELETE FROM eco_suggestions WHERE connection_id = $1 AND external_id = $2 AND status = 'new'", [conn.id, data.externalId]);
+      return;
+    }
+    const r = data as unknown as { externalId: string; kind: string; title: string; body: string; sourceUrl?: string };
+    await c.query(
       `INSERT INTO eco_suggestions (connection_id, external_id, kind, title, body, source_url) VALUES ($1, $2, $3, $4, $5, $6)
-       ON CONFLICT (connection_id, external_id) DO UPDATE SET title = $4, body = $5, source_url = $6`,
+       ON CONFLICT (connection_id, external_id) DO UPDATE SET title = $4, body = $5, source_url = $6, kind = $3`,
       [conn.id, r.externalId, r.kind, r.title, r.body, r.sourceUrl ?? null],
     );
-    return "applied";
   }
-  return "applied";
+}
+
+/**
+ * What happens to imported records on disconnect (S02-F08), chosen by the
+ * owner: keep them (marked, no longer updated), archive them (kept, not used
+ * by recommendations), or remove them. Idempotent; native records are never
+ * touched — only rows this connection imported.
+ */
+export async function cleanupImported(peer: Peer, mode: "keep" | "archive" | "remove", by: string): Promise<{ windows: number; suggestions: number }> {
+  return inTransaction(async (c) => {
+    const { rows } = await c.query("SELECT id FROM eco_connections WHERE peer = $1 FOR UPDATE", [peer]);
+    const id = rows[0]?.id;
+    if (!id || mode === "keep") return { windows: 0, suggestions: 0 };
+    const w = mode === "archive"
+      ? await c.query("UPDATE availability_windows SET archived_at = COALESCE(archived_at, now()) WHERE connection_id = $1 AND source = 'ash-hq' AND archived_at IS NULL", [id])
+      : await c.query("DELETE FROM availability_windows WHERE connection_id = $1 AND source = 'ash-hq'", [id]);
+    const s = mode === "archive"
+      ? await c.query("UPDATE eco_suggestions SET archived_at = COALESCE(archived_at, now()) WHERE connection_id = $1 AND status = 'new' AND archived_at IS NULL", [id])
+      : await c.query("DELETE FROM eco_suggestions WHERE connection_id = $1 AND status = 'new'", [id]);
+    await audit({ action: `ecosystem.imported.${mode}`, entityType: "eco_connection", entityId: peer, after: { windows: w.rowCount ?? 0, suggestions: s.rowCount ?? 0, by } }, c);
+    return { windows: w.rowCount ?? 0, suggestions: s.rowCount ?? 0 };
+  });
 }
 
 /** What Specular HQ would share for an outbound scope: minimum fields, summaries, no unreleased titles. */

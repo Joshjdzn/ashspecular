@@ -373,7 +373,8 @@ async function ecosystemBridge({ t, pool, app, cookie }: Ctx): Promise<void> {
 
   const path = "/bridge/v1/ash-hq/inbound";
   let secret = "", keyId = "";
-  const msg = (kind: string, payload: unknown, extra: Record<string, unknown> = {}) => JSON.stringify({ protocol: PROTOCOL, messageId: `m-${randomBytes(5).toString("hex")}`, kind, occurredAt: new Date().toISOString(), sentAt: new Date().toISOString(), payload, ...extra });
+  let rev = 10;
+  const msg = (kind: string, payload: unknown, extra: Record<string, unknown> = {}) => JSON.stringify({ protocol: PROTOCOL, messageId: `m-${randomBytes(5).toString("hex")}`, kind, occurredAt: new Date().toISOString(), sentAt: new Date().toISOString(), revision: ++rev, payload, ...extra });
   const send = (body: string, o: { nonce?: string; ts?: number; key?: string; sec?: string; url?: string } = {}) => {
     const ts = String(o.ts ?? Math.floor(Date.now() / 1000));
     const nonce = o.nonce ?? randomBytes(12).toString("hex");
@@ -382,6 +383,7 @@ async function ecosystemBridge({ t, pool, app, cookie }: Ctx): Promise<void> {
   };
   const win = { externalId: "w1", kind: "time_off", startsOn: "2030-03-02", endsOn: "2030-03-06", confidence: "confirmed" };
   const before = process.env.ECOSYSTEM_BRIDGE_LIVE;
+  bridge.resetRateWindows();
   try {
     delete process.env.ECOSYSTEM_BRIDGE_LIVE;
     const off = await send(msg("availability.window", win));
@@ -411,7 +413,7 @@ async function ecosystemBridge({ t, pool, app, cookie }: Ctx): Promise<void> {
     t("bridge: the same signed request again is a replay and refused", (await send(ok, { nonce })).statusCode, 409);
     const dup = await send(ok);
     t("bridge: the same message re-sent (new nonce) is a harmless duplicate", [dup.statusCode, dup.json().duplicate], [200, true]);
-    const older = await send(msg("availability.window", { ...win, endsOn: "2030-03-09" }, { occurredAt: new Date(Date.now() - 3600_000).toISOString() }));
+    const older = await send(msg("availability.window", { ...win, endsOn: "2030-03-09" }, { revision: 3 }));
     const still = (await pool.query("SELECT ends_on::text AS e FROM availability_windows WHERE external_id = 'w1'")).rows[0]?.e;
     t("bridge: an older update arriving late doesn't overwrite a newer one", [older.statusCode, older.json().stale, still], [200, true, "2030-03-06"]);
     const big = await send(msg("availability.window", { ...win, pad: "x".repeat(70 * 1024) }));

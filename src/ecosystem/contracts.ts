@@ -9,7 +9,9 @@
  */
 import { z } from "zod";
 
-export const PROTOCOL = "specular-bridge/provisional-0";
+export const PROTOCOL = "specular-bridge/provisional-1";
+/** Protocols this side accepts (provisional-0 had no revisions: refused since S02-F08). */
+export const ACCEPTED_PROTOCOLS = [PROTOCOL] as const;
 export const PEERS = ["ash-hq", "entertainment-os"] as const;
 export type Peer = (typeof PEERS)[number];
 
@@ -43,8 +45,17 @@ export const Envelope = z.object({
   kind: z.string().min(1).max(60),
   occurredAt: isoTime,
   sentAt: isoTime,
+  /**
+   * The record's revision at the source: a positive integer that only goes up
+   * for the same (kind, externalId). Ordering, staleness and deletes are
+   * decided by it — never by when Specular HQ received something (S02-F08).
+   */
+  revision: z.number().int().min(1).max(Number.MAX_SAFE_INTEGER),
   payload: z.unknown(),
 }).strict();
+
+/** A deletion: only the id crosses; the record becomes a tombstone that no older revision can bring back. */
+const Deletion = z.object({ externalId: id, deleted: z.literal(true) }).strict();
 
 export const AvailabilityWindow = z.object({
   externalId: id,
@@ -54,7 +65,6 @@ export const AvailabilityWindow = z.object({
   startTime: z.string().regex(/^([01]\d|2[0-3]):[0-5]\d$/).optional(),
   endTime: z.string().regex(/^([01]\d|2[0-3]):[0-5]\d$/).optional(),
   confidence: z.enum(["confirmed", "tentative"]).default("confirmed"),
-  deleted: z.boolean().optional(),
 }).strict().refine((w) => w.endsOn >= w.startsOn, { message: "endsOn before startsOn" });
 
 export const ResearchItem = z.object({
@@ -65,10 +75,16 @@ export const ResearchItem = z.object({
   sourceUrl: z.string().url().max(500).optional(),
 }).strict();
 
+/** Field-level authority: the fields each inbound kind may set in Specular HQ (anything else is refused by the strict schemas). */
+export const AUTHORITY: Record<string, string[]> = {
+  "availability.window": ["kind", "startsOn", "endsOn", "startTime", "endTime", "confidence"],
+  "research.item": ["kind", "title", "body", "sourceUrl"],
+};
+
 /** Inbound kinds, the scope each needs, and its payload schema. */
 export const INBOUND: Record<string, { scope: ScopeId; schema: z.ZodType }> = {
-  "availability.window": { scope: "in:availability", schema: AvailabilityWindow },
-  "research.item": { scope: "in:research", schema: ResearchItem },
+  "availability.window": { scope: "in:availability", schema: z.union([Deletion, AvailabilityWindow]) },
+  "research.item": { scope: "in:research", schema: z.union([Deletion, ResearchItem]) },
 };
 
 /** Keys that must never cross into Specular HQ, at any depth. */
