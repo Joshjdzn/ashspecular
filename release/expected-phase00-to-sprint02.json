@@ -1,4 +1,0 @@
-{
-  "about": "Approved transformations when production goes from the Phase 00 baseline (migrations 001-063) to Sprint 02 (064-079). Every migration in between is additive: new tables, new columns (not compared, they didn't exist before), new indexes. No existing table's rows or columns may change. schema_migrations growth and its new columns are handled by the checker.",
-  "changes": []
-}

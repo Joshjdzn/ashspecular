@@ -25,7 +25,23 @@ export interface TableInventory {
   fingerprintColumns: string[];
   /** One fingerprint per column (rows in primary-key order): changes are found column by column. */
   columnFingerprints?: Record<string, string>;
+  /** One hash per row over the fingerprint columns, keyed by its primary key (inventory version 3): every existing row is checked on its own. */
+  rowHashes?: Record<string, string>;
+  /** Tables without a primary key: the sorted row hashes (a multiset). */
+  multiset?: string[];
 }
+
+/**
+ * Named per-record transformations a release may be approved to make. The
+ * before-side row hash is taken with the transformation applied, so each row
+ * must come out exactly as the transformation says — a row changed any other
+ * way is a problem. Fixed list: never SQL from a file.
+ */
+export const TRANSFORMS = {
+  /** An empty array becomes NULL (074: accounts/invitations channels, where '{}' used to mean all). */
+  empty_array_to_null: (col: string) => `NULLIF(${col}, '{}')`,
+} as const;
+export type TransformName = keyof typeof TRANSFORMS;
 
 /**
  * Relationships the schema doesn't enforce with a foreign key, inventoried
@@ -50,7 +66,9 @@ export interface Inventory {
   indexes: string[];
   identifiers: Record<string, string[]>;
   attachments: { count: number; bytes: number; fingerprint: string };
-  encryptedSettings: { total: number; readable: number | null; keys: string[] };
+  encryptedSettings: { total: number; readable: number | null; keys: string[]; readableKeys?: string[] };
+  /** 3 = per-row hashes and per-key decryptability (Sprint 03). Older inventories can't authorise a release. */
+  version?: number;
   /** Rows per logical relationship that point at nothing. */
   orphans?: Record<string, number>;
 }
@@ -62,6 +80,10 @@ export interface ExpectedChange {
   rows?: "same" | "grow" | { delta: number };
   /** Columns whose content may change (a documented backfill). Every other column must match exactly. */
   columns?: string[];
+  /** Per-column named transformations (TRANSFORMS): each existing row must equal its transformed self. Preferred over `columns`. */
+  transforms?: Record<string, TransformName>;
+  /** Constraint names a migration is approved to redefine (e.g. a widened CHECK). */
+  constraints?: string[];
   reason: string;
 }
 
@@ -131,6 +153,23 @@ export interface InventoryOptions {
   columnsFrom?: Inventory;
   /** Try to decrypt each sealed setting; returns whether it opened. */
   canUnseal?: (sealed: string) => boolean;
+  /** Row hashes taken with these per-column transformations applied (table → column → transform). */
+  transforms?: Record<string, Record<string, TransformName>>;
+}
+
+/** Each row's hash over the given columns (transformed where asked), keyed by its primary key. */
+export async function rowHashes(db: pg.ClientBase | pg.Pool, table: string, columns: string[], transforms: Record<string, TransformName> = {}): Promise<{ rows?: Record<string, string>; multiset?: string[] }> {
+  if (!columns.length) return {};
+  const pk = await primaryKey(db, table);
+  const expr = columns.map((c) => (transforms[c] ? TRANSFORMS[transforms[c]!](ident(c)) : ident(c))).join(", ");
+  const row = `md5(ROW(${expr})::text)`;
+  if (!pk.length) {
+    const { rows } = await db.query(`SELECT ${row} AS h FROM public.${ident(table)} ORDER BY 1`);
+    return { multiset: rows.map((r) => String(r.h)) };
+  }
+  const key = pk.length === 1 ? `${ident(pk[0]!)}::text` : `ROW(${pk.map(ident).join(", ")})::text`;
+  const { rows } = await db.query(`SELECT ${key} AS k, ${row} AS h FROM public.${ident(table)}`);
+  return { rows: Object.fromEntries(rows.map((r) => [String(r.k), String(r.h)])) };
 }
 
 export async function takeInventory(db: pg.ClientBase | pg.Pool, opts: InventoryOptions = {}): Promise<Inventory> {
@@ -148,6 +187,7 @@ export async function takeInventory(db: pg.ClientBase | pg.Pool, opts: Inventory
     identifiers: {},
     attachments: { count: 0, bytes: 0, fingerprint: "" },
     encryptedSettings: { total: 0, readable: null, keys: [] },
+    version: 3,
   };
   for (const r of tables) {
     const table = String(r.table_name);
@@ -155,7 +195,8 @@ export async function takeInventory(db: pg.ClientBase | pg.Pool, opts: Inventory
     const legacy = opts.columnsFrom?.tables[table]?.columns;
     const fpCols = legacy ? legacy.filter((c) => columns.includes(c)) : columns;
     const count = await db.query(`SELECT count(*)::bigint AS n FROM public.${ident(table)}`);
-    out.tables[table] = { columns, rows: Number(count.rows[0].n), fingerprint: await tableFingerprint(db, table, fpCols), fingerprintColumns: fpCols, columnFingerprints: await columnFingerprints(db, table, columns) };
+    const rh = await rowHashes(db, table, fpCols, opts.transforms?.[table]);
+    out.tables[table] = { columns, rows: Number(count.rows[0].n), fingerprint: await tableFingerprint(db, table, fpCols), fingerprintColumns: fpCols, columnFingerprints: await columnFingerprints(db, table, columns), ...(rh.rows ? { rowHashes: rh.rows } : {}), ...(rh.multiset ? { multiset: rh.multiset } : {}) };
   }
   if (out.tables.schema_migrations) {
     const { rows } = await db.query("SELECT name FROM schema_migrations ORDER BY name");
@@ -196,6 +237,7 @@ export async function takeInventory(db: pg.ClientBase | pg.Pool, opts: Inventory
     total: sealed.length,
     readable: opts.canUnseal ? sealed.filter((x) => opts.canUnseal!(x.value)).length : null,
     keys: sealed.map((x) => x.id),
+    ...(opts.canUnseal ? { readableKeys: sealed.filter((x) => opts.canUnseal!(x.value)).map((x) => x.id) } : {}),
   };
   return out;
 }
@@ -221,11 +263,36 @@ export interface Comparison {
  */
 export const OPS_JOURNALS = new Set(["backup_runs", "release_runs"]);
 
-export function compareInventories(before: Inventory, after: Inventory, expected: { changes?: ExpectedChange[] } = {}): Comparison {
+export interface CompareOptions {
+  /**
+   * "exact": a restore or a frozen live database against the backup — nothing
+   * may differ (the ops journals may only gain rows). "migration" (default):
+   * before and after a migration — approved changes only.
+   */
+  mode?: "exact" | "migration";
+}
+
+/** Rows keyed by primary key: which before-rows are missing or changed after, and how many rows are new. */
+export function rowDiff(before: Record<string, string>, after: Record<string, string>): { missing: string[]; changed: string[]; extra: number } {
+  const missing: string[] = [];
+  const changed: string[] = [];
+  for (const [k, h] of Object.entries(before)) {
+    const x = after[k];
+    if (x === undefined) missing.push(k);
+    else if (x !== h) changed.push(k);
+  }
+  const extra = Object.keys(after).filter((k) => !(k in before)).length;
+  return { missing, changed, extra };
+}
+
+export function compareInventories(before: Inventory, after: Inventory, expected: { changes?: ExpectedChange[] } = {}, opts: CompareOptions = {}): Comparison {
   const problems: string[] = [];
   const notes: string[] = [];
-  const changes = new Map((expected.changes ?? []).map((c) => [c.table, c]));
+  const exact = opts.mode === "exact";
+  const changes = new Map((exact ? [] : expected.changes ?? []).map((c) => [c.table, c]));
   const applied = after.migrations.names.filter((n) => !before.migrations.names.includes(n)).length;
+  const strict = (before.version ?? 0) >= 3;
+  const sample = (keys: string[]) => keys.slice(0, 3).join(", ") + (keys.length > 3 ? "…" : "");
   for (const [table, b] of Object.entries(before.tables)) {
     const a = after.tables[table];
     if (!a) {
@@ -237,19 +304,41 @@ export function compareInventories(before: Inventory, after: Inventory, expected
     const added = a.columns.filter((c) => !b.columns.includes(c));
     if (added.length) notes.push(`table ${table} gained column(s): ${added.join(", ")}`);
     const exp = changes.get(table);
-    // Rows: the same unless an approved change says how they may move.
-    if (OPS_JOURNALS.has(table)) {
-      if (a.rows < b.rows) problems.push(`table ${table}: rows fell from ${b.rows} to ${a.rows} (the ops journal only grows)`);
-      else notes.push(`table ${table}: the ops journal (${b.rows} → ${a.rows} rows) isn't compared row by row; the backup and release write to it themselves`);
-      continue;
-    }
-    const rule = table === "schema_migrations" ? { delta: applied } : exp?.rows ?? "same";
+    const journal = OPS_JOURNALS.has(table);
+    // Rows: the same unless an approved change says how they may move. Journals and the migration history only grow.
+    const rule = journal ? "grow" : table === "schema_migrations" ? (exact ? "same" : { delta: applied }) : exp?.rows ?? "same";
     if (rule === "same" && a.rows !== b.rows) problems.push(`table ${table}: ${b.rows} rows before, ${a.rows} after`);
-    else if (rule === "grow" && a.rows < b.rows) problems.push(`table ${table}: rows fell from ${b.rows} to ${a.rows} (only growth was approved)`);
+    else if (rule === "grow" && a.rows < b.rows) problems.push(`table ${table}: rows fell from ${b.rows} to ${a.rows} (only growth is allowed)`);
     else if (typeof rule === "object" && a.rows - b.rows !== rule.delta) problems.push(`table ${table}: ${a.rows - b.rows >= 0 ? "+" : ""}${a.rows - b.rows} rows, the approved change was ${rule.delta >= 0 ? "+" : ""}${rule.delta}`);
     else if (exp && rule !== "same") notes.push(`table ${table}: rows ${b.rows} → ${a.rows} (approved: ${exp.reason})`);
-    // Content, column by column over the earlier columns. Missing fingerprints are a problem, never a pass.
-    const mayChange = new Set(exp?.columns ?? (table === "schema_migrations" ? ["checksum", "duration_ms", "applied_by"] : []));
+    const mayChange = new Set(exp?.columns ?? (table === "schema_migrations" && !exact ? ["checksum", "duration_ms", "applied_by"] : []));
+    // Row by row (inventory version 3): every existing row must still be there and identical (after any approved transformation).
+    if (b.rowHashes && a.rowHashes) {
+      const d = rowDiff(b.rowHashes, a.rowHashes);
+      if (d.missing.length) problems.push(`table ${table}: ${d.missing.length} existing row(s) missing (${sample(d.missing)})`);
+      if (d.changed.length) {
+        const cols = b.columnFingerprints && a.columnFingerprints ? b.fingerprintColumns.filter((c) => b.columnFingerprints![c] !== a.columnFingerprints![c]) : [];
+        const onlyApproved = cols.length > 0 && cols.every((c) => mayChange.has(c));
+        if (onlyApproved) notes.push(`table ${table}: ${d.changed.length} row(s) changed only in approved column(s) ${cols.join(", ")}${exp ? ` (${exp.reason})` : ""}`);
+        else problems.push(`table ${table}: ${d.changed.length} existing row(s) changed (${sample(d.changed)})${cols.length ? ` in column(s) ${cols.join(", ")}` : ""}`);
+      }
+      if (d.extra && rule === "same") problems.push(`table ${table}: ${d.extra} row(s) that weren't there before`);
+      continue;
+    }
+    if (b.multiset && a.multiset) {
+      const have = new Map<string, number>();
+      for (const h of a.multiset) have.set(h, (have.get(h) ?? 0) + 1);
+      let missing = 0;
+      for (const h of b.multiset) { const n = have.get(h) ?? 0; if (n) have.set(h, n - 1); else missing++; }
+      if (missing) problems.push(`table ${table}: ${missing} existing row(s) missing or changed (no primary key: compared as a multiset)`);
+      continue;
+    }
+    if (strict && b.rows > 0) {
+      problems.push(`table ${table}: rows can't be checked one by one (the later inventory has no row hashes)`);
+      continue;
+    }
+    // Earlier inventories (before version 3): column fingerprints over the whole table.
+    if (journal) continue;
     if (rule !== "same" && a.rows !== b.rows) {
       notes.push(`table ${table}: content not compared column by column (its row count changed as approved); identifiers below still checked`);
     } else if (b.columnFingerprints && a.columnFingerprints) {
@@ -273,6 +362,10 @@ export function compareInventories(before: Inventory, after: Inventory, expected
   }
   if (after.attachments.count !== before.attachments.count || after.attachments.fingerprint !== before.attachments.fingerprint) problems.push("attachments differ (count or bytes)");
   const lostKeys = before.encryptedSettings.keys.filter((k) => !after.encryptedSettings.keys.includes(k));
+  if (before.encryptedSettings.readableKeys && after.encryptedSettings.readableKeys) {
+    const unreadable = before.encryptedSettings.readableKeys.filter((k) => !after.encryptedSettings.readableKeys!.includes(k));
+    if (unreadable.length) problems.push(`encrypted value(s) no longer open: ${unreadable.join(", ")}`);
+  }
   if (lostKeys.length) problems.push(`encrypted settings missing: ${lostKeys.join(", ")}`);
   if (before.encryptedSettings.total > 0 && (before.encryptedSettings.readable === null || after.encryptedSettings.readable === null)) {
     problems.push("encrypted settings couldn't be verified (take both inventories with the key available, so each value is opened)");
@@ -298,7 +391,9 @@ export function compareInventories(before: Inventory, after: Inventory, expected
   // A constraint an applied migration deliberately widened (named in an approved change) is a note; any other is a problem.
   for (const c of lostConstraints) {
     const table = c.split(" ")[0] ?? "";
-    if (changes.get(table)?.reason && (changes.get(table)?.columns ?? []).some((col) => c.includes(col))) notes.push(`constraint changed as approved: ${c}`);
+    const name = c.split(" ")[1] ?? "";
+    const ch = changes.get(table);
+    if (ch && ((ch.constraints ?? []).includes(name) || (!ch.constraints && (ch.columns ?? []).some((col) => c.includes(col))))) notes.push(`constraint changed as approved: ${c}`);
     else problems.push(`constraint gone or changed: ${c}`);
   }
   const lostIndexes = before.indexes.filter((i) => !after.indexes.includes(i));

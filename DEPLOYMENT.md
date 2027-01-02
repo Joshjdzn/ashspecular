@@ -52,12 +52,12 @@ npm run ops -- backup --dir ~/specular-backups --label pre-<release> --pin
 #    Writes a manifest (identity of production, pending migrations + checksums,
 #    commit, backup sha, result). Valid for 24 hours.
 npm run ops -- gate ~/specular-backups/<file>.meta.json --target '<URL of a new empty database>' \
-  --expect release/expected-sprint01-to-sprint02.json --out ~/specular-backups/manifest.json
+  --expect release/expected-sprint01-to-sprint03.json --out ~/specular-backups/manifest.json
 #    Only "READY" continues.
 
 # 4. The release: checks the manifest matches this database, these migrations
 #    and this commit, migrates, checks preservation again, and records the run.
-npm run ops -- release --manifest ~/specular-backups/manifest.json --expect release/expected-sprint01-to-sprint02.json
+npm run ops -- release --manifest ~/specular-backups/manifest.json --expect release/expected-sprint01-to-sprint03.json
 #    Only "PRESERVED" counts.
 
 # 5. Once (if not done before): mark the database, so no start ever migrates it.
@@ -66,7 +66,7 @@ npm run ops -- mark --role production
 # 6. Now push the release commit to the deploy branch. The start finds the schema current.
 ```
 
-Use `release/expected-phase00-to-sprint02.json` instead if production is
+Use `release/expected-phase00-to-sprint03.json` instead if production is
 still on the Phase 00 baseline (migrations 001–063). Each file lists the only
 changes to existing rows the release is approved to make, with the reason.
 
@@ -97,7 +97,7 @@ Migrations **074–084**. In addition to the steps above:
 
 1. **Accounts' channel lists**: an empty list used to mean "all channels"; it
    becomes an explicit "all" (NULL) so it keeps meaning the same, now that an
-   empty list means none (approved in `release/expected-sprint01-to-sprint02.json`).
+   empty list means none (approved in `release/expected-sprint01-to-sprint03.json`).
 2. **Two-step sign-in** is optional per person. The studio password keeps
    working (through the owner's code, once the owner turns it on) until the
    owner retires it in Settings → Security. Emergency: `npm run owner --

@@ -166,6 +166,11 @@ export async function runJob(name: string, work: JobWork, opts: { trigger?: RunT
   if (!def) return { status: "failed", error: `unknown job ${name}` };
   if (isShuttingDown()) return { status: "skipped", summary: "shutting down" };
   if (running.has(name)) return { status: "skipped", summary: "already running here" };
+  // The release write freeze: nothing runs until it's lifted (db/maintenance.ts). A dry run still may: it writes nothing.
+  if (trigger !== "dry-run") {
+    const { maintenance } = await import("../db/maintenance.js");
+    if ((await maintenance()).on) return { status: "skipped", summary: "the board is frozen for a release" };
+  }
   let claimed: Awaited<ReturnType<typeof claim>>;
   try {
     claimed = await claim(name, trigger, def.leaseMs, opts.actor ?? null);

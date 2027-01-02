@@ -1,0 +1,8 @@
+{
+  "about": "Approved transformations when production runs Sprint 01 (001-073) and moves to Sprint 03.",
+  "changes": [
+    { "table": "accounts", "transforms": { "channels": "empty_array_to_null" }, "reason": "074: an empty channel list meant 'all channels' before Sprint 02; it becomes NULL (all) so it keeps meaning the same now that [] means none" },
+    { "table": "invitations", "transforms": { "channels": "empty_array_to_null" }, "reason": "074: the same reconciliation for open invitations" },
+    { "table": "publication_matches", "constraints": ["publication_matches_confidence_check"], "reason": "076: the allowed confidence values widen to add 'verified'; the CHECK is replaced, no row changes" }
+  ]
+}

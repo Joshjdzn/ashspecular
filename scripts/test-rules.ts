@@ -3526,7 +3526,7 @@ section("Preservation check — what a release may and may not change");
   const orphaned = compareInventories(b2, inv({ tables: b2.tables, orphans: { "records.posted_video_id → uploads": 3 } }));
   t("a missing sequence, unverifiable sealed values and new orphans are problems", [gone.problems, unverifiable.problems.some((p) => p.includes("couldn't be verified")), orphaned.problems], [["sequence records_id_seq is gone"], true, ["relationship records.posted_video_id → uploads: 3 more row(s) point at nothing"]]);
   const shrink = compareInventories(b2, inv({ tables: { records: cf(4, ["id", "title", "channel"], { id: "x", title: "x", channel: "x" }), schema_migrations: tbl(2, ["name"]) }, orphans: b2.orphans }), { changes: [{ table: "records", rows: "grow", reason: "imports" }] });
-  t("an approved 'rows may grow' never allows rows to disappear", shrink.problems.some((p) => p.includes("only growth was approved")), true);
+  t("an approved 'rows may grow' never allows rows to disappear", shrink.problems.some((p) => p.includes("only growth is allowed")), true);
 }
 
 section("Release gate — the preservation manifest binds evidence to one database and one migration sequence");
@@ -3535,8 +3535,8 @@ section("Release gate — the preservation manifest binds evidence to one databa
   const pending = [{ name: "074_access_scope.sql", checksum: "aa" }, { name: "075_job_fencing.sql", checksum: "bb" }];
   const now = new Date("2027-02-01T12:00:00Z");
   const m = sealManifest({ createdAt: "2027-02-01T09:00:00Z", operator: "test", database: { identity: "railway|16384|2026-01-01|", name: "railway" }, targetCommit: "abc123", pending,
-    backup: { file: "b.dump.enc", sha256: "s", inventorySha256: "i", schemaLast: "073" }, rehearsal: { restoredVerified: true, migratedPreserved: true, at: "2027-02-01T09:30:00Z", problems: [], notes: 3 }, expected: { sha256: "e", changes: 2 } });
-  const live = { identity: "railway|16384|2026-01-01|", pending, commit: "abc123", now };
+    backup: { file: "b.dump.enc", sha256: "s", inventorySha256: "i", schemaLast: "073", sourceIdentity: "railway|16384|2026-01-01|", historySha256: "h1" }, rehearsal: { restoredVerified: true, migratedPreserved: true, at: "2027-02-01T09:30:00Z", problems: [], notes: 3, pendingMatched: true }, expected: { sha256: "e", changes: 2 } });
+  const live = { identity: "railway|16384|2026-01-01|", pending, commit: "abc123", now, historySha256: "h1" };
   t("a fresh manifest for this database, these migrations and this commit authorises the release", manifestProblems(m, live), []);
   t("…another database (a restored copy) is refused", manifestProblems(m, { ...live, identity: "railway_copy|99999|2026-01-01|" }).length > 0, true);
   t("…a changed or extra migration is refused", [manifestProblems(m, { ...live, pending: [pending[0]!, { name: "075_job_fencing.sql", checksum: "CHANGED" }] }).length > 0, manifestProblems(m, { ...live, pending: [...pending, { name: "076_x.sql", checksum: "cc" }] }).length > 0], [true, true]);
@@ -3547,6 +3547,18 @@ section("Release gate — the preservation manifest binds evidence to one databa
   ], [true, true, true]);
   const failed = sealManifest({ ...m, rehearsal: { ...m.rehearsal, migratedPreserved: false } });
   t("…and a rehearsal that didn't come back PRESERVED can't authorise anything", manifestProblems(failed, live).some((p) => p.includes("PRESERVED")), true);
+  // S03-F01
+  t("a backup taken from another database (e.g. a synthetic one) is refused even if the manifest names this database", manifestProblems(sealManifest({ ...m, backup: { ...m.backup, sourceIdentity: "synthetic|1|x|" } }), live).some((p) => p.includes("different database")), true);
+  t("the history changed since the backup is refused", manifestProblems(m, { ...live, historySha256: "h2" }).some((p) => p.includes("history changed")), true);
+  t("a rehearsal that ran other migrations than production's pending ones is refused", manifestProblems(sealManifest({ ...m, rehearsal: { ...m.rehearsal, pendingMatched: false } }), live).some((p) => p.includes("pending ones")), true);
+  t("no approved-transformations file is refused", manifestProblems(sealManifest({ ...m, expected: { sha256: "none", changes: 0 } }), live).some((p) => p.includes("transformations")), true);
+  const { expectedProblems, historySha } = await import("../src/ops/manifest.js");
+  t("the approved-transformations file is validated: list required, reason required, no unknown transforms or fields", [
+    expectedProblems({ changes: [] }, ["empty_array_to_null"]), expectedProblems({}, []).length, expectedProblems({ changes: [{ table: "accounts", reason: "short" }] }, []).length,
+    expectedProblems({ changes: [{ table: "accounts", reason: "a long enough reason", transforms: { channels: "drop_table" } }] }, ["empty_array_to_null"]).length,
+    expectedProblems({ changes: [{ table: "accounts", reason: "a long enough reason", sql: "DELETE" }] }, []).length,
+  ], [[], 1, 1, 1, 1]);
+  t("history hashes differ when a checksum changes", historySha([{ name: "a", checksum: "1" }]) !== historySha([{ name: "a", checksum: "2" }]), true);
 }
 
 section("Home Screen app — manifest and icons, no service worker");
@@ -3808,6 +3820,27 @@ section("Preservation — the ops journals");
   const r = compareInventories(inv({ backup_runs: table(1, "x"), records: table(5, "r") }), inv({ backup_runs: table(1, "y"), records: table(5, "r") }));
   t("the backup's own journal row finishing after the snapshot isn't a preservation problem", r.problems, []);
   t("…but the journal can't shrink, and other tables are still compared", [compareInventories(inv({ backup_runs: table(2, "x") }), inv({ backup_runs: table(1, "x") })).problems.length, compareInventories(inv({ records: table(5, "r") }), inv({ records: table(5, "q") })).problems.length], [1, 1]);
+}
+
+section("Preservation — row by row (S03-F03)");
+{
+  const { compareInventories } = await import("../src/ops/inventory.js");
+  const T = (rowHashes: Record<string, string>, cols = ["id", "title"], cf?: Record<string, string>) => ({ rows: Object.keys(rowHashes).length, columns: cols, fingerprint: "f", fingerprintColumns: cols, columnFingerprints: cf ?? Object.fromEntries(cols.map((c) => [c, "x"])), rowHashes });
+  const inv = (tables: Record<string, unknown>, extra: Record<string, unknown> = {}) => ({ takenAt: "", database: "x", serverVersion: "16", version: 3, migrations: { count: 1, last: "a", names: ["a"] }, tables, identifiers: {}, sequences: {}, orphans: {}, attachments: { count: 0, bytes: 0, fingerprint: "" }, encryptedSettings: { total: 0, readable: null, keys: [] }, constraints: [], indexes: [], ...extra }) as never;
+  const base = inv({ records: T({ "1": "a", "2": "b", "3": "c" }) });
+  t("identical rows: preserved", compareInventories(base, inv({ records: T({ "1": "a", "2": "b", "3": "c" }) })).problems, []);
+  t("one historical row corrupted is found, by key", compareInventories(base, inv({ records: T({ "1": "a", "2": "X", "3": "c" }) })).problems.some((p) => p.includes("1 existing row(s) changed (2)")), true);
+  t("a table approved to grow still has every existing row checked", compareInventories(base, inv({ records: T({ "1": "a", "2": "X", "3": "c", "4": "d" }) }), { changes: [{ table: "records", rows: "grow", reason: "imports" }] }).problems.some((p) => p.includes("changed (2)")), true);
+  t("…and may gain rows; without approval new rows are a problem", [compareInventories(base, inv({ records: T({ "1": "a", "2": "b", "3": "c", "4": "d" }) }), { changes: [{ table: "records", rows: "grow", reason: "imports" }] }).problems, compareInventories(base, inv({ records: T({ "1": "a", "2": "b", "3": "c", "4": "d" }) })).problems.length > 0], [[], true]);
+  t("a replaced row (same count, different key) is missing + extra", compareInventories(base, inv({ records: T({ "1": "a", "2": "b", "9": "c" }) })).problems.some((p) => p.includes("missing (3)")), true);
+  const j = inv({ backup_runs: T({ "1": "a" }) });
+  t("journals: new rows fine; an earlier journal row changed is a problem, even in exact mode", [compareInventories(j, inv({ backup_runs: T({ "1": "a", "2": "b" }) }), {}, { mode: "exact" }).problems, compareInventories(j, inv({ backup_runs: T({ "1": "z", "2": "b" }) }), {}, { mode: "exact" }).problems.length], [[], 1]);
+  t("exact mode ignores approvals", compareInventories(base, inv({ records: T({ "1": "a", "2": "b", "3": "c", "4": "d" }) }), { changes: [{ table: "records", rows: "grow", reason: "x" }] }, { mode: "exact" }).problems.length > 0, true);
+  t("a version-3 inventory compared with one without row hashes is a problem, not a pass", compareInventories(base, inv({ records: { rows: 3, columns: ["id", "title"], fingerprint: "f", fingerprintColumns: ["id", "title"] } })).problems.some((p) => p.includes("can't be checked one by one")), true);
+  const keys = (readableKeys: string[]) => inv({}, { encryptedSettings: { total: 2, readable: readableKeys.length, keys: ["app_settings:a", "app_settings:b"], readableKeys } });
+  t("each encrypted value must still open individually (swapped failures are caught)", compareInventories(keys(["app_settings:a"]), keys(["app_settings:b"])).problems.some((p) => p.includes("no longer open: app_settings:a")), true);
+  const cons = (c: string) => inv({}, { constraints: [c] });
+  t("only a named constraint may be redefined", [compareInventories(cons("t t_ck CHECK (a)"), cons("t t_ck CHECK (b)"), { changes: [{ table: "t", constraints: ["t_ck"], reason: "widened" }] }).problems, compareInventories(cons("t t_ck CHECK (a)"), cons("t t_ck CHECK (b)"), { changes: [{ table: "t", constraints: ["other"], reason: "x" }] }).problems.length], [[], 1]);
 }
 
 section("Release safety — test isolation, database TLS, proxies, audit redaction");

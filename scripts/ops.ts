@@ -40,7 +40,8 @@ import { fileURLToPath } from "node:url";
 import pg from "pg";
 import { createRequire } from "node:module";
 import { compareInventories, takeInventory, type ExpectedChange, type Inventory } from "../src/ops/inventory.js";
-import { manifestProblems, sealManifest, type PreservationManifest } from "../src/ops/manifest.js";
+import { expectedProblems, historySha, manifestProblems, sealManifest, type PreservationManifest } from "../src/ops/manifest.js";
+import { TRANSFORMS, type TransformName } from "../src/ops/inventory.js";
 const require = createRequire(import.meta.url);
 import { unseal } from "../src/db/keys.js";
 import { sslOptions } from "../src/db/pool.js";
@@ -49,7 +50,13 @@ const REPO = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 const MAGIC = Buffer.from("SPBK1\n");
 
 export interface BackupMeta {
-  format: "specular-backup/1";
+  /** 2 (Sprint 03): bound to its source database, its migration history and its inventory's checksum. */
+  format: "specular-backup/1" | "specular-backup/2";
+  sourceIdentity?: string;
+  sourceRole?: string | null;
+  inventorySha256?: string;
+  migrationHistory?: Array<{ name: string; checksum: string | null }>;
+  historySha256?: string;
   file: string;
   createdAt: string;
   database: string;
@@ -173,6 +180,53 @@ function outsideRepo(dir: string): void {
 
 const canUnseal = (sealed: string) => unseal(sealed) !== null;
 
+/** The applied migrations (names and checksums, in order) of a database. Works on old histories without a checksum column. */
+async function appliedHistory(c: pg.ClientBase): Promise<Array<{ name: string; checksum: string | null }>> {
+  if (!(await c.query("SELECT to_regclass('public.schema_migrations') AS t")).rows[0]?.t) return [];
+  const { rows } = await c.query("SELECT name, to_jsonb(s)->>'checksum' AS checksum FROM schema_migrations s ORDER BY name");
+  return rows.map((r) => ({ name: String(r.name), checksum: r.checksum ?? null }));
+}
+
+async function roleOf(c: pg.ClientBase): Promise<string | null> {
+  if (!(await c.query("SELECT to_regclass('public.db_identity') AS t")).rows[0]?.t) return null;
+  return (await c.query("SELECT role FROM db_identity LIMIT 1")).rows[0]?.role ?? null;
+}
+
+/** The backup's files are the ones the metadata describes (dump and inventory checksums), checked before anything is restored or migrated. */
+async function evidenceProblems(meta: BackupMeta, dir: string): Promise<string[]> {
+  const out: string[] = [];
+  if (meta.format !== "specular-backup/2") out.push("this backup was made before Sprint 03 (format 1): it isn't bound to its source database. Take a new backup.");
+  if (!existsSync(join(dir, meta.file))) out.push(`the dump ${meta.file} is missing`);
+  else if ((await sha256File(join(dir, meta.file))) !== meta.sha256) out.push("the dump's checksum doesn't match its metadata (changed or corrupted)");
+  if (!existsSync(join(dir, meta.inventoryFile))) out.push(`the inventory ${meta.inventoryFile} is missing`);
+  else if (meta.inventorySha256 && createHash("sha256").update(await readFile(join(dir, meta.inventoryFile))).digest("hex") !== meta.inventorySha256) out.push("the inventory was modified after the backup (its checksum doesn't match)");
+  if (!meta.inventorySha256 || !meta.sourceIdentity || !meta.historySha256) out.push("the backup's metadata doesn't record its source identity, history and inventory checksum");
+  return out;
+}
+
+/** The working tree must be exactly the commit being released (nothing uncommitted). */
+function treeProblems(): string[] {
+  if (process.env.RAILWAY_GIT_COMMIT_SHA || process.env.GIT_COMMIT) return [];
+  try {
+    const dirty = require("node:child_process").execSync("git status --porcelain --untracked-files=no", { stdio: ["ignore", "pipe", "ignore"] }).toString().trim();
+    return dirty ? [`the checkout has uncommitted changes (${dirty.split("\n").length} file(s)): release exactly a commit`] : [];
+  } catch {
+    return ["the checkout's state can't be read (run from a git checkout, or set GIT_COMMIT)"];
+  }
+}
+
+/** The approved-transformations file: required, validated, and hashed. */
+async function loadExpected(path: string | undefined): Promise<{ expect: { changes: ExpectedChange[] }; sha: string; transforms: Record<string, Record<string, TransformName>> }> {
+  if (!path) throw new Error("--expect <approved-transformations.json> is required (use a file with \"changes\": [] when none are approved)");
+  const raw = await readFile(path);
+  const parsed = JSON.parse(raw.toString("utf8")) as { changes: ExpectedChange[] };
+  const problems = expectedProblems(parsed, Object.keys(TRANSFORMS));
+  if (problems.length) throw new Error(`the approved-transformations file isn't valid:\n  ${problems.join("\n  ")}`);
+  const transforms: Record<string, Record<string, TransformName>> = {};
+  for (const c of parsed.changes) if (c.transforms) transforms[c.table] = c.transforms;
+  return { expect: parsed, sha: createHash("sha256").update(raw).digest("hex"), transforms };
+}
+
 // ── commands ───────────────────────────────────────────────────────────────
 
 export async function backup(url: string, dir: string, label: string, pin: boolean): Promise<BackupMeta> {
@@ -186,6 +240,10 @@ export async function backup(url: string, dir: string, label: string, pin: boole
     await c.query("BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY");
     const snap = await c.query("SELECT pg_export_snapshot() AS s");
     const inventory = await takeInventory(c, { canUnseal });
+    const { databaseIdentity } = await import("../src/db/release.js");
+    const sourceIdentity = await databaseIdentity(c);
+    const sourceRole = await roleOf(c);
+    const history = await appliedHistory(c);
     const base = `${inventory.database}-${stamp}${label ? `-${label.replace(/[^a-z0-9-]/gi, "")}` : ""}`;
     const plain = join(dir, `${base}.dump`);
     const { url: bare, password } = splitUrl(url);
@@ -199,10 +257,11 @@ export async function backup(url: string, dir: string, label: string, pin: boole
       await unlink(plain);
     }
     const invFile = join(dir, `${base}.inventory.json`);
-    await writeFile(invFile, JSON.stringify(inventory), { mode: 0o600 });
+    const invText = JSON.stringify(inventory);
+    await writeFile(invFile, invText, { mode: 0o600 });
     const st = await stat(file);
     meta = {
-      format: "specular-backup/1", file: basename(file), createdAt: inventory.takenAt, database: inventory.database, serverVersion: inventory.serverVersion,
+      format: "specular-backup/2", sourceIdentity, sourceRole, inventorySha256: createHash("sha256").update(invText).digest("hex"), migrationHistory: history, historySha256: historySha(history), file: basename(file), createdAt: inventory.takenAt, database: inventory.database, serverVersion: inventory.serverVersion,
       schemaLast: inventory.migrations.last, migrations: inventory.migrations.count, appCommit: appCommit(), sha256: await sha256File(file), bytes: st.size,
       encrypted: Boolean(key), keyId: key ? keyId(key) : null, label, pinned: pin, inventoryFile: basename(invFile),
       tables: Object.keys(inventory.tables).length, rows: Object.values(inventory.tables).reduce((n, t) => n + t.rows, 0),
@@ -222,7 +281,7 @@ export async function backup(url: string, dir: string, label: string, pin: boole
 
 async function readMeta(path: string): Promise<{ meta: BackupMeta; dir: string }> {
   const meta = JSON.parse(await readFile(path, "utf8")) as BackupMeta;
-  if (meta.format !== "specular-backup/1") throw new Error(`${path} isn't a Specular backup's metadata`);
+  if (meta.format !== "specular-backup/1" && meta.format !== "specular-backup/2") throw new Error(`${path} isn't a Specular backup's metadata`);
   return { meta, dir: dirname(resolve(path)) };
 }
 
@@ -300,11 +359,14 @@ export async function restore(metaPath: string, target: string): Promise<void> {
 }
 
 /** The live database's identity and pending migrations (names + checksums), read with the app's own migration files. */
-async function liveState(): Promise<{ identity: string; pending: Array<{ name: string; checksum: string }> }> {
+async function liveState(): Promise<{ identity: string; pending: Array<{ name: string; checksum: string }>; historySha256: string; drift: string | null }> {
   const { databaseIdentity } = await import("../src/db/release.js");
-  const { migrationStatus, readMigrationFiles } = await import("../src/db/migrate.js");
+  const { historyProblem, migrationStatus, readMigrationFiles } = await import("../src/db/migrate.js");
   const [identity, status, files] = await Promise.all([databaseIdentity(), migrationStatus(), readMigrationFiles()]);
-  return { identity, pending: status.pending.map((name) => ({ name, checksum: files.find((f) => f.name === name)!.checksum })) };
+  const c = client(process.env.DATABASE_URL ?? "");
+  await c.connect();
+  const history = await appliedHistory(c).finally(() => c.end());
+  return { identity, pending: status.pending.map((name) => ({ name, checksum: files.find((f) => f.name === name)!.checksum })), historySha256: historySha(history), drift: historyProblem(status) };
 }
 
 /**
@@ -315,16 +377,29 @@ async function liveState(): Promise<{ identity: string; pending: Array<{ name: s
  */
 export async function gate(metaPath: string, target: string, expectPath: string | undefined, out: string): Promise<PreservationManifest> {
   if (!out) throw new Error("gate needs --out <manifest.json>");
+  const { expect, sha: expSha, transforms } = await loadExpected(expectPath);
   const { meta, dir } = await readMeta(metaPath);
   const live = await liveState();
-  const problems: string[] = [];
-  const restored = await rehearse(metaPath, target);
-  problems.push(...restored.problems.map((p) => `restore: ${p}`));
+  const problems: string[] = [...treeProblems()];
+  // S03-F01: the evidence must be this database's, untouched, from its current history.
+  problems.push(...(await evidenceProblems(meta, dir)));
+  if (meta.sourceIdentity && meta.sourceIdentity !== live.identity) problems.push("the backup was taken from a different database than DATABASE_URL (identity differs): a copy or a synthetic backup can't authorise this release");
+  if (meta.historySha256 && meta.historySha256 !== live.historySha256) problems.push("DATABASE_URL's migration history changed since the backup: take a new backup");
+  if (live.drift) problems.push(live.drift);
+  let restored = { ok: false, problems: [] as string[], notes: [] as string[] };
   let migrated = { ok: false, problems: [] as string[], notes: [] as string[] };
-  if (restored.ok) {
+  let pendingMatched = false;
+  if (!problems.length) {
+    restored = await rehearse(metaPath, target);
+    problems.push(...restored.problems.map((p) => `restore: ${p}`));
+  }
+  if (restored.ok && !problems.length) {
     const c = client(target);
     await c.connect();
     await c.query("DO $$ BEGIN IF to_regclass('public.db_identity') IS NOT NULL THEN UPDATE db_identity SET role = 'rehearsal', id = gen_random_uuid(); END IF; END $$");
+    // The copy before migrating, with the approved per-record transformations applied (S03-F03).
+    const pre = await takeInventory(c, { canUnseal, transforms });
+    const historyBefore = await appliedHistory(c);
     await c.end();
     // Migrate the copy with this code, in a child process pointed at it (never at production).
     await new Promise<void>((ok, fail) => {
@@ -334,68 +409,91 @@ export async function gate(metaPath: string, target: string, expectPath: string 
       p.on("close", (code) => (code === 0 ? ok() : fail(new Error(`migrating the rehearsal copy failed: ${err.trim().slice(0, 500)}`))));
     }).catch((e) => problems.push(String(e.message)));
     if (!problems.length) {
-      const before = JSON.parse(await readFile(join(dir, meta.inventoryFile), "utf8")) as Inventory;
-      const expect = expectPath ? (JSON.parse(await readFile(expectPath, "utf8")) as { changes?: ExpectedChange[] }) : {};
       const c2 = client(target);
       await c2.connect();
-      const after = await takeInventory(c2, { canUnseal, columnsFrom: before });
+      const post = await takeInventory(c2, { canUnseal, columnsFrom: pre });
+      const ran = (await appliedHistory(c2)).filter((h) => !historyBefore.some((b) => b.name === h.name));
       await c2.end();
-      migrated = compareInventories(before, after, expect);
+      // The copy must have run exactly production's pending migrations, byte for byte.
+      pendingMatched = ran.map((r) => `${r.name}:${r.checksum}`).join(",") === live.pending.map((p) => `${p.name}:${p.checksum}`).join(",");
+      if (!pendingMatched) problems.push(`the copy ran ${ran.map((r) => r.name).join(", ") || "nothing"}, production has pending ${live.pending.map((p) => p.name).join(", ") || "nothing"}`);
+      migrated = compareInventories(pre, post, expect);
       problems.push(...migrated.problems.map((p) => `migrated copy: ${p}`));
     }
   }
-  const invSha = createHash("sha256").update(await readFile(join(dir, meta.inventoryFile))).digest("hex");
-  const expSha = expectPath ? createHash("sha256").update(await readFile(expectPath)).digest("hex") : "none";
-  const expCount = expectPath ? ((JSON.parse(await readFile(expectPath, "utf8")) as { changes?: unknown[] }).changes?.length ?? 0) : 0;
+  const invSha = meta.inventorySha256 ?? createHash("sha256").update(await readFile(join(dir, meta.inventoryFile))).digest("hex");
   const manifest = sealManifest({
     createdAt: new Date().toISOString(), operator: operator(),
     database: { identity: live.identity, name: meta.database }, targetCommit: appCommit(), pending: live.pending,
-    backup: { file: meta.file, sha256: meta.sha256, inventorySha256: invSha, schemaLast: meta.schemaLast },
-    rehearsal: { restoredVerified: restored.ok, migratedPreserved: migrated.ok, at: new Date().toISOString(), problems: problems.slice(0, 40), notes: migrated.notes.length },
-    expected: { sha256: expSha, changes: expCount },
+    backup: { file: meta.file, sha256: meta.sha256, inventorySha256: invSha, schemaLast: meta.schemaLast, sourceIdentity: meta.sourceIdentity ?? "", historySha256: meta.historySha256 ?? "" },
+    rehearsal: { restoredVerified: restored.ok, migratedPreserved: migrated.ok && !problems.length, at: new Date().toISOString(), problems: problems.slice(0, 40), notes: migrated.notes.length, pendingMatched },
+    expected: { sha256: expSha, changes: expect.changes.length },
   });
-  await writeFile(out, JSON.stringify({ ...manifest, backupInventoryPath: join(dir, meta.inventoryFile) }, null, 1), { mode: 0o600 });
+  await writeFile(out, JSON.stringify({ ...manifest, backupInventoryPath: join(dir, meta.inventoryFile), backupMetaPath: resolve(metaPath) }, null, 1), { mode: 0o600 });
   return manifest;
 }
 
-/** Migrate production under a manifest: verify it against the live database, migrate, check, record. */
+/**
+ * Migrate production under a manifest. Before anything changes (S03-F01/F02):
+ * the manifest must match this database, history, migrations and commit; the
+ * backup's files must still be the ones rehearsed; the board must be frozen
+ * (no job holding a lease); and the live database must still equal the
+ * backup row for row — otherwise nothing is migrated. Then: migrate, and
+ * check every existing row against the frozen state.
+ */
 async function release(manifestPath: string, expectPath: string | undefined): Promise<number> {
   const { assertSafeTarget } = await import("../src/db/release.js");
   assertSafeTarget("release");
   if (!manifestPath) throw new Error("release needs --manifest <file> from `npm run ops -- gate`");
-  const raw = JSON.parse(await readFile(manifestPath, "utf8")) as PreservationManifest & { backupInventoryPath?: string };
-  const { backupInventoryPath, ...manifest } = raw;
+  const { expect, sha: expSha, transforms } = await loadExpected(expectPath);
+  const raw = JSON.parse(await readFile(manifestPath, "utf8")) as PreservationManifest & { backupInventoryPath?: string; backupMetaPath?: string };
+  const { backupInventoryPath, backupMetaPath, ...manifest } = raw;
   const live = await liveState();
-  const problems = manifestProblems(manifest, { identity: live.identity, pending: live.pending, commit: appCommit() });
-  if (expectPath && createHash("sha256").update(await readFile(expectPath)).digest("hex") !== manifest.expected.sha256) problems.push("the expected-transformations file isn't the one rehearsed");
-  if (problems.length) {
-    console.log("REFUSED: this manifest can't authorise this release.");
-    for (const p of problems) console.log(`  ${p}`);
-    return 2;
-  }
-  const { migrate } = await import("../src/db/migrate.js");
-  const applied = await migrate({ by: `release ${manifest.sha256.slice(0, 12)} by ${operator()}` });
-  let result: "preserved" | "problems" = "problems";
-  let detail: Record<string, unknown> = {};
-  if (backupInventoryPath) {
-    const before = JSON.parse(await readFile(backupInventoryPath, "utf8")) as Inventory;
-    const expect = expectPath ? (JSON.parse(await readFile(expectPath, "utf8")) as { changes?: ExpectedChange[] }) : {};
-    const c = client(process.env.DATABASE_URL ?? "");
-    await c.connect();
-    const after = await takeInventory(c, { canUnseal, columnsFrom: before });
-    await c.end();
-    const r = compareInventories(before, after, expect);
-    result = r.ok ? "preserved" : "problems";
-    detail = { problems: r.problems.slice(0, 40), notes: r.notes.length, note: "compared with the backup's inventory: rows written after the backup show as differences to review" };
-    console.log(r.ok ? "PRESERVED after the release migration." : "PROBLEMS after the release migration (review; rows written since the backup appear here):");
-    for (const p of r.problems) console.log(`  problem: ${p}`);
+  const problems = [...manifestProblems(manifest, { identity: live.identity, pending: live.pending, commit: appCommit(), historySha256: live.historySha256 }), ...treeProblems()];
+  if (expSha !== manifest.expected.sha256) problems.push("the approved-transformations file isn't the one rehearsed");
+  if (live.drift) problems.push(live.drift);
+  if (!backupInventoryPath || !backupMetaPath) problems.push("the manifest doesn't say where its backup is");
+  else {
+    const { meta, dir } = await readMeta(backupMetaPath);
+    problems.push(...(await evidenceProblems(meta, dir)));
+    if (meta.sha256 !== manifest.backup.sha256 || (meta.inventorySha256 ?? "") !== manifest.backup.inventorySha256) problems.push("the backup files aren't the ones the gate rehearsed");
   }
   const c = client(process.env.DATABASE_URL ?? "");
   await c.connect();
-  await c.query("INSERT INTO release_runs (manifest_sha, target_commit, migrations, result, detail, operator, finished_at) VALUES ($1, $2, $3, $4, $5, $6, now())", [manifest.sha256, manifest.targetCommit, applied, result, JSON.stringify(detail), operator()]).catch((e) => console.error("[ops] couldn't record the release run:", e));
-  await c.end();
-  console.log(`Applied ${applied.length} migration(s). Now mark the database if it isn't: npm run ops -- mark --role production`);
-  return result === "preserved" ? 0 : 1;
+  try {
+    // The freeze (S03-F02): on, and nothing running.
+    const { maintenance } = await import("../src/db/maintenance.js");
+    if (!(await maintenance(c, true)).on) problems.push("the board isn't frozen: run `npm run ops -- freeze on` before the backup (and stop the service when production runs code older than Sprint 03)");
+    if ((await c.query("SELECT to_regclass('public.job_state') AS t")).rows[0]?.t) {
+      const { rows } = await c.query("SELECT name FROM job_state WHERE lease_until > now()");
+      if (rows.length) problems.push(`job(s) still running: ${rows.map((r) => r.name).join(", ")} — wait for them to finish`);
+    }
+    if (!problems.length) {
+      // Final pre-migration check: the live database is still exactly the backup (journals may only have gained rows).
+      const backed = JSON.parse(await readFile(backupInventoryPath!, "utf8")) as Inventory;
+      const now = await takeInventory(c, { canUnseal, columnsFrom: backed });
+      const same = compareInventories(backed, now, {}, { mode: "exact" });
+      if (!same.ok) problems.push(...same.problems.map((p) => `changed since the backup: ${p}`));
+    }
+    if (problems.length) {
+      console.log("REFUSED before migrating: nothing was changed.");
+      for (const p of problems) console.log(`  ${p}`);
+      return 2;
+    }
+    const pre = await takeInventory(c, { canUnseal, transforms });
+    const { migrate } = await import("../src/db/migrate.js");
+    const applied = await migrate({ by: `release ${manifest.sha256.slice(0, 12)} by ${operator()}` });
+    const post = await takeInventory(c, { canUnseal, columnsFrom: pre });
+    const r = compareInventories(pre, post, expect);
+    const result = r.ok ? "preserved" : "problems";
+    console.log(r.ok ? "PRESERVED after the release migration." : "PROBLEMS after the release migration (review before lifting the freeze):");
+    for (const p of r.problems) console.log(`  problem: ${p}`);
+    await c.query("INSERT INTO release_runs (manifest_sha, target_commit, migrations, result, detail, operator, finished_at) VALUES ($1, $2, $3, $4, $5, $6, now())", [manifest.sha256, manifest.targetCommit, applied, result, JSON.stringify({ problems: r.problems.slice(0, 40), notes: r.notes.length }), operator()]).catch((e) => console.error("[ops] couldn't record the release run:", e));
+    console.log(`Applied ${applied.length} migration(s). Next: npm run ops -- mark --role production (once), deploy the same commit, check, then npm run ops -- freeze off.`);
+    return r.ok ? 0 : 1;
+  } finally {
+    await c.end();
+  }
 }
 
 export async function rehearse(metaPath: string, target: string): Promise<{ ok: boolean; problems: string[]; notes: string[] }> {
@@ -409,7 +507,7 @@ export async function rehearse(metaPath: string, target: string): Promise<{ ok: 
     await c.connect();
     const after = await takeInventory(c, { canUnseal, columnsFrom: before });
     await c.end();
-    result = compareInventories(before, after);
+    result = compareInventories(before, after, {}, { mode: "exact" });
   } catch (err) {
     result = { ok: false, problems: [String(err instanceof Error ? err.message : err)], notes: [] };
   }
@@ -534,6 +632,29 @@ async function main(): Promise<number> {
     }
     case "release": {
       return release(arg("manifest") ?? "", arg("expect"));
+    }
+    case "freeze": {
+      // The release write freeze (db/maintenance.ts): on before the backup, off once the release is checked.
+      if (!url) throw new Error("freeze needs DATABASE_URL");
+      const c = client(url);
+      await c.connect();
+      try {
+        const { maintenance, setMaintenance } = await import("../src/db/maintenance.js");
+        if (pos === "status" || !pos) {
+          const m = await maintenance(c, true);
+          console.log(m.on ? `FROZEN since ${m.since} by ${m.by}${m.reason ? ` (${m.reason})` : ""}` : "Not frozen.");
+          return 0;
+        }
+        if (pos !== "on" && pos !== "off") throw new Error("freeze on|off|status");
+        const { assertSafeTarget } = await import("../src/db/release.js");
+        assertSafeTarget(`freeze ${pos}`);
+        await setMaintenance(c, pos === "on", operator(), arg("reason") ?? "release");
+        if ((await c.query("SELECT to_regclass('public.audit_events') AS t")).rows[0]?.t) await c.query("INSERT INTO audit_events (actor_type, actor_label, action, entity_type, entity_id, after) VALUES ('system', $1, $2, 'setting', 'maintenance', $3)", [`ops by ${operator()}`, pos === "on" ? "maintenance.on" : "maintenance.off", JSON.stringify({ reason: arg("reason") ?? "release" })]);
+        console.log(pos === "on" ? "FROZEN: the board refuses changes, jobs skip, the bot waits. Check that running jobs have finished (npm run ops -- status), then take the backup." : "Lifted: changes, jobs and the bot resume; the bot catches up messages posted meanwhile.");
+      } finally {
+        await c.end();
+      }
+      return 0;
     }
     case "prune": {
       const removed = await prune(arg("dir") ?? "", Number(arg("keep-days") ?? 14), Number(arg("keep-min") ?? 3));

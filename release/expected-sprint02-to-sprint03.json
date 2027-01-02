@@ -1,0 +1,4 @@
+{
+  "about": "Approved transformations when production runs Sprint 02 (001-084) and moves to Sprint 03. Sprint 03 migrations are additive for existing tables; no existing row may change.",
+  "changes": []
+}

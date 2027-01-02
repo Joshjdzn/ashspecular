@@ -39,6 +39,7 @@ import { actingAs } from "../context.js";
 import { randomUUID } from "node:crypto";
 import { renderError, renderLogin, renderMfaChallenge } from "./page.js";
 import { checkSecondFactor, legacyLoginEnabled, mfaState } from "../db/mfa.js";
+import { maintenance } from "../db/maintenance.js";
 import { createHmac, timingSafeEqual } from "node:crypto";
 import { applyNonce, newNonce, policy } from "./csp.js";
 import { RELEASES } from "./changelog.js";
@@ -315,6 +316,19 @@ export async function buildApp(opts: { everyRoute?: boolean; onRoute?: (method: 
   // Everything after this runs with the request's cookies to hand.
   app.addHook("onRequest", (request, _reply, done) => {
     requestCookies.run(request.cookies, done);
+  });
+
+  // The release write freeze (db/maintenance.ts): changes are refused plainly, never half-saved. Signing in and out still work.
+  const FREEZE_EXEMPT = new Set(["/login", "/login/mfa", "/logout"]);
+  app.addHook("onRequest", async (request, reply) => {
+    if (request.method !== "POST" || !hasDatabase) return;
+    const path = request.url.split("?")[0] ?? "";
+    if (FREEZE_EXEMPT.has(path)) return;
+    const m = await maintenance();
+    if (!m.on) return;
+    reply.header("Retry-After", "300");
+    if (wantsJson(request) || path.startsWith("/bridge/")) return reply.code(503).send({ ok: false, error: "maintenance" });
+    return reply.code(503).type("text/html").send(renderError(503, "The board is being updated. Nothing you just sent was saved — go back and send it again in a few minutes."));
   });
 
   app.decorateRequest("principal", null);
