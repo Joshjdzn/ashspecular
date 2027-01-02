@@ -19,6 +19,14 @@ export interface Release {
 
 export const RELEASES: Release[] = [
   {
+    id: "2027-01-16-hq4-phase-a",
+    title: "System health shows what's really running",
+    changes: [
+      { text: "Integrations now also shows the database (measured each time), backups and restore tests (from what actually ran) and the Ecosystem Bridge (off unless you turned it on).", href: "/integrations" },
+      { text: "Everything the Ecosystem Bridge can share now carries real, minimal data — monthly totals, counts, dates and public titles — instead of placeholders. It's still off until you connect Ash HQ or Entertainment OS.", href: "/settings/ecosystem" },
+    ],
+  },
+  {
     id: "2027-01-15-voice-intelligence",
     title: "Voice: talk through your day and Specular organises it",
     changes: [

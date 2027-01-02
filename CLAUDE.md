@@ -85,6 +85,34 @@ you change where things live.
 Git: fetch and merge (never rebase) before pushing; commit in logical steps
 with messages that say what changed and why.
 
+## The quality standard for every feature (standing, from the owner)
+
+Before calling any feature done, check it against each of these:
+- **Production:** how does it connect to the videos, deliverables and
+  schedule it touches? Reuse the authoritative record; never keep a second
+  copy of a date, a status or an amount.
+- **Financial integrity:** integer cents, auditable source records, void
+  rather than delete.
+- **Calendar:** does it show up where dates are shown?
+- **Access:** a route rule, server-side checks, channel scope; what the AI
+  may see follows the same rules.
+- **Automation:** can a job, a default or a bulk action remove a manual step?
+  Anything consequential still waits for approval.
+- **Search and voice:** can it be found from search, and created or updated
+  from a voice proposal?
+- **Mobile:** works at 390 px, touch-sized controls, no sideways scroll.
+- **Design:** existing tokens and components, purposeful motion,
+  reduced-motion support.
+- **Testing:** rules and database tests for the behaviour, not just the
+  happy path.
+- **Backups and release:** additive migrations with their
+  `release/expected.json` step; shipped through the release policy below.
+- **Honesty:** no placeholder data, no status that claims something works
+  without evidence, no invented figures. Say plainly what's unavailable and
+  why.
+
+HQ4_AUDIT.md tracks what's done and what's next.
+
 ## Voice capture (standing rule, from the owner)
 
 Across the whole board, a voice recording and its live transcription keep

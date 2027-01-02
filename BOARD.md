@@ -798,7 +798,10 @@ instead of erasing it.
 whether it worked, pause and resume, run now. Jobs no longer run twice when
 two copies of the board are up. **Integrations** (`/integrations`) shows each
 connection's real state from what it last did, and Claude's calls and tokens
-over the last 7 days (never the text sent).
+over the last 7 days (never the text sent). It also covers the board itself: the database
+(how fast it answered, and whether the schema matches the code), backups and
+restore tests (from what actually ran), and the Ecosystem Bridge (off unless
+you turned it on).
 
 **Ecosystem Bridge** (Settings → Ecosystem Bridge, owner only): the
 groundwork for Specular HQ to exchange a few agreed things with Ash HQ and
