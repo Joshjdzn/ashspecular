@@ -35,6 +35,7 @@ src/
   auth/totp.ts        RFC 6238 one-time codes and recovery codes (no library); db/mfa.ts holds the sign-in side
   auth/reauth.ts      sensitive-action re-authentication: REAUTH_MINUTES and the SENSITIVE route list (checked in server.ts)
   auth/classification.ts data classes (internal/confidential/restricted) and what may be shared with an AI provider
+  production/blockers.ts HQ 4.0 Phase B (pure): heldUpBy (what stands between a video and upload; untracked steps are unknown, never done or late), consolidate (one finding per video or empty upload, from planIssues/deliverableIssues/lifecycleIssues), turnaround (measured median and 80th percentile vs the plan's assumptions); db/blockers.ts reads turnaround samples and open deliverables within a channel scope; shown in Production Control's Gaps view and on each video's stages page
   production/policy.ts production policies: scoped, dated deliverable deadlines (resolvePolicy, editingDeadlines), DST checks
   automation/rules.ts automation rules (pure): triggers, who each may notify, evaluate(); db/rules.ts candidates and runs; job "automation-rules"
   team/rules.ts       team rules (pure): delivery metrics, hiring moves, goal progress; db/team.ts knowledge (versions, acks), goals, cases, hiring; routes/pages team.ts

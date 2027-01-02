@@ -12,6 +12,8 @@ import { esc } from "../html.js";
 import { channelColour, layout, pageHeader, type Shell } from "../page.js";
 import { BOARD_COLUMNS, MILESTONES, SCRIPT_REVIEW_STAGES, columnOf, type MilestoneView } from "../lifecycle.js";
 import type { ChannelHealth } from "../production.js";
+import { MIN_SAMPLES, SEVERITY_LABEL, TURNAROUND_WINDOW_DAYS, heldUpBy, heldUpLine, type Finding, type Severity, type TurnaroundRow } from "../../production/blockers.js";
+import { KIND_LABEL, type DeliverableKind } from "../../production/deliverables.js";
 
 export type ControlView = "timeline" | "kanban" | "coverage" | "bottlenecks";
 export interface ControlFilters { view: ControlView; channel: string; category: string; assignee: string; from: string; to: string; column: string; /** A channel-limited account: only these in the channel filter. */ only?: string[] | null }
@@ -21,7 +23,7 @@ const md = (d: string) => usDate(d).replace(/\/\d{4}$/, "");
 
 function filterBar(f: ControlFilters): string {
   const q = (v: ControlView) => { const { only: _only, ...rest } = f; return `/production/control?${new URLSearchParams({ ...rest, view: v }).toString()}`; };
-  return `<nav class="viewtabs" aria-label="Views">${(["timeline", "kanban", "coverage", "bottlenecks"] as ControlView[]).map((v) => `<a href="${esc(q(v))}"${f.view === v ? ' aria-current="page"' : ""}>${v[0]!.toUpperCase()}${v.slice(1)}</a>`).join("")}</nav>
+  return `<nav class="viewtabs" aria-label="Views">${(["timeline", "kanban", "coverage", "bottlenecks"] as ControlView[]).map((v) => `<a href="${esc(q(v))}"${f.view === v ? ' aria-current="page"' : ""}>${v === "bottlenecks" ? "Gaps" : `${v[0]!.toUpperCase()}${v.slice(1)}`}</a>`).join("")}</nav>
   <form class="filters" method="get" action="/production/control">
     <input type="hidden" name="view" value="${esc(f.view)}">
     <select name="category" aria-label="Category" data-autosubmit><option value="">All categories</option>${CATEGORIES.map((c) => `<option value="${c.id}"${c.id === f.category ? " selected" : ""}>${esc(c.label)}</option>`).join("")}</select>
@@ -78,31 +80,49 @@ function coverage(channels: ChannelHealth[]): string {
     <p><a class="clear secondary" href="/">Coverage timeline on the Dashboard →</a></p></section>`;
 }
 
-function bottlenecks(list: LifecycleRecord[]): string {
-  const today = dateIn(ORG_TZ);
-  const rows: Array<{ r: LifecycleRecord; what: string; tone: string }> = [];
-  for (const r of list) {
-    if (r.facts.uploaded) continue;
-    const blocked = r.views.filter((v) => v.state === "blocked");
-    for (const b of blocked) rows.push({ r, what: `${b.def.label}: blocked`, tone: "block" });
-    const waiting = r.views.filter((v) => (v.state === "active" || v.state === "pending") && v.provenance === "tracked" && v.dueAt && v.dueAt.getTime() < Date.now());
-    for (const w of waiting) rows.push({ r, what: `${w.def.label}: past its deadline`, tone: "late" });
-    const edit = r.views.find((v) => v.def.id === "edit_assigned")!;
-    const daysLeft = dayN(r.air!) - dayN(today);
-    if (edit.state !== "done" && daysLeft <= 6 && daysLeft >= -3) rows.push({ r, what: `No editor, ${daysLeft < 0 ? `${-daysLeft} day(s) past its day` : `${daysLeft} day(s) to air`}`, tone: daysLeft < 0 ? "late" : "warn" });
-    if (r.facts.noScript) rows.push({ r, what: "No script yet", tone: daysLeft <= 8 ? "late" : "warn" });
-  }
-  return `<section class="panel"><h2>Bottlenecks <span class="n">${rows.length}</span></h2>
-    ${rows.length ? `<ul class="inbox">${rows.map((x) => `<li class="${x.tone}"><div><div class="t"><a href="/production/video/${x.r.id}">${esc(x.r.title ?? x.r.code ?? "Untitled")}</a></div><div class="why">${esc(x.what)}</div><div class="meta">${esc(x.r.channel ?? "")} · airs ${esc(usDate(x.r.air!))}</div></div></li>`).join("")}</ul>` : `<div class="empty">No bottlenecks in this range.</div>`}</section>`;
+const TONE: Record<Severity, string> = { critical: "late", high: "block", medium: "warn", low: "" };
+const daysLabel = (n: number | null) => (n === null ? "—" : `${n} day${n === 1 ? "" : "s"}`);
+
+/** One finding per video or empty upload (production/blockers.ts), and measured turnaround beside the plan's assumptions. */
+function gaps(g: GapData | null): string {
+  if (!g) return `<section class="panel"><h2>Gaps</h2><div class="empty">The gap list needs the database.</div></section>`;
+  const counts = (["critical", "high", "medium", "low"] as Severity[]).map((s) => [s, g.findings.filter((x) => x.severity === s).length] as const).filter(([, n]) => n);
+  const list = g.findings.length ? `<ul class="inbox gaplist">${g.findings.map((x) => `<li class="${TONE[x.severity]}"><div>
+      <div class="t"><span class="sev ${x.severity}">${esc(SEVERITY_LABEL[x.severity])}</span> <a href="${esc(x.href)}">${esc(x.title)}</a></div>
+      ${x.issues.map((i) => `<div class="why">${esc(i.what)}</div>`).join("")}
+      <div class="meta">${esc(x.channel)}${x.day ? ` · goes up ${esc(usDate(x.day))}` : ""} · <b>Do:</b> ${esc(x.action)}</div></div></li>`).join("")}</ul>` : `<div class="empty">Nothing is holding production up in this range.</div>`;
+  const rows = g.turnaround.map((t) => `<tr><td>${esc(KIND_LABEL[t.kind as DeliverableKind] ?? t.kind)}</td><td>${t.stage === "work" ? "Doing the work" : "Waiting for review"}</td>
+      <td>${t.n ? `${esc(daysLabel(t.median))}<div class="sub">4 in 5 within ${esc(daysLabel(t.p80))}</div>` : "—"}</td><td>${t.n}</td>
+      <td>${t.assumed ? `${esc(daysLabel(t.assumed.days))}<div class="sub">${esc(t.assumed.from)}</div>` : `<span class="sub">The plan doesn't assume a time</span>`}</td>
+      <td>${t.use === "measured" ? `<span class="stage done">measured</span>` : t.use === "assumed" ? `<span class="stage unknown">assumed</span>` : `<span class="stage unknown">too few</span>`}</td></tr>`).join("");
+  return `<section class="panel"><h2>Gaps <span class="n">${g.findings.length}</span></h2>
+    <p class="hint">One line per video or empty upload, with every issue about it together and what to do first.${counts.length ? ` ${counts.map(([s, n]) => `${n} ${SEVERITY_LABEL[s].toLowerCase()}`).join(", ")}.` : ""}${g.planIncluded ? "" : " Empty uploads come from the studio-wide plan, which accounts limited to some channels don't see."} Steps the board never recorded for a video aren't counted as late.</p>
+    ${list}</section>
+    <section class="panel"><h2>How long work takes</h2>
+    <p class="hint">Measured from the deliverables of the last ${TURNAROUND_WINDOW_DAYS} days: from set up to first hand-in, and from hand-in to review. With fewer than ${MIN_SAMPLES} the measurement isn't used, and the plan's assumption stands.</p>
+    ${rows ? `<div class="tablewrap"><table class="tbl"><thead><tr><th>Kind</th><th>Stage</th><th>Typical (median)</th><th>Samples</th><th>The plan assumes</th><th>Use</th></tr></thead><tbody>${rows}</tbody></table></div>` : `<div class="empty">No deliverables have been handed in yet, so there's nothing to measure.</div>`}</section>`;
 }
 
-export function renderControl(shell: Shell, list: LifecycleRecord[], f: ControlFilters, channels: ChannelHealth[]): string {
+export interface GapData { findings: Finding[]; turnaround: TurnaroundRow[]; planIncluded: boolean }
+
+export function renderControl(shell: Shell, list: LifecycleRecord[], f: ControlFilters, channels: ChannelHealth[], gapData: GapData | null = null): string {
   const shown = f.column ? list.filter((r) => columnOf(r.views, r.facts) === f.column) : list;
-  const body = f.view === "kanban" ? kanban(shown) : f.view === "coverage" ? coverage(channels.filter((c) => (!f.channel || c.channel === f.channel) && (!f.category || CHANNELS.find((x) => x.name === c.channel)?.category === f.category))) : f.view === "bottlenecks" ? bottlenecks(shown) : timeline(shown, f);
+  const body = f.view === "kanban" ? kanban(shown) : f.view === "coverage" ? coverage(channels.filter((c) => (!f.channel || c.channel === f.channel) && (!f.category || CHANNELS.find((x) => x.name === c.channel)?.category === f.category))) : f.view === "bottlenecks" ? gaps(gapData) : timeline(shown, f);
   return layout("Production Control", shell, `${pageHeader("Production Control", `<a class="clear secondary" href="/production">How the plan works</a>`)}${filterBar(f)}${body}`);
 }
 
 const STATE_CLASS: Record<string, string> = { done: "done", active: "active", blocked: "blocked", "not-tracked": "unknown", pending: "", skipped: "unknown" };
+
+/** What stands between the video and publication (production/blockers.ts). */
+function heldUpPanel(views: MilestoneView[]): string {
+  const h = heldUpBy(views);
+  if (h.published) return "";
+  const names = (vs: MilestoneView[]) => vs.map((v) => esc(v.def.label)).join(", ");
+  return `<section class="panel heldup" aria-label="What's holding it up"><h2>What's holding it up</h2>
+    <p class="${h.blocked.length ? "bad" : ""}"><b>${esc(heldUpLine(h))}</b></p>
+    <dl class="kv">${h.now.length ? `<dt>Can be worked on now</dt><dd>${names(h.now)}</dd>` : ""}${h.blocked.length ? `<dt>Blocked</dt><dd>${names(h.blocked)}</dd>` : ""}
+      <dt>Still to do before it goes up</dt><dd>${h.remaining.length} step${h.remaining.length === 1 ? "" : "s"}${h.untracked.length ? `, ${h.untracked.length} never recorded for this video (shown as not tracked, not as late)` : ""}</dd></dl></section>`;
+}
 
 export function renderVideoStages(shell: Shell, r: LifecycleRecord, review: Map<string, { state: string; note: string }>, saved: string, extra = ""): string {
   const groups = [...new Set(MILESTONES.map((m) => m.group))];
@@ -114,6 +134,7 @@ export function renderVideoStages(shell: Shell, r: LifecycleRecord, review: Map<
   return layout("Stages", shell, `${pageHeader(r.title ?? r.code ?? "Video", `<a class="clear secondary" href="/r/${r.id}">Video page</a> <a class="clear secondary" href="/production/control">← Production</a>`)}
     ${saved ? `<p class="flash" role="status">${esc(saved)}</p>` : ""}
     <p class="hint">${esc(r.channel ?? "")}${r.air ? ` · airs ${esc(usDate(r.air))}` : ""}. <b>known</b> = already recorded by the board, <b>inferred</b> = implied by a later step, <b>not tracked</b> = never recorded for this video (never counted as late), <b>tracked</b> = set here. Stages can run in parallel: a thumbnail doesn't wait for the edit.</p>
+    ${heldUpPanel(r.views)}
     ${groups.map((g) => `<section class="panel"><h2>${esc(g[0]!.toUpperCase() + g.slice(1))}</h2><div class="tablewrap"><table class="tbl"><thead><tr><th>Milestone</th><th>State</th><th>Who / due</th><th>Change</th></tr></thead><tbody>${r.views.filter((v) => v.def.group === g).map(row).join("")}</tbody></table></div>
       ${g === "script" ? `<h3>Script review</h3><div class="stages">${SCRIPT_REVIEW_STAGES.map((s) => { const st = review.get(s.id)?.state ?? "pending"; return `<form method="post" action="/production/video/${r.id}/review" class="inline"><input type="hidden" name="stage" value="${s.id}"><select name="state" data-autosubmit aria-label="${esc(`${s.id}. ${s.label}`)}" class="stage ${st === "passed" ? "done" : st === "changes" ? "blocked" : st === "skipped" ? "unknown" : ""}">${["pending", "passed", "changes", "skipped"].map((x) => `<option value="${x}"${x === st ? " selected" : ""}>${esc(`${s.id}. ${s.label}`)}: ${x}</option>`).join("")}</select></form>`; }).join("")}</div>${(() => { const notes = SCRIPT_REVIEW_STAGES.filter((s) => review.get(s.id)?.note); return notes.length ? `<ul class="plain reviewnotes">${notes.map((s) => `<li><b>${esc(`${s.id}. ${s.label}`)}</b> (${esc(review.get(s.id)!.state)}): ${esc(review.get(s.id)!.note)}</li>`).join("")}</ul>` : ""; })()}<form method="post" action="/production/video/${r.id}/review" class="acctform reviewnote"><label>Stage <select name="stage">${SCRIPT_REVIEW_STAGES.map((s) => `<option value="${s.id}">${esc(`${s.id}. ${s.label}`)}</option>`).join("")}</select></label><label>Result <select name="state"><option value="changes">Changes needed</option><option value="passed">Passed</option><option value="pending">Pending</option><option value="skipped">Skipped</option></select></label><label>Note <input name="note" maxlength="500" placeholder="What to change" required></label><button class="btn small">Save note</button></form><p class="hint">The studio's review stages; skip any a video doesn't need.</p>` : ""}
     </section>`).join("")}${extra}`);

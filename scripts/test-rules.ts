@@ -4117,6 +4117,53 @@ section("Voice Intelligence — matching, certainty, risk, duplicates, permissio
   t("standing rule: only you stop a recording — no time limit, transcription restarts after pauses, the screen stays awake", [/MAX\s*=|now\(\)\s*>\s*MAX|setTimeout\(\s*finish/.test(rec), /sr\.onend = function \(\) \{\s*if \(state !== "recording"/.test(rec), rec.includes('navigator.wakeLock.request("screen")')], [false, true, true]);
 }
 
+section("HQ 4.0 Phase B — held up by, one finding per delay, measured turnaround");
+{
+  const b = await import("../src/production/blockers.js");
+  const { lifecycle } = await import("../src/web/lifecycle.js");
+  const base = { status: "open", voOwner: "owner", voState: null, hasScript: false, noScript: false, editor: null, uploaded: false, postedVideoId: null, verified: false, tracked: [] };
+  const labels = (vs: Array<{ def: { id: string } }>) => vs.map((v) => v.def.id);
+  const fresh = b.heldUpBy(lifecycle({ ...base, voOwner: "narrator", voState: "submitted", hasScript: true }));
+  t("a submitted VO: its review can be worked on now; the editor step was never recorded, so it's unknown, not late", [labels(fresh.now), labels(fresh.untracked).includes("edit_assigned"), labels(fresh.blocked), b.heldUpLine(fresh)], [["vo_review"], true, [], "Next: Voiceover review."]);
+  t("a published video holds nothing up", [b.heldUpBy(lifecycle({ ...base, status: "done", uploaded: true, hasScript: true })).published, b.heldUpLine(b.heldUpBy(lifecycle({ ...base, uploaded: true })))], [true, "Published."]);
+  const noScript = b.heldUpBy(lifecycle({ ...base, noScript: true }));
+  t("No script marks script approval blocked, and the line says so", [labels(noScript.blocked), b.heldUpLine(noScript)], [["script_approved"], "Held up by Script approved (blocked)."]);
+  const thumb = b.heldUpBy(lifecycle({ ...base, hasScript: true, tracked: [{ milestone: "thumb_approved", state: "pending", assignee: null, dueAt: null, doneAt: null }] }));
+  t("a step whose prerequisite was never recorded isn't offered as workable (unknown isn't done)", labels(thumb.now).includes("thumb_approved"), false);
+  t("revisions aren't on the way to publication unless asked for", labels(b.heldUpBy(lifecycle(base)).remaining).includes("edit_revisions"), false);
+
+  const issue = (over: Partial<import("../src/production/blockers.js").Issue>) => ({ key: "video:1", severity: "medium" as const, what: "x", action: "a", href: "/r/1", title: "VIDEO-001 · One", channel: "Specular Comics", day: "2027-01-20", ...over });
+  const merged = b.consolidate([issue({ what: "No script", action: "Get the script in" }), issue({ what: "Thumbnail overdue 3 days", severity: "critical", action: "Chase Tina", href: "/production/deliverables/9" }), issue({ what: "No script" }), issue({ key: "slot:Specular Comics|2027-01-25", what: "Nothing assigned", severity: "low", title: "Empty upload", day: "2027-01-25" }), issue({ key: "video:2", what: "Needs an editor", severity: "critical", day: "2027-01-10" })]);
+  t("one finding per video or upload: issues merged, duplicates dropped, the worst sets severity and the action", [merged.length, merged.find((f) => f.key === "video:1")!.issues.map((i) => i.what), merged.find((f) => f.key === "video:1")!.severity, merged.find((f) => f.key === "video:1")!.action, merged.find((f) => f.key === "video:1")!.href], [3, ["Thumbnail overdue 3 days", "No script"], "critical", "Chase Tina", "/production/deliverables/9"]);
+  t("…most severe first, then the sooner day", merged.map((f) => f.key), ["video:2", "video:1", "slot:Specular Comics|2027-01-25"]);
+  t("deadline severity: past is critical, two days high, a week medium, later low", [b.severityFor(-1), b.severityFor(0), b.severityFor(2), b.severityFor(5), b.severityFor(8)], ["critical", "high", "high", "medium", "low"]);
+
+  const today = "2027-01-15";
+  const d = (over: Record<string, unknown>) => ({ id: 1, recordId: 7, channel: "Specular Comics", kind: "thumbnail", kindLabel: "Thumbnail", title: "VIDEO-007 · Seven", person: "Tina", state: "open", dueDay: null, waitingSince: null, airDate: "2027-01-20", ...over });
+  const di = b.deliverableIssues([d({ dueDay: "2027-01-12" }), d({ id: 2, dueDay: "2027-01-14", person: null }), d({ id: 3, person: null, dueDay: "2027-01-16" }), d({ id: 4, person: null, dueDay: "2027-02-20" }), d({ id: 5, state: "submitted", waitingSince: "2027-01-10" }), d({ id: 6, state: "submitted", waitingSince: "2027-01-14" }), d({ id: 8, recordId: null, state: "approved", dueDay: "2027-01-01" })], today);
+  t("deliverables: overdue 3 days is critical and names who to chase; overdue with nobody says assign; unassigned soon is flagged, far off isn't", [di[0]!.severity, di[0]!.what, di[0]!.action, di[1]!.what, di[1]!.action, di.filter((i) => i.what.includes("nobody on it")).length], ["critical", "Thumbnail overdue 3 days (Tina)", "Chase Tina or move the deadline", "Thumbnail overdue 1 day (nobody on it)", "Assign someone", 2]);
+  t("…waiting five days for review is high, one day isn't listed, approved work never is; a video's deliverables share its key", [di.filter((i) => i.what.includes("waiting")).map((i) => `${i.severity}:${i.what}`), di.every((i) => i.key === "video:7")], [["high:Thumbnail waiting 5 days for review"], true]);
+
+  const lc = (over: Record<string, unknown>, facts: Record<string, unknown> = {}) => ({ id: 3, title: "VIDEO-003 · Three", channel: "Specular Comics", air: "2027-01-18", noScript: false, views: lifecycle({ ...base, hasScript: true, ...facts }), ...over });
+  const dayOf = (x: Date) => x.toISOString().slice(0, 10);
+  const li = b.lifecycleIssues([lc({}), lc({ id: 4, noScript: true, views: lifecycle({ ...base, noScript: true }) }), lc({ id: 5, air: "2027-03-01", views: lifecycle({ ...base, hasScript: true, tracked: [{ milestone: "thumb_assigned", state: "active", assignee: "Tina", dueAt: new Date("2027-01-10T12:00:00Z"), doneAt: null }] }) }), lc({ id: 6, air: "2027-03-01" })], today, dayOf, new Set(["video:4"]));
+  t("lifecycle: no editor three days out is high; a tracked step past its date is listed; an untracked one never is", [li.filter((i) => i.key === "video:3").map((i) => `${i.severity}:${i.what}`), li.filter((i) => i.key === "video:5").map((i) => i.what), li.some((i) => i.key === "video:6")], [["high:No editor, 3 days to its upload"], ["Thumbnail assigned was due 1/10/2027"], false]);
+  t("…a video the plan already reported gets its blocked steps, not the plan's issues again", li.filter((i) => i.key === "video:4").map((i) => i.what), ["Script approved is blocked"]);
+
+  const pi = b.planIssues({ channels: [{ channel: "Specular Comics", slots: [{ channel: "Specular Comics", date: "2027-01-22", code: "VIDEO-010", health: "overdue", recommended: "2027-01-05", latest: "2027-01-08", needsNarrator: true }, { channel: "Specular Comics", date: "2027-03-22", health: "ok", recommended: "2027-03-01", latest: "2027-03-05", needsNarrator: false }] }], queue: [{ kind: "edit", id: 9, channel: "Specular Comics", title: "Nine", health: "now", by: "2027-01-16", voIn: false }, { kind: "risk", id: 10, channel: "Specular Comics", title: "Ten", code: null, airDate: "2027-01-19", health: "soon", issues: ["No script"] }] });
+  t("plan: a healthy upload isn't a gap; an overdue one is critical and links to assigning it; an edit waiting on its VO isn't listed yet", [pi.filter((i) => i.key.startsWith("slot:")).length, pi[0]!.severity, pi[0]!.href, pi[0]!.what, pi.some((i) => i.key === "video:9"), pi.find((i) => i.key === "video:10")!.severity], [2, "critical", "/assign?channel=Specular%20Comics&date=2027-01-22", "Nothing assigned; it needed assigning by 1/8/2027", false, "medium"]);
+
+  const samples = [1, 2, 3, 4].map((days) => ({ kind: "thumbnail", stage: "work" as const, days }));
+  const rows = b.turnaround([...samples, { kind: "script", stage: "work", days: -2 }, ...[1, 2, 3, 4, 10].map((days) => ({ kind: "voiceover", stage: "work" as const, days })), { kind: "voiceover", stage: "review", days: 0.5 }], { voiceover: { days: 3, from: "x" }, first_cut: { days: 6, from: "y" } }, ["script", "voiceover", "first_cut", "thumbnail"]);
+  const row = (k: string, s: string) => rows.find((r) => r.kind === k && r.stage === s);
+  t("turnaround: five samples are measured (median, 80th percentile); four aren't used; no samples keeps the assumption", [row("voiceover", "work")!.use, row("voiceover", "work")!.median, row("voiceover", "work")!.p80, row("thumbnail", "work")!.use, row("thumbnail", "work")!.median, row("first_cut", "work")!.use, row("first_cut", "work")!.n], ["measured", 3, 5.2, "none", 2.5, "assumed", 0]);
+  t("…negative times (handed in before set up) are dropped; a kind with nothing measured and nothing assumed isn't shown; review has no assumption", [row("script", "work"), row("voiceover", "review")!.assumed, row("voiceover", "review")!.use], [undefined, null, "none"]);
+  const { renderVideoStages } = await import("../src/web/pages/productioncontrol.js");
+  const shellStub = { active: "control", counts: {}, nav: { reviews: 0, queue: 0, recurring: 0, calendar: 0 }, lastIntake: null } as never;
+  const page = renderVideoStages(shellStub, { id: 3, channel: "Specular Comics", category: "stories", title: "<b>Three</b>", code: null, air: "2027-01-18", facts: { ...base, noScript: true } as never, views: lifecycle({ ...base, noScript: true }) } as never, new Map(), "");
+  t("the video's stages page says what holds it up, escaped", [page.includes("What's holding it up"), page.includes("Held up by Script approved (blocked)."), page.includes("<b>Three</b>")], [true, true, false]);
+}
+
 console.log(
   `\n${pass} passed, ${fail} failed\n`,
 );

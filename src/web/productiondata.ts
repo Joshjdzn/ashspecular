@@ -47,6 +47,12 @@ export interface ProductionView {
   editors: string[];
 }
 
+/** A turnaround that isn't set is assumed to be the longest any working narrator has (else the fallback): never shorter than what's known. */
+export function assumedTurnaround(narrators: Array<{ stage: string; turnaroundDays: number | null }>): number {
+  const known = narrators.filter((n) => n.stage !== "inactive" && n.turnaroundDays !== null).map((n) => n.turnaroundDays!);
+  return known.length ? Math.max(TURNAROUND_BOUNDS.fallback, ...known) : TURNAROUND_BOUNDS.fallback;
+}
+
 const STARTED_STATES = new Set(["recording", "submitted", "revisions", "approved"]);
 
 export async function productionView(now: Date = new Date()): Promise<ProductionView | null> {
@@ -66,9 +72,7 @@ export async function productionView(now: Date = new Date()): Promise<Production
     claimedUploads().catch((err) => (console.error("[production] reading matched uploads failed:", err), new Set<string>())),
   ]);
   const byId = new Map(narrators.map((n) => [n.id, n]));
-  // A turnaround that isn't set is assumed to be the longest any working narrator has (else the fallback): never shorter than what's known.
-  const known = narrators.filter((n) => n.stage !== "inactive" && n.turnaroundDays !== null).map((n) => n.turnaroundDays!);
-  const assumed = known.length ? Math.max(TURNAROUND_BOUNDS.fallback, ...known) : TURNAROUND_BOUNDS.fallback;
+  const assumed = assumedTurnaround(narrators);
   const narrationOf = (channel: string) => {
     const n = narration.get(channel);
     const primary = n?.primaryId ? byId.get(n.primaryId) ?? null : null;
