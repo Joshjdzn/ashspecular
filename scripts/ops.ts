@@ -30,50 +30,17 @@
  */
 import "../src/preflight.js";
 import { spawn } from "node:child_process";
-import { createCipheriv, createDecipheriv, createHash, randomBytes } from "node:crypto";
-import { createReadStream, createWriteStream, existsSync } from "node:fs";
-import { mkdir, readdir, readFile, rename, stat, unlink, writeFile } from "node:fs/promises";
+import { createHash } from "node:crypto";
+import { readFile, writeFile } from "node:fs/promises";
 import { basename, dirname, join, resolve } from "node:path";
-import { pipeline } from "node:stream/promises";
-import { Transform } from "node:stream";
 import { fileURLToPath } from "node:url";
-import pg from "pg";
 import { createRequire } from "node:module";
 import { compareInventories, takeInventory, type ExpectedChange, type Inventory } from "../src/ops/inventory.js";
 import { expectedProblems, historySha, manifestProblems, sealManifest, type PreservationManifest } from "../src/ops/manifest.js";
 import { TRANSFORMS, type TransformName } from "../src/ops/inventory.js";
+import { appCommit, appliedHistory, backup, canUnseal, client, evidenceProblems, operator, outsideRepo, prune, readMeta, record, rehearse, restore, verify } from "../src/ops/backup.js";
+export { backup, decryptFile, encryptFile, encryptionKey, keyId, prune, rehearse, restore, safeTarget, splitUrl, verify, type BackupMeta } from "../src/ops/backup.js";
 const require = createRequire(import.meta.url);
-import { unseal } from "../src/db/keys.js";
-import { sslOptions } from "../src/db/pool.js";
-
-const REPO = resolve(dirname(fileURLToPath(import.meta.url)), "..");
-const MAGIC = Buffer.from("SPBK1\n");
-
-export interface BackupMeta {
-  /** 2 (Sprint 03): bound to its source database, its migration history and its inventory's checksum. */
-  format: "specular-backup/1" | "specular-backup/2";
-  sourceIdentity?: string;
-  sourceRole?: string | null;
-  inventorySha256?: string;
-  migrationHistory?: Array<{ name: string; checksum: string | null }>;
-  historySha256?: string;
-  file: string;
-  createdAt: string;
-  database: string;
-  serverVersion: string;
-  schemaLast: string | null;
-  migrations: number;
-  appCommit: string | null;
-  sha256: string;
-  bytes: number;
-  encrypted: boolean;
-  keyId: string | null;
-  label: string;
-  pinned: boolean;
-  inventoryFile: string;
-  tables: number;
-  rows: number;
-}
 
 // ── helpers ────────────────────────────────────────────────────────────────
 
@@ -82,127 +49,6 @@ function arg(name: string): string | undefined {
   return i > 0 ? process.argv[i + 1] : undefined;
 }
 const flag = (name: string) => process.argv.includes(`--${name}`);
-
-/** The URL without its password, and the password for PGPASSWORD (never on a command line). */
-export function splitUrl(url: string): { url: string; password: string } {
-  const u = new URL(url);
-  const password = decodeURIComponent(u.password);
-  u.password = "";
-  return { url: u.toString(), password };
-}
-
-function client(url: string): pg.Client {
-  return new pg.Client({ connectionString: url, ssl: sslOptions(url) });
-}
-
-function run(cmd: string, args: string[], password: string, stdout?: NodeJS.WritableStream): Promise<void> {
-  return new Promise((ok, fail) => {
-    const p = spawn(cmd, args, { env: { ...process.env, PGPASSWORD: password }, stdio: ["ignore", stdout ? "pipe" : "inherit", "pipe"] });
-    let err = "";
-    p.stderr?.on("data", (d) => (err += String(d)));
-    if (stdout && p.stdout) p.stdout.pipe(stdout);
-    p.on("error", fail);
-    p.on("close", (code) => (code === 0 ? ok() : fail(new Error(`${basename(cmd)} exited ${code}: ${err.trim().slice(0, 800)}`))));
-  });
-}
-
-export function encryptionKey(env: NodeJS.ProcessEnv = process.env): Buffer | null {
-  const raw = env.BACKUP_ENCRYPTION_KEY?.trim();
-  if (!raw) return null;
-  const key = /^[0-9a-f]{64}$/i.test(raw) ? Buffer.from(raw, "hex") : Buffer.from(raw, "base64");
-  if (key.length !== 32) throw new Error("BACKUP_ENCRYPTION_KEY must be 32 bytes (64 hex characters or base64).");
-  return key;
-}
-export const keyId = (key: Buffer) => createHash("sha256").update(key).digest("hex").slice(0, 12);
-
-async function sha256File(path: string): Promise<string> {
-  const h = createHash("sha256");
-  await pipeline(createReadStream(path), new Transform({ transform(chunk, _e, cb) { h.update(chunk); cb(null); } }));
-  return h.digest("hex");
-}
-
-/** MAGIC + iv(12) + ciphertext + tag(16). */
-export async function encryptFile(src: string, dest: string, key: Buffer): Promise<void> {
-  const iv = randomBytes(12);
-  const c = createCipheriv("aes-256-gcm", key, iv);
-  const out = createWriteStream(dest);
-  out.write(Buffer.concat([MAGIC, iv]));
-  await pipeline(createReadStream(src), c, out, { end: false });
-  await new Promise<void>((ok, fail) => out.end(c.getAuthTag(), (e?: Error | null) => (e ? fail(e) : ok())));
-}
-
-export async function decryptFile(src: string, dest: string, key: Buffer): Promise<void> {
-  const { size } = await stat(src);
-  const head = Buffer.alloc(MAGIC.length + 12);
-  const fh = await import("node:fs/promises").then((m) => m.open(src, "r"));
-  await fh.read(head, 0, head.length, 0);
-  const tag = Buffer.alloc(16);
-  await fh.read(tag, 0, 16, size - 16);
-  await fh.close();
-  if (!head.subarray(0, MAGIC.length).equals(MAGIC)) throw new Error("not an encrypted Specular backup");
-  const d = createDecipheriv("aes-256-gcm", key, head.subarray(MAGIC.length));
-  d.setAuthTag(tag);
-  await pipeline(createReadStream(src, { start: head.length, end: size - 17 }), d, createWriteStream(dest));
-}
-
-function appCommit(): string | null {
-  const env = process.env.RAILWAY_GIT_COMMIT_SHA?.trim() || process.env.GIT_COMMIT?.trim();
-  if (env) return env;
-  try {
-    // From a checkout: the commit this code is at (the release must migrate with the code that was rehearsed).
-    return require("node:child_process").execSync("git rev-parse HEAD", { stdio: ["ignore", "pipe", "ignore"] }).toString().trim() || null;
-  } catch {
-    return null;
-  }
-}
-
-async function record(url: string, row: Record<string, unknown>): Promise<void> {
-  const c = client(url);
-  try {
-    await c.connect();
-    const exists = await c.query("SELECT to_regclass('public.backup_runs') AS t");
-    if (!exists.rows[0]?.t) return void console.warn("[ops] backup_runs doesn't exist yet (migration 065): not recorded in the database.");
-    const cols = Object.keys(row);
-    await c.query(`INSERT INTO backup_runs (${cols.join(", ")}) VALUES (${cols.map((_, i) => `$${i + 1}`).join(", ")})`, cols.map((k) => (k === "detail" ? JSON.stringify(row[k]) : row[k])));
-  } catch (err) {
-    console.error("[ops] couldn't record the run:", err instanceof Error ? err.message : err);
-  } finally {
-    await c.end().catch(() => undefined);
-  }
-}
-
-const operator = () => process.env.OPERATOR?.trim() || process.env.USER || "operator";
-
-function outsideRepo(dir: string): void {
-  const abs = resolve(dir);
-  if (abs === REPO || abs.startsWith(`${REPO}/`)) throw new Error(`--dir ${abs} is inside the repository. Backups must never be stored with the code.`);
-}
-
-const canUnseal = (sealed: string) => unseal(sealed) !== null;
-
-/** The applied migrations (names and checksums, in order) of a database. Works on old histories without a checksum column. */
-async function appliedHistory(c: pg.ClientBase): Promise<Array<{ name: string; checksum: string | null }>> {
-  if (!(await c.query("SELECT to_regclass('public.schema_migrations') AS t")).rows[0]?.t) return [];
-  const { rows } = await c.query("SELECT name, to_jsonb(s)->>'checksum' AS checksum FROM schema_migrations s ORDER BY name");
-  return rows.map((r) => ({ name: String(r.name), checksum: r.checksum ?? null }));
-}
-
-async function roleOf(c: pg.ClientBase): Promise<string | null> {
-  if (!(await c.query("SELECT to_regclass('public.db_identity') AS t")).rows[0]?.t) return null;
-  return (await c.query("SELECT role FROM db_identity LIMIT 1")).rows[0]?.role ?? null;
-}
-
-/** The backup's files are the ones the metadata describes (dump and inventory checksums), checked before anything is restored or migrated. */
-async function evidenceProblems(meta: BackupMeta, dir: string): Promise<string[]> {
-  const out: string[] = [];
-  if (meta.format !== "specular-backup/2") out.push("this backup was made before Sprint 03 (format 1): it isn't bound to its source database. Take a new backup.");
-  if (!existsSync(join(dir, meta.file))) out.push(`the dump ${meta.file} is missing`);
-  else if ((await sha256File(join(dir, meta.file))) !== meta.sha256) out.push("the dump's checksum doesn't match its metadata (changed or corrupted)");
-  if (!existsSync(join(dir, meta.inventoryFile))) out.push(`the inventory ${meta.inventoryFile} is missing`);
-  else if (meta.inventorySha256 && createHash("sha256").update(await readFile(join(dir, meta.inventoryFile))).digest("hex") !== meta.inventorySha256) out.push("the inventory was modified after the backup (its checksum doesn't match)");
-  if (!meta.inventorySha256 || !meta.sourceIdentity || !meta.historySha256) out.push("the backup's metadata doesn't record its source identity, history and inventory checksum");
-  return out;
-}
 
 /** The working tree must be exactly the commit being released (nothing uncommitted). */
 function treeProblems(): string[] {
@@ -228,135 +74,6 @@ async function loadExpected(path: string | undefined): Promise<{ expect: { chang
 }
 
 // ── commands ───────────────────────────────────────────────────────────────
-
-export async function backup(url: string, dir: string, label: string, pin: boolean): Promise<BackupMeta> {
-  outsideRepo(dir);
-  await mkdir(dir, { recursive: true, mode: 0o700 });
-  const stamp = new Date().toISOString().replace(/[:.]/g, "-");
-  const c = client(url);
-  await c.connect();
-  let meta: BackupMeta;
-  try {
-    await c.query("BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY");
-    const snap = await c.query("SELECT pg_export_snapshot() AS s");
-    const inventory = await takeInventory(c, { canUnseal });
-    const { databaseIdentity } = await import("../src/db/release.js");
-    const sourceIdentity = await databaseIdentity(c);
-    const sourceRole = await roleOf(c);
-    const history = await appliedHistory(c);
-    const base = `${inventory.database}-${stamp}${label ? `-${label.replace(/[^a-z0-9-]/gi, "")}` : ""}`;
-    const plain = join(dir, `${base}.dump`);
-    const { url: bare, password } = splitUrl(url);
-    await run(process.env.PG_DUMP || "pg_dump", ["--format=custom", "--no-owner", "--no-privileges", `--snapshot=${snap.rows[0].s}`, `--file=${plain}`, `--dbname=${bare}`], password);
-    await c.query("COMMIT");
-    const key = encryptionKey();
-    let file = plain;
-    if (key) {
-      file = `${plain}.enc`;
-      await encryptFile(plain, file, key);
-      await unlink(plain);
-    }
-    const invFile = join(dir, `${base}.inventory.json`);
-    const invText = JSON.stringify(inventory);
-    await writeFile(invFile, invText, { mode: 0o600 });
-    const st = await stat(file);
-    meta = {
-      format: "specular-backup/2", sourceIdentity, sourceRole, inventorySha256: createHash("sha256").update(invText).digest("hex"), migrationHistory: history, historySha256: historySha(history), file: basename(file), createdAt: inventory.takenAt, database: inventory.database, serverVersion: inventory.serverVersion,
-      schemaLast: inventory.migrations.last, migrations: inventory.migrations.count, appCommit: appCommit(), sha256: await sha256File(file), bytes: st.size,
-      encrypted: Boolean(key), keyId: key ? keyId(key) : null, label, pinned: pin, inventoryFile: basename(invFile),
-      tables: Object.keys(inventory.tables).length, rows: Object.values(inventory.tables).reduce((n, t) => n + t.rows, 0),
-    };
-    await writeFile(join(dir, `${base}.meta.json`), JSON.stringify(meta, null, 2), { mode: 0o600 });
-    if (pin) await writeFile(join(dir, `${base}.pin`), `${label || "pinned"}\n`, { mode: 0o600 });
-  } catch (err) {
-    await c.query("ROLLBACK").catch(() => undefined);
-    await c.end().catch(() => undefined);
-    await record(url, { kind: "backup", ok: false, label, operator: operator(), finished_at: new Date(), detail: { error: String(err instanceof Error ? err.message : err).slice(0, 500) } });
-    throw err;
-  }
-  await c.end();
-  await record(url, { kind: "backup", ok: true, label, file_name: meta.file, sha256: meta.sha256, bytes: meta.bytes, encrypted: meta.encrypted, key_id: meta.keyId, schema_last: meta.schemaLast, migrations: meta.migrations, app_commit: meta.appCommit, operator: operator(), finished_at: new Date(), detail: { tables: meta.tables, rows: meta.rows, pinned: pin } });
-  return meta;
-}
-
-async function readMeta(path: string): Promise<{ meta: BackupMeta; dir: string }> {
-  const meta = JSON.parse(await readFile(path, "utf8")) as BackupMeta;
-  if (meta.format !== "specular-backup/1" && meta.format !== "specular-backup/2") throw new Error(`${path} isn't a Specular backup's metadata`);
-  return { meta, dir: dirname(resolve(path)) };
-}
-
-/** The plain dump to read: the file itself, or a decrypted temporary copy (removed afterwards). */
-async function plainDump(meta: BackupMeta, dir: string): Promise<{ path: string; cleanup: () => Promise<void> }> {
-  const file = join(dir, meta.file);
-  if (!meta.encrypted) return { path: file, cleanup: async () => undefined };
-  const key = encryptionKey();
-  if (!key) throw new Error("This backup is encrypted: set BACKUP_ENCRYPTION_KEY.");
-  if (keyId(key) !== meta.keyId) throw new Error(`BACKUP_ENCRYPTION_KEY is not the key this backup was made with (${meta.keyId}).`);
-  const tmp = join(dir, `.${meta.file}.${process.pid}.tmp`);
-  await decryptFile(file, tmp, key);
-  return { path: tmp, cleanup: () => unlink(tmp).catch(() => undefined) };
-}
-
-export async function verify(metaPath: string): Promise<{ ok: boolean; lines: string[] }> {
-  const { meta, dir } = await readMeta(metaPath);
-  const lines: string[] = [];
-  const sum = await sha256File(join(dir, meta.file));
-  if (sum !== meta.sha256) return { ok: false, lines: [`checksum MISMATCH: ${sum} (expected ${meta.sha256})`] };
-  lines.push("checksum matches");
-  const { path, cleanup } = await plainDump(meta, dir);
-  try {
-    let entries = 0;
-    const sink = new Transform({ transform(chunk, _e, cb) { entries += String(chunk).split("\n").filter((l) => l.includes("TABLE DATA")).length; cb(); } });
-    await run(process.env.PG_RESTORE || "pg_restore", ["--list", path], "", sink);
-    lines.push(`archive reads back: ${entries} table data entries`);
-  } finally {
-    await cleanup();
-  }
-  lines.push("CHECKED, not verified: only a rehearsal (restore + compare) verifies a backup.");
-  return { ok: true, lines };
-}
-
-/** Refuse anything but a new or empty database that isn't this process's own. */
-export async function safeTarget(target: string, source = process.env.DATABASE_URL ?? ""): Promise<string | null> {
-  const norm = (u: string) => {
-    try {
-      const x = new URL(u);
-      return `${x.hostname}:${x.port || 5432}/${x.pathname.replace(/^\//, "")}`;
-    } catch {
-      return u;
-    }
-  };
-  if (!target) return "--target is required: the URL of a NEW, empty database.";
-  if (source && norm(target) === norm(source)) return "The target is this process's own DATABASE_URL. A restore never goes over the source or production.";
-  const c = client(target);
-  try {
-    await c.connect();
-  } catch (err) {
-    return `Can't connect to the target (create the empty database first): ${err instanceof Error ? err.message : err}`;
-  }
-  try {
-    const { rows } = await c.query("SELECT count(*)::int AS n FROM information_schema.tables WHERE table_schema = 'public'");
-    if (rows[0].n > 0) return `The target already has ${rows[0].n} table(s). Restore only into an empty database.`;
-    return null;
-  } finally {
-    await c.end().catch(() => undefined);
-  }
-}
-
-export async function restore(metaPath: string, target: string): Promise<void> {
-  const why = await safeTarget(target);
-  if (why) throw new Error(why);
-  const { meta, dir } = await readMeta(metaPath);
-  const sum = await sha256File(join(dir, meta.file));
-  if (sum !== meta.sha256) throw new Error("checksum mismatch: not restoring a damaged backup");
-  const { path, cleanup } = await plainDump(meta, dir);
-  try {
-    const { url, password } = splitUrl(target);
-    await run(process.env.PG_RESTORE || "pg_restore", ["--no-owner", "--no-privileges", "--exit-on-error", `--dbname=${url}`, path], password);
-  } finally {
-    await cleanup();
-  }
-}
 
 /** The live database's identity and pending migrations (names + checksums), read with the app's own migration files. */
 async function liveState(): Promise<{ identity: string; pending: Array<{ name: string; checksum: string }>; historySha256: string; drift: string | null }> {
@@ -497,47 +214,6 @@ async function release(manifestPath: string, expectPath: string | undefined): Pr
   }
 }
 
-export async function rehearse(metaPath: string, target: string): Promise<{ ok: boolean; problems: string[]; notes: string[] }> {
-  const { meta, dir } = await readMeta(metaPath);
-  const started = new Date();
-  let result: { ok: boolean; problems: string[]; notes: string[] };
-  try {
-    await restore(metaPath, target);
-    const before = JSON.parse(await readFile(join(dir, meta.inventoryFile), "utf8")) as Inventory;
-    const c = client(target);
-    await c.connect();
-    const after = await takeInventory(c, { canUnseal, columnsFrom: before });
-    await c.end();
-    result = compareInventories(before, after, {}, { mode: "exact" });
-  } catch (err) {
-    result = { ok: false, problems: [String(err instanceof Error ? err.message : err)], notes: [] };
-  }
-  if (process.env.DATABASE_URL) {
-    await record(process.env.DATABASE_URL, { kind: "rehearsal", ok: result.ok, label: meta.label, file_name: meta.file, sha256: meta.sha256, schema_last: meta.schemaLast, migrations: meta.migrations, operator: operator(), started_at: started, finished_at: new Date(), detail: { problems: result.problems.slice(0, 20), notes: result.notes.length } });
-  }
-  return result;
-}
-
-export async function prune(dir: string, keepDays: number, keepMin: number): Promise<string[]> {
-  outsideRepo(dir);
-  const metas: Array<{ meta: BackupMeta; path: string; pinned: boolean }> = [];
-  for (const f of (await readdir(dir)).filter((x) => x.endsWith(".meta.json"))) {
-    const m = JSON.parse(await readFile(join(dir, f), "utf8")) as BackupMeta;
-    metas.push({ meta: m, path: join(dir, f), pinned: m.pinned || existsSync(join(dir, f.replace(/\.meta\.json$/, ".pin"))) });
-  }
-  metas.sort((a, b) => b.meta.createdAt.localeCompare(a.meta.createdAt));
-  const cutoff = Date.now() - keepDays * 86_400_000;
-  const removed: string[] = [];
-  for (const [i, m] of metas.entries()) {
-    if (i < keepMin || m.pinned || Date.parse(m.meta.createdAt) >= cutoff) continue;
-    // Moved aside, not deleted: the operator empties .pruned/ once sure.
-    await mkdir(join(dir, ".pruned"), { recursive: true });
-    for (const f of [m.meta.file, m.meta.inventoryFile, basename(m.path)]) if (existsSync(join(dir, f))) await rename(join(dir, f), join(dir, ".pruned", f));
-    removed.push(m.meta.file);
-  }
-  return removed;
-}
-
 async function status(url: string): Promise<void> {
   const c = client(url);
   await c.connect();
@@ -632,7 +308,29 @@ async function main(): Promise<number> {
       return m.rehearsal.restoredVerified && m.rehearsal.migratedPreserved ? 0 : 1;
     }
     case "release": {
-      return release(arg("manifest") ?? "", arg("expect"));
+      // The data-protection lock: no scheduled backup, restore test or guarded migration runs alongside a release.
+      const { withProtectionLock } = await import("../src/ops/protection.js");
+      return withProtectionLock(() => release(arg("manifest") ?? "", arg("expect")), { waitMs: 10 * 60_000 });
+    }
+    case "since": {
+      // What was recorded after a backup (keys only): the records to bring across after a recovery.
+      const { since } = await import("../src/ops/protection.js");
+      const rows = await since(pos ?? "", url);
+      if (!rows.length) console.log("Nothing changed since this backup.");
+      for (const r of rows) console.log(`${r.table}: ${r.rowsBefore} → ${r.rowsNow} rows; +${r.added} added, ${r.changed.length} changed${r.changed.length ? ` (${r.changed.slice(0, 10).join(", ")}${r.changed.length > 10 ? "…" : ""})` : ""}, ${r.removed.length} removed${r.removed.length ? ` (${r.removed.slice(0, 10).join(", ")}${r.removed.length > 10 ? "…" : ""})` : ""}`);
+      return 0;
+    }
+    case "protect": {
+      // The board's automatic protection, by hand: backup (checked, catalogued, copied off-site), restore-test, retention, status.
+      const p = await import("../src/ops/protection.js");
+      if (pos === "backup") console.log(await p.scheduledBackup({ actor: `ops by ${operator()}`, tier: "manual" }));
+      else if (pos === "restore-test") { const r = await p.withProtectionLock(() => p.restoreTest({ actor: `ops by ${operator()}` })); console.log(r.message); return r.ok ? 0 : 1; }
+      else if (pos === "retention") console.log(await p.withProtectionLock(() => p.applyRetention(`ops by ${operator()}`)));
+      else {
+        const s = await p.protectionStatus();
+        console.log(JSON.stringify({ active: s.active, lastBackup: s.lastBackup, nextBackup: s.nextBackup, lastRestoreTest: s.lastRestoreTest, external: { configured: s.external.configured, last: s.external.last, lastError: s.external.lastError }, local: { where: s.local.where, persistent: s.local.persistent, count: s.local.count, bytes: s.local.bytes }, alerts: p.protectionAlerts(s).map((a) => a.title) }, null, 2));
+      }
+      return 0;
     }
     case "freeze": {
       // The release write freeze (db/maintenance.ts): on before the backup, off once the release is checked.
@@ -667,7 +365,7 @@ async function main(): Promise<number> {
       await status(url);
       return 0;
     default:
-      console.log("npm run ops -- backup | verify | rehearse | restore | inventory | check | prune | status   (see scripts/ops.ts)");
+      console.log("npm run ops -- backup | verify | rehearse | restore | inventory | check | prune | status | since | protect [backup|restore-test|retention]   (see scripts/ops.ts)");
       return cmd ? 1 : 0;
   }
 }
