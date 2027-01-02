@@ -4112,6 +4112,9 @@ section("Voice Intelligence — matching, certainty, risk, duplicates, permissio
   t("…and never for a channel they can't see; a decided proposal can't be approved again", [/channel/.test(ap.approvalRefusal(anime, { kind: "task", channel: "Specular Comics", status: "proposed" }) ?? ""), /already/.test(ap.approvalRefusal(pm, { kind: "task", channel: null, status: "approved" }) ?? "")], [true, true]);
   t("voice is for managers and the owner: no contractor role has it; /voice needs it", [perms.ROLES.filter((x) => x.contractor && x.permissions.includes("voice.use")).length, perms.permissionFor("GET", "/voice"), perms.permissionFor("POST", "/voice/p/3/approve"), perms.ROLES.find((x) => x.id === "production_manager")!.permissions.includes("voice.use")], [0, "voice.use", "voice.use", true]);
   t("every proposal kind has an approval rule", va.KINDS.every((k) => k.id in ap.APPROVAL_PERMISSION), true);
+  const { renderRecorder } = await import("../src/web/pages/voice.js");
+  const rec = renderRecorder({ active: "voice", counts: {}, nav: { reviews: 0, queue: 0, recurring: 0, calendar: 0 }, lastIntake: null } as never, { mode: "update", from: "", context: null, ready: { ok: true, why: "" } });
+  t("standing rule: only you stop a recording — no time limit, transcription restarts after pauses, the screen stays awake", [/MAX\s*=|now\(\)\s*>\s*MAX|setTimeout\(\s*finish/.test(rec), /sr\.onend = function \(\) \{\s*if \(state !== "recording"/.test(rec), rec.includes('navigator.wakeLock.request("screen")')], [false, true, true]);
 }
 
 console.log(

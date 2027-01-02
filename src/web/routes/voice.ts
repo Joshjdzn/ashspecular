@@ -24,8 +24,9 @@ import { shell } from "../shell.js";
 import { inboxOf } from "./inbox.js";
 
 const AUDIO_TYPES = new Set(["audio/webm", "audio/ogg", "audio/mp4", "audio/mpeg", "audio/wav", "audio/x-m4a", "audio/aac"]);
-const MAX_AUDIO = 12 * 1024 * 1024;
-const SAVE_LIMIT = { bodyLimit: 18 * 1024 * 1024 };
+/** Kept audio up to 64 MB (about four hours at the recorder's 32 kbps): the recording itself never stops by itself. */
+const MAX_AUDIO = 64 * 1024 * 1024;
+const SAVE_LIMIT = { bodyLimit: 96 * 1024 * 1024 };
 const isMode = (m: unknown): m is Mode => MODES.some((x) => x.id === m);
 
 /** What the page a recording was started from is about, if it's something this person may see. */
@@ -92,17 +93,18 @@ export function registerVoice(app: FastifyInstance): void {
     const source = b.source === "device" ? "device" : b.source === "imported" ? "imported" : "typed";
     const durationMs = Math.min(Math.max(Math.round(Number(b.durationMs) || 0), 0), 4 * 3600_000);
     let audio: { sealed: string; type: string; bytes: number } | null = null;
+    let notice = "";
     const keep = b.keepAudio === true || b.keepAudio === "1";
     if (keep && typeof b.audio === "string" && b.audio) {
       const type = formText(b.audioType).split(";")[0]!.trim();
       if (!AUDIO_TYPES.has(type)) return fail(400, "That audio format isn't supported.");
       if (!/^[A-Za-z0-9+/=]+$/.test(b.audio)) return fail(400, "The audio didn't arrive intact.");
       const bytes = Math.floor((b.audio.length * 3) / 4);
-      if (bytes > MAX_AUDIO) return fail(413, "The audio is too long to keep (about 50 minutes at most). Save without it, or record shorter pieces.");
       // Sealed with the board's data key, like stored credentials: readable only by the board, in every backup.
-      audio = { sealed: sealValue(b.audio), type, bytes };
+      if (bytes > MAX_AUDIO) notice = "The audio was longer than the board keeps (about four hours), so the transcript is saved without it.";
+      else audio = { sealed: sealValue(b.audio), type, bytes };
     }
-    if (!transcript.trim() && !audio) return fail(400, "Nothing was recorded or typed.");
+    if (!transcript.trim() && !audio) return fail(400, notice || "Nothing was recorded or typed.");
     const from = localPath(b.from, "");
     const ctx = from ? await contextOf(p, from) : null;
     const id = await vdb.createRecording({
@@ -111,7 +113,8 @@ export function registerVoice(app: FastifyInstance): void {
     });
     await audit({ action: "voice.recorded", entityType: "voice_recording", entityId: id, after: { mode, seconds: Math.round(durationMs / 1000), audioKept: Boolean(audio), context: ctx?.kind ?? null } });
     if (transcript.trim()) organise(id, p);
-    return json ? reply.send({ id, url: `/voice/${id}` }) : reply.redirect(`/voice/${id}`);
+    const url = `/voice/${id}${notice ? `?msg=${encodeURIComponent(notice)}` : ""}`;
+    return json ? reply.send({ id, url }) : reply.redirect(url);
   });
 
   app.get<{ Querystring: { range?: string; msg?: string } }>("/voice/recap", async (request, reply) => {

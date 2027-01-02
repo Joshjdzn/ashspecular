@@ -70,7 +70,8 @@ export function renderRecorder(shell: Shell, d: { mode: Mode; from: string; cont
     var reduce = window.matchMedia && matchMedia("(prefers-reduced-motion: reduce)").matches;
     var SR = window.SpeechRecognition || window.webkitSpeechRecognition;
     var state = "idle", media = null, rec = null, chunks = [], ac = null, analyser = null, data = null, sr = null;
-    var startAt = 0, elapsed = 0, finalText = "", raf = 0, MAX = 30 * 60 * 1000;
+    // Standing rule: nothing ends a recording but you. No time limit; transcription restarts whenever the browser pauses it.
+    var startAt = 0, elapsed = 0, finalText = "", raf = 0, lock = null, retry = 0;
     var note = $("vsrnote");
     note.textContent = SR ? "(transcribed by your browser as you speak)" : "(this browser can't transcribe: type the gist — the audio can still be kept)";
     document.querySelectorAll('input[name="vmode"]').forEach(function (r) {
@@ -81,8 +82,20 @@ export function renderRecorder(shell: Shell, d: { mode: Mode; from: string; cont
     });
     function fmt(ms) { var s = Math.floor(ms / 1000); return Math.floor(s / 60) + ":" + String(s % 60).padStart(2, "0"); }
     function now() { return elapsed + (state === "recording" ? Date.now() - startAt : 0); }
+    function keepAwake(on) {
+      try {
+        if (on && !lock && navigator.wakeLock) navigator.wakeLock.request("screen").then(function (l) { lock = l; lock.addEventListener("release", function () { lock = null; }); }).catch(function () {});
+        if (!on && lock) { lock.release(); lock = null; }
+      } catch (err) {}
+    }
+    document.addEventListener("visibilitychange", function () {
+      if (document.visibilityState !== "visible") return;
+      if (state === "recording" || state === "paused") keepAwake(true);
+      if (state === "recording" && SR && sr) { try { sr.start(); } catch (err) {} }
+    });
     function set(s) {
       state = s; root.setAttribute("data-state", s);
+      keepAwake(s === "recording" || s === "paused");
       $("vlive").hidden = s !== "recording" && s !== "paused";
       $("vlive").lastChild.textContent = s === "paused" ? " Paused" : " Recording";
       $("vstart").hidden = s !== "idle"; $("vpause").hidden = s === "idle" || s === "done"; $("vstop").hidden = s === "idle" || s === "done";
@@ -107,7 +120,6 @@ export function renderRecorder(shell: Shell, d: { mode: Mode; from: string; cont
         g.fill();
       }
       $("vtime").textContent = fmt(now());
-      if (state === "recording" && now() > MAX) finish();
       if (!reduce || state === "recording") raf = requestAnimationFrame(draw);
     }
     function listen() {
@@ -123,8 +135,14 @@ export function renderRecorder(shell: Shell, d: { mode: Mode; from: string; cont
           text.value = (finalText + interim).trimStart(); text.scrollTop = text.scrollHeight;
           $("vsource").value = "device";
         };
+        sr.onresult = (function (handle) { return function (e) { retry = 0; handle(e); }; })(sr.onresult);
+        // Only a refusal stops transcription (the audio keeps recording); silence, network blips and the browser's own pauses restart it.
         sr.onerror = function (e) { if (e.error === "not-allowed" || e.error === "service-not-allowed" || e.error === "language-not-supported") { SR = null; note.textContent = "(transcription isn't available here: type the gist — the audio is still recording)"; text.readOnly = false; } };
-        sr.onend = function () { if (state === "recording" && SR) { try { sr.start(); } catch (err) {} } };
+        sr.onend = function () {
+          if (state !== "recording" || !SR) return;
+          var wait = Math.min(250 * Math.pow(2, retry++), 5000);
+          setTimeout(function () { if (state === "recording" && SR) { try { sr.start(); } catch (err) { listen(); } } }, retry > 1 ? wait : 0);
+        };
         sr.start();
       } catch (err) { SR = null; }
     }

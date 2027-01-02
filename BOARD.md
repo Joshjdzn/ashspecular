@@ -2792,7 +2792,9 @@ because their batches run past 6pm most days by design.
 
 The microphone button sits on every page (press **M** on a keyboard). Choose
 **Quick update**, **Meeting recap** or **Daily recap**, then talk. You can
-pause and resume. A live waveform and timer show that it's recording, and the
+pause and resume. **Nothing stops a recording but you**: there's no time
+limit, transcription picks up again by itself after silences, and the screen
+stays awake while you record. A live waveform and timer show that it's recording, and the
 page title shows "● Recording". Your browser transcribes as you speak: Chrome
 uses Google's speech service, Safari uses Apple's. Where it can't transcribe,
 type or paste instead, and the audio can still be kept. The transcript is
