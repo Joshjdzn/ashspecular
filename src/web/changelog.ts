@@ -26,6 +26,7 @@ export const RELEASES: Release[] = [
       { text: "Weekly and monthly backups are copied off Railway, encrypted, once off-site storage is set up. Every Sunday the newest one is restored into a temporary database and every record compared.", href: "/settings/data" },
       { text: "Each deploy takes a checked backup before it serves anything. If that fails, the deploy doesn't start and the previous one keeps running.", href: "/settings/data" },
       { text: "Data protection is yours only (or anyone you give backups.manage): history, storage, retention, back up now, encrypted download, and restore into a new database. Problems show in your Inbox.", href: "/settings/data" },
+      { text: "Test off-site storage checks your Backblaze B2 bucket end to end: upload, list, download, decrypt and delete.", href: "/settings/data" },
     ],
   },
   {

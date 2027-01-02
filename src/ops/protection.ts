@@ -34,7 +34,7 @@ import pg from "pg";
 import { appCommit, appliedHistory, backup, canUnseal, client, decryptFile, encryptFile, encryptionKey, evidenceProblems, keyId, readMeta, rehearse, sha256File, verify, type BackupMeta } from "./backup.js";
 import { compareInventories, rowDiff, takeInventory, TRANSFORMS, type ExpectedChange, type Inventory, type TransformName } from "./inventory.js";
 import { expectedProblems, historySha, sealManifest } from "./manifest.js";
-import { deleteObject, getToFile, headObject, putFile, s3Config, type S3Config } from "./s3.js";
+import { deleteObject, getToFile, headObject, listObjects, putFile, s3Config, type S3Config } from "./s3.js";
 import { pool } from "../db/pool.js";
 import { ORG_TZ, dateIn } from "../parse/derive.js";
 
@@ -353,6 +353,39 @@ export async function copyOffsite(id: number, c: S3Config | null = s3Config()): 
   }
 }
 
+/**
+ * Check the off-site storage works end to end: upload a small encrypted test
+ * object, list it, read it back, compare, delete it. Recorded; the object
+ * holds nothing from the database.
+ */
+export async function testOffsite(actor = "system", c: S3Config | null = s3Config()): Promise<{ ok: boolean; message: string }> {
+  const done = async (ok: boolean, message: string) => { await event("external", ok, `storage test: ${message}`, { actor }); return { ok, message }; };
+  if (!c) return done(false, "off-site storage isn't configured (BACKUP_S3_ENDPOINT, BACKUP_S3_BUCKET, BACKUP_S3_ACCESS_KEY_ID, BACKUP_S3_SECRET_ACCESS_KEY; the endpoint must be https)");
+  let key: Buffer | null;
+  try { key = encryptionKey(); } catch (err) { return done(false, errText(err)); }
+  if (!key) return done(false, "BACKUP_ENCRYPTION_KEY is not set: nothing is sent off-site unencrypted");
+  const work = join(tmpdir(), `specular-offsite-test-${process.pid}-${Date.now()}`);
+  const name = `_storage-test-${Date.now()}.enc`;
+  try {
+    await mkdir(work, { recursive: true, mode: 0o700 });
+    await writeFile(join(work, "plain"), `specular storage test ${new Date().toISOString()}`);
+    await encryptFile(join(work, "plain"), join(work, "sealed"), key);
+    const objectKey = await putFile(c, name, join(work, "sealed"), await sha256File(join(work, "sealed")));
+    const listed = (await listObjects(c)).some((o) => o.key === objectKey);
+    await getToFile(c, objectKey, join(work, "back"));
+    await decryptFile(join(work, "back"), join(work, "opened"), key);
+    const same = (await readFile(join(work, "opened"), "utf8")) === (await readFile(join(work, "plain"), "utf8"));
+    await deleteObject(c, objectKey);
+    if (!listed) return done(false, "uploaded, but the object didn't appear in the bucket listing (check the key may list files)");
+    if (!same) return done(false, "the object read back differently");
+    return done(true, `upload, list, download, decrypt and delete all work (${c.endpoint.replace(/^https?:\/\//, "")}, bucket ${c.bucket}, region ${c.region})`);
+  } catch (err) {
+    return done(false, errText(err));
+  } finally {
+    await rm(work, { recursive: true, force: true }).catch(() => undefined);
+  }
+}
+
 /** Download an off-site copy into a new private folder and decrypt its metadata and inventory; returns the metadata path. */
 export async function fetchOffsite(e: { file: string; metaFile: string; inventoryFile: string; externalKey: string | null }, into: string, c: S3Config): Promise<string> {
   const key = encryptionKey();
@@ -575,7 +608,7 @@ export async function expectedFor(lastApplied: string | null, lastPending: strin
 }
 
 /** Migrate a rehearsal copy with this code, in a child process pointed at it (never at DATABASE_URL). */
-function migrateCopy(url: string): Promise<void> {
+export function migrateCopy(url: string): Promise<void> {
   const ts = import.meta.url.endsWith(".ts");
   const script = fileURLToPath(new URL(`../db/migrate.${ts ? "ts" : "js"}`, import.meta.url));
   return new Promise((ok, fail) => {

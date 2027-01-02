@@ -145,6 +145,7 @@ export function renderRecovery(shell: Shell, d: RecoveryData): string {
     <div class="dp-actions">
       ${post("/settings/data/backup", "Back up now", "btn")}
       ${post("/settings/data/restore-test", "Run a restore test", "btn secondary")}
+      ${post("/settings/data/offsite-test", "Test off-site storage", "btn secondary")}
     </div>
     <p class="hint">A manual backup is checked and, when storage is set up, copied off-site. A restore test works on a temporary database that's dropped afterwards. Each asks for your password again if you signed in over 15 minutes ago.</p>
   </section>

@@ -9,7 +9,7 @@
 import type { FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
 import { createReadStream, existsSync } from "node:fs";
 import { join } from "node:path";
-import { RETENTION_BOUNDS, backupDir, catalog, catalogEntry, copyOffsite, protectionAlerts, protectionStatus, recoveryCopy, restoreTest, scheduledBackup, setRetention, withProtectionLock } from "../../ops/protection.js";
+import { RETENTION_BOUNDS, backupDir, catalog, catalogEntry, copyOffsite, protectionAlerts, protectionStatus, recoveryCopy, restoreTest, scheduledBackup, setRetention, testOffsite, withProtectionLock } from "../../ops/protection.js";
 import { hasDatabase } from "../../config.js";
 import { listAudit, audit as record } from "../../db/audit.js";
 import { pool } from "../../db/pool.js";
@@ -194,6 +194,11 @@ export function registerOperations(app: FastifyInstance): void {
     await record({ action: "backup.restore_test", entityType: "backup", entityId: "test" });
     inBackground("restore test", () => work ? runJob("restore-test", work, { trigger: "manual", actor: who }) : withProtectionLock(() => restoreTest({ actor: who })));
     return backToData(reply, "Restore test started on a temporary database. The live data isn't touched.");
+  });
+  app.post("/settings/data/offsite-test", async (request, reply) => {
+    const r = await testOffsite(by(request));
+    await record({ action: "backup.offsite_test", entityType: "backup", entityId: "storage", result: r.ok ? "ok" : "failed" });
+    return backToData(reply, r.ok ? `Off-site storage works: ${r.message}.` : `Off-site storage test failed: ${r.message}`);
   });
   app.post<{ Body: Record<string, string | undefined> }>("/settings/data/retention", async (request, reply) => {
     const raw: Record<string, unknown> = {};

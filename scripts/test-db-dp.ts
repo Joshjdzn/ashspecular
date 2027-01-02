@@ -118,7 +118,16 @@ export async function dataProtectionTests(ctx: Ctx): Promise<void> {
     t("if the pre-migration backup fails, the deploy stops, nothing is migrated and the freeze is lifted", [refusal.includes("backup failed"), (await pool.query("SELECT count(*)::int AS n FROM schema_migrations WHERE name = '098_data_protection.sql'")).rows[0].n, (await maintenance(pool, true)).on], [true, 0, false]);
     await migrate({ by: "test restore", log: () => undefined });
 
+    // ── the storage test (what the owner runs once after setting up Backblaze B2) ──
+    const st = await dp.testOffsite("test");
+    t("the off-site storage test uploads, lists, reads back, decrypts and deletes a test object, leaving nothing behind", [st.ok, [...s3.objects.keys()].some((k) => k.includes("_storage-test-"))], [true, false]);
+    process.env.BACKUP_S3_SECRET_ACCESS_KEY = "wrong-secret";
+    const stBad = await dp.testOffsite("test");
+    process.env.BACKUP_S3_SECRET_ACCESS_KEY = "test-secret";
+    t("…and says plainly when the key is wrong", [stBad.ok, stBad.message.includes("403")], [false, true]);
+
     // ── the scheduled backup, off-site copy and retention ──
+    const refusedBefore = s3.refused();
     const summary = await dp.scheduledBackup({ actor: "test" });
     const cat = await dp.catalog();
     const first = cat[0]!;
@@ -126,7 +135,7 @@ export async function dataProtectionTests(ctx: Ctx): Promise<void> {
     const keys = [...s3.objects.keys()];
     const base = first.file.replace(/\.dump\.enc$/, "");
     t("…copied off Railway: the dump, its metadata and its inventory, all three encrypted (no plaintext leaves)", [keys.filter((k) => k.startsWith(`specular-hq/${base}`)).length, keys.every((k) => k.endsWith(".enc")), [...s3.objects.values()].some((v) => v.includes(Buffer.from("specular-backup/2")) || v.includes(Buffer.from("rowHashes")))], [3, true, false]);
-    t("…every request was signed correctly (the store refused none)", s3.refused(), 0);
+    t("…every request was signed correctly (the store refused none)", s3.refused() - refusedBefore, 0);
     process.env.BACKUP_S3_SECRET_ACCESS_KEY = "wrong-secret";
     const bad = await dp.copyOffsite(first.id);
     process.env.BACKUP_S3_SECRET_ACCESS_KEY = "test-secret";

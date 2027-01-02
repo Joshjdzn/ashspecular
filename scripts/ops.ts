@@ -325,6 +325,7 @@ async function main(): Promise<number> {
       const p = await import("../src/ops/protection.js");
       if (pos === "backup") console.log(await p.scheduledBackup({ actor: `ops by ${operator()}`, tier: "manual" }));
       else if (pos === "restore-test") { const r = await p.withProtectionLock(() => p.restoreTest({ actor: `ops by ${operator()}` })); console.log(r.message); return r.ok ? 0 : 1; }
+      else if (pos === "offsite-test") { const r = await p.testOffsite(`ops by ${operator()}`); console.log(r.ok ? `OK: ${r.message}` : `FAILED: ${r.message}`); return r.ok ? 0 : 1; }
       else if (pos === "retention") console.log(await p.withProtectionLock(() => p.applyRetention(`ops by ${operator()}`)));
       else {
         const s = await p.protectionStatus();

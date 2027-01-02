@@ -7,7 +7,7 @@
  * Read at call time (Settings can't hold these; they're service variables):
  *   BACKUP_S3_ENDPOINT           https://<account>.r2.cloudflarestorage.com, https://s3.<region>.backblazeb2.com…
  *   BACKUP_S3_BUCKET             the bucket (path-style addressing)
- *   BACKUP_S3_REGION             "auto" for R2; the bucket's region elsewhere
+ *   BACKUP_S3_REGION             optional: read from a Backblaze endpoint, "auto" for R2; the bucket's region elsewhere
  *   BACKUP_S3_ACCESS_KEY_ID / BACKUP_S3_SECRET_ACCESS_KEY   a key limited to that bucket
  *   BACKUP_S3_PREFIX             optional folder inside the bucket (default "specular-hq/")
  *
@@ -31,7 +31,9 @@ export function s3Config(env: NodeJS.ProcessEnv = process.env): S3Config | null 
   if (!endpoint || !bucket || !accessKeyId || !secretAccessKey) return null;
   if (!/^https:\/\//i.test(endpoint) && !/^http:\/\/(127\.0\.0\.1|localhost)(:\d+)?$/i.test(endpoint)) return null;
   const prefix = (env.BACKUP_S3_PREFIX?.trim() || "specular-hq/").replace(/^\/+/, "");
-  return { endpoint, bucket, region: env.BACKUP_S3_REGION?.trim() || "auto", accessKeyId, secretAccessKey, prefix: prefix.endsWith("/") ? prefix : `${prefix}/` };
+  // Backblaze B2 signs with the region in its endpoint (s3.<region>.backblazeb2.com); R2 uses "auto".
+  const b2Region = /^https:\/\/s3\.([a-z0-9-]+)\.backblazeb2\.com$/i.exec(endpoint)?.[1];
+  return { endpoint, bucket, region: env.BACKUP_S3_REGION?.trim() || b2Region || "auto", accessKeyId, secretAccessKey, prefix: prefix.endsWith("/") ? prefix : `${prefix}/` };
 }
 
 const sha256hex = (data: string | Buffer) => createHash("sha256").update(data).digest("hex");
