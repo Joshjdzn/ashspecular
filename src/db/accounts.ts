@@ -81,11 +81,11 @@ export async function ensureOwner(): Promise<Account> {
 
 // ── sessions ───────────────────────────────────────────────────────────────
 
-export async function createSession(accountId: number, meta: { ip?: string; userAgent?: string; mfa?: boolean } = {}): Promise<string> {
+export async function createSession(accountId: number, meta: { ip?: string; userAgent?: string; mfa?: boolean; origin?: "shared" | "password" | "mfa" } = {}): Promise<string> {
   const token = newToken();
   await pool.query(
-    "INSERT INTO sessions (token_hash, account_id, expires_at, ip, user_agent, mfa) VALUES ($1, $2, now() + make_interval(days => $3), $4, $5, $6)",
-    [tokenHash(token), accountId, SESSION_DAYS, meta.ip?.slice(0, 64) ?? null, meta.userAgent?.slice(0, 200) ?? null, Boolean(meta.mfa)],
+    "INSERT INTO sessions (token_hash, account_id, expires_at, ip, user_agent, mfa, origin, reauth_at) VALUES ($1, $2, now() + make_interval(days => $3), $4, $5, $6, $7, now())",
+    [tokenHash(token), accountId, SESSION_DAYS, meta.ip?.slice(0, 64) ?? null, meta.userAgent?.slice(0, 200) ?? null, Boolean(meta.mfa), meta.origin ?? (meta.mfa ? "mfa" : "password")],
   );
   await pool.query("UPDATE accounts SET last_login_at = now(), failed_logins = 0, locked_until = NULL WHERE id = $1", [accountId]);
   return token;

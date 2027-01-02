@@ -31,15 +31,16 @@ import { startStoryIdeas } from "../jobs/storyideas.js";
 import { startDaysOffJobs } from "../jobs/daysoff.js";
 import { startHourlyRead } from "../jobs/hourly.js";
 import { COOKIE_NAME, checkPassword, clearLoginFailures, cookieOptions, issueToken, loginWait, noteLoginFailure, verifyToken } from "./auth.js";
-import { formText, localPath, originIsThisBoard, wantsJson } from "./http.js";
+import { formText, localPath, originIsThisBoard, refererPath, wantsJson } from "./http.js";
 import { SESSION_COOKIE, createSession, ensureOwner, principalOf, revokeSession, sessionAccount, signInWithPassword } from "../db/accounts.js";
 import { allowed, homeFor, principalFor, type Principal } from "../auth/permissions.js";
 import { scopeRefusal } from "../auth/scope.js";
 import { actingAs } from "../context.js";
 import { randomUUID } from "node:crypto";
-import { renderError, renderLogin, renderMfaChallenge } from "./page.js";
+import { layout, renderError, renderLogin, renderMfaChallenge } from "./page.js";
 import { checkSecondFactor, legacyLoginEnabled, mfaState } from "../db/mfa.js";
 import { maintenance } from "../db/maintenance.js";
+import { REAUTH_MINUTES, SENSITIVE } from "../auth/reauth.js";
 import { createHmac, timingSafeEqual } from "node:crypto";
 import { applyNonce, newNonce, policy } from "./csp.js";
 import { RELEASES } from "./changelog.js";
@@ -80,6 +81,7 @@ import { registerRules } from "./routes/rules.js";
 import { registerAssistant } from "./routes/assistant.js";
 import { registerTeam } from "./routes/team.js";
 import { registerSystem } from "./routes/system.js";
+import { registerIdentity } from "./routes/identity.js";
 import { runRules } from "../db/rules.js";
 import { registerEcosystem } from "./routes/ecosystem.js";
 import { registerPeople } from "./routes/people.js";
@@ -122,19 +124,19 @@ const MFA_COOKIE = "sq_mfa";
 function signChallenge(body: string): string {
   return createHmac("sha256", `mfa|${config.sessionSecret}`).update(body).digest("base64url");
 }
-function challenge(reply: FastifyReply, accountId: number, next: string, secure: ReturnType<typeof cookieOptions>) {
-  const body = Buffer.from(JSON.stringify({ a: accountId, e: Date.now() + 5 * 60_000, n: localPath(next, "/") })).toString("base64url");
+function challenge(reply: FastifyReply, accountId: number, next: string, secure: ReturnType<typeof cookieOptions>, origin: "shared" | "password" = "password") {
+  const body = Buffer.from(JSON.stringify({ a: accountId, e: Date.now() + 5 * 60_000, n: localPath(next, "/"), o: origin })).toString("base64url");
   return reply.setCookie(MFA_COOKIE, `${body}.${signChallenge(body)}`, { ...secure, path: "/login", maxAge: 300 }).redirect("/login/mfa");
 }
-function readChallenge(raw: string | undefined): { accountId: number; next: string } | null {
+function readChallenge(raw: string | undefined): { accountId: number; next: string; shared: boolean } | null {
   const [body, sig] = (raw ?? "").split(".");
   if (!body || !sig) return null;
   const want = Buffer.from(signChallenge(body));
   const got = Buffer.from(sig);
   if (want.length !== got.length || !timingSafeEqual(want, got)) return null;
   try {
-    const c = JSON.parse(Buffer.from(body, "base64url").toString()) as { a: number; e: number; n: string };
-    return c.e > Date.now() && Number.isSafeInteger(c.a) ? { accountId: c.a, next: localPath(c.n, "/") } : null;
+    const c = JSON.parse(Buffer.from(body, "base64url").toString()) as { a: number; e: number; n: string; o?: string };
+    return c.e > Date.now() && Number.isSafeInteger(c.a) ? { accountId: c.a, next: localPath(c.n, "/"), shared: c.o === "shared" } : null;
   } catch {
     return null;
   }
@@ -353,6 +355,15 @@ export async function buildApp(opts: { everyRoute?: boolean; onRoute?: (method: 
       if (wantsJson(request)) return reply.code(403).send({ ok: false, error: "You don't have access to this." });
       return reply.code(403).type("text/html").send(renderError(403, "You don't have access to this page. Ask the owner if you need it.", homeFor(who.principal)));
     }
+    // Sensitive actions need a recent proof of identity (§7): within REAUTH_MINUTES of signing in or re-confirming.
+    if (matched && request.method === "POST" && SENSITIVE.test(path) && hasDatabase) {
+      const fresh = who.sessionId ? (await pool.query("SELECT reauth_at > now() - make_interval(mins => $2) AS ok FROM sessions WHERE id = $1", [who.sessionId, REAUTH_MINUTES])).rows[0]?.ok === true : false;
+      if (!fresh) {
+        const back = localPath(refererPath(request.headers.referer, "/account"), "/account");
+        if (wantsJson(request)) return reply.code(403).send({ ok: false, error: "Confirm it's you first.", reauth: `/account/reauth?next=${encodeURIComponent(back)}` });
+        return reply.code(403).type("text/html").send(layout("Confirm it's you", null, `<div class="empty" style="padding:40px 22px;line-height:1.7"><strong>This needs you to confirm it's you.</strong> Nothing was changed.<br><a class="btn small" href="/account/reauth?next=${encodeURIComponent(back)}">Confirm it's you</a></div>`));
+      }
+    }
     // Data scope (auth/scope.ts): a channel-limited account only reaches scope-aware routes, and only its channels' entities.
     if (who.principal.channels !== null) {
       const why = hasDatabase ? await scopeRefusal(pool, who.principal, request.method, path) : "No database.";
@@ -411,6 +422,7 @@ export async function buildApp(opts: { everyRoute?: boolean; onRoute?: (method: 
     registerAssistant(app);
     registerTeam(app);
     registerSystem(app);
+    registerIdentity(app);
     registerEcosystem(app);
     registerPeople(app);
   }
@@ -452,8 +464,8 @@ export async function buildApp(opts: { everyRoute?: boolean; onRoute?: (method: 
     if (!hasDatabase) return reply.setCookie(COOKIE_NAME, issueToken(), secure).redirect(next || "/");
     const owner = await ensureOwner();
     // The studio password signs in as the owner — so the owner's second step applies to it too.
-    if ((await mfaState(owner.id)).enabled) return challenge(reply, owner.id, next || "/", secure);
-    const token = await createSession(owner.id, meta);
+    if ((await mfaState(owner.id)).enabled) return challenge(reply, owner.id, next || "/", secure, "shared");
+    const token = await createSession(owner.id, { ...meta, origin: "shared" });
     await audit({ action: "account.signin", entityType: "account", entityId: owner.id, reason: "shared password", actor: { type: "human", id: owner.id, label: owner.displayName } });
     return reply.setCookie(SESSION_COOKIE, token, secure).redirect(next || "/");
   });
@@ -474,7 +486,8 @@ export async function buildApp(opts: { everyRoute?: boolean; onRoute?: (method: 
       return reply.code(401).type("text/html").send(renderMfaChallenge("That code isn't right, or it was already used."));
     }
     await forgetLoginFailures(request.ip).catch(() => undefined);
-    const token = await createSession(ch.accountId, { ip: request.ip, userAgent: String(request.headers["user-agent"] ?? ""), mfa: true });
+    // A shared-password sign-in stays marked as one even after the code, so retiring the studio password ends it too.
+    const token = await createSession(ch.accountId, { ip: request.ip, userAgent: String(request.headers["user-agent"] ?? ""), mfa: true, origin: ch.shared ? "shared" : "mfa" });
     await audit({ action: "account.signin", entityType: "account", entityId: ch.accountId, reason: kind === "recovery" ? "with a recovery code" : "with two-step sign-in", actor: { type: "human", id: ch.accountId, label: "" } });
     const secure = cookieOptions(request.protocol === "https");
     return reply.clearCookie(MFA_COOKIE, { path: "/login" }).setCookie(SESSION_COOKIE, token, secure).redirect(ch.next);

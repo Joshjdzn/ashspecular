@@ -236,7 +236,7 @@ export function registerSecurity(app: FastifyInstance): void {
   app.post<{ Body: { code?: string } }>("/account/mfa/confirm", async (request, reply) => {
     const id = request.principal?.accountId;
     if (!id || !hasDatabase) return reply.redirect("/account");
-    const codes = await confirmEnrolment(id, formText(request.body?.code));
+    const codes = await confirmEnrolment(id, formText(request.body?.code), Date.now(), request.sessionId);
     if (!codes) return reply.redirect("/account?msg=That+code+didn%27t+match.+Set+it+up+again.");
     return showCodes(reply, codes, "Two-step sign-in is on");
   });

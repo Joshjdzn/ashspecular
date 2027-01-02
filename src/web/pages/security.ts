@@ -64,6 +64,7 @@ function accountRow(a: Account, d: SecurityData): string {
         ${a.status === "active" ? `<form method="post" action="/settings/security/accounts/${a.id}/status"><input type="hidden" name="status" value="suspended"><button class="linkbtn">Suspend</button></form>` : ""}
         ${a.status !== "deactivated" ? `<form method="post" action="/settings/security/accounts/${a.id}/status"><input type="hidden" name="status" value="deactivated"><button class="linkbtn">Deactivate</button></form>` : ""}
         <form method="post" action="/settings/security/accounts/${a.id}/reset"><button class="linkbtn">Make a password reset link</button></form>
+        ${a.status !== "deactivated" ? `<form method="post" action="/settings/security/accounts/${a.id}/offboard" data-confirm="Offboard ${esc(a.displayName)}? Their account is deactivated, every sign-in and temporary access ends, and their open deliverables go back to Scheduling. Their history stays."><button class="linkbtn">Offboard</button></form>` : ""}
         <details><summary class="linkbtn">Temporary access</summary><form method="post" action="/settings/security/accounts/${a.id}/grant" class="acctform"><label>Permission <select name="permission">${PERMISSIONS.filter((p) => !OWNER_ONLY.has(p)).map((p) => `<option>${esc(p)}</option>`).join("")}</select></label><label>For <select name="days"><option value="1">1 day</option><option value="3">3 days</option><option value="7">7 days</option><option value="30">30 days</option></select></label><label>Why <input name="reason" maxlength="200"></label><button class="btn small">Grant</button></form></details>
         ${sessions ? `<form method="post" action="/settings/security/accounts/${a.id}/sessions/revoke"><button class="linkbtn">Sign out everywhere</button></form>` : ""}
       </div>`}
@@ -73,7 +74,7 @@ function accountRow(a: Account, d: SecurityData): string {
 export function renderSecurity(shell: Shell, d: SecurityData): string {
   const openInvites = d.invitations.filter((i) => !i.acceptedAt && !i.revokedAt && i.expiresAt > new Date());
   return layout("Security", shell, `
-  ${pageHeader("Security", `<a class="clear secondary" href="/settings">← Settings</a>`)}
+  ${pageHeader("Security", `<a class="clear secondary" href="/settings/security/access">Access review</a> <a class="clear secondary" href="/settings/security/events">Security events</a> <a class="clear secondary" href="/settings">← Settings</a>`)}
   ${d.flash ? `<p class="flash" role="status">${esc(d.flash)}</p>` : ""}
   ${d.error ? `<p class="flash err" role="alert">${esc(d.error)}</p>` : ""}
   ${d.newLink ? `<section class="panel newlink"><h2>${d.newLink.kind === "invite" ? "Invitation link" : "Password reset link"}</h2>

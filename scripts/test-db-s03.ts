@@ -8,6 +8,7 @@ export async function s03DbTests(ctx: Ctx): Promise<void> {
   await writeFreeze(ctx);
   await routePolicies(ctx);
   await workforceScope(ctx);
+  await identity(ctx);
 }
 
 /** S03-F02: the release write freeze — changes refused plainly, sign-in still works, jobs skip, the bot leaves messages for the catch-up. */
@@ -89,4 +90,75 @@ async function workforceScope({ t, pool, app, today, shiftDate }: Ctx): Promise<
   t("an inbox item needs its module's permission: the owner sees the upload-match review, a production manager without publication sign-off doesn't", [inOwner, inPm], [true, false]);
   const { visibleTo } = await import("../src/web/executive.js");
   t("…the same filter applies to the Executive Overview and everything built on the inbox (assistant)", [visibleTo({ permissions: new Set(["production.view"]) })({ source: "Narration" }), visibleTo({ permissions: new Set(["narration.manage"]) })({ source: "Narration" })], [false, true]);
+}
+
+/** §7: MFA closes other sign-ins, retiring the shared password ends its sessions, re-authentication, offboarding, custom roles, events. */
+async function identity({ t, pool, app }: Ctx): Promise<void> {
+  const acc = await import("../src/db/accounts.js");
+  const mfa = await import("../src/db/mfa.js");
+  const { totp } = await import("../src/auth/totp.js");
+  const form = { "content-type": "application/x-www-form-urlencoded" };
+  const { rows } = await pool.query("INSERT INTO accounts (email, display_name, role, status) VALUES ('id3@x.example.com', 'Identity Three', 'production_manager', 'active') RETURNING id");
+  const id = Number(rows[0].id);
+  await acc.setPassword(id, "a long synthetic password 3");
+  const s1 = await acc.createSession(id);
+  const s2 = await acc.createSession(id);
+  const sid = async (tok: string) => Number((await pool.query("SELECT id FROM sessions WHERE token_hash = $1", [acc.tokenHash(tok)])).rows[0].id);
+  const secret = await mfa.startEnrolment(id);
+  await mfa.confirmEnrolment(id, totp(secret), Date.now(), await sid(s1));
+  const live = async (tok: string) => (await pool.query("SELECT revoked_at IS NULL AS live, mfa FROM sessions WHERE token_hash = $1", [acc.tokenHash(tok)])).rows[0];
+  t("turning MFA on ends this account's other sign-ins made without a code, and keeps the one that set it up (now two-step)", [await live(s1), (await live(s2)).live], [{ live: true, mfa: true }, false]);
+
+  // Retiring the shared password ends every session it started — with or without a code — and old 'unknown' ones without a code.
+  const owner = await acc.ensureOwner();
+  const shared = await acc.createSession(owner.id, { origin: "shared" });
+  const sharedMfa = await acc.createSession(owner.id, { origin: "shared", mfa: true });
+  const own = await acc.createSession(owner.id, { origin: "mfa", mfa: true });
+  const old = await acc.createSession(owner.id);
+  await pool.query("UPDATE sessions SET origin = 'unknown' WHERE token_hash = $1", [acc.tokenHash(old)]);
+  await mfa.setLegacyLogin(false, "test");
+  t("retiring the studio password ends shared-password sessions (even after a code) and old unmarked ones; the owner's own two-step session stays", [(await live(shared)).live, (await live(sharedMfa)).live, (await live(old)).live, (await live(own)).live], [false, false, false, true]);
+  await mfa.setLegacyLogin(true, "test");
+
+  // Re-authentication for sensitive actions.
+  const boss = `${acc.SESSION_COOKIE}=${own}`;
+  const target = Number((await pool.query("INSERT INTO accounts (email, display_name, role, status) VALUES ('off3@x.example.com', 'Offboard Three', 'editor', 'active') RETURNING id")).rows[0].id);
+  await pool.query("UPDATE sessions SET reauth_at = now() - interval '1 hour' WHERE token_hash = $1", [acc.tokenHash(own)]);
+  const stale = await app.inject({ method: "POST", url: `/settings/security/accounts/${target}/grant`, headers: { ...form, cookie: boss }, payload: "permission=finance.view&days=1" });
+  t("a sensitive change with an old sign-in asks to confirm it's you and changes nothing", [stale.statusCode, stale.body.includes("/account/reauth"), Number((await pool.query("SELECT count(*)::int AS n FROM access_grants WHERE account_id = $1", [target])).rows[0].n)], [403, true, 0]);
+  await pool.query("UPDATE accounts SET email = COALESCE(email, 'owner3@x.example.com') WHERE id = $1", [owner.id]);
+  await acc.setPassword(owner.id, "owner synthetic password three");
+  const own2 = await acc.createSession(owner.id, { origin: "mfa", mfa: true });
+  const boss2 = `${acc.SESSION_COOKIE}=${own2}`;
+  await pool.query("UPDATE sessions SET reauth_at = now() - interval '1 hour' WHERE token_hash = $1", [acc.tokenHash(own2)]);
+  const bad = await app.inject({ method: "POST", url: "/account/reauth", headers: { ...form, cookie: boss2 }, payload: "password=wrong&next=/settings/security" });
+  const good = await app.inject({ method: "POST", url: "/account/reauth", headers: { ...form, cookie: boss2 }, payload: `password=${encodeURIComponent("owner synthetic password three")}&next=/settings/security` });
+  const after = await app.inject({ method: "POST", url: `/settings/security/accounts/${target}/grant`, headers: { ...form, cookie: boss2 }, payload: "permission=finance.view&days=1" });
+  t("a wrong password doesn't confirm; the right one does, and the change then goes through", [String(bad.headers.location).includes("err="), good.headers.location, after.statusCode, Number((await pool.query("SELECT count(*)::int AS n FROM access_grants WHERE account_id = $1", [target])).rows[0].n)], [true, "/settings/security", 302, 1]);
+
+  // Offboarding.
+  const person = Number((await pool.query("INSERT INTO people (display_name) VALUES ('Offboard Person') RETURNING id")).rows[0].id);
+  await pool.query("UPDATE accounts SET person_id = $2 WHERE id = $1", [target, person]);
+  const targetSession = await acc.createSession(target);
+  const work = Number((await pool.query("INSERT INTO deliverables (channel, kind, person_id) VALUES ('Specular Anime', 'first_cut', $1) RETURNING id", [person])).rows[0].id);
+  const done = Number((await pool.query("INSERT INTO deliverables (channel, kind, person_id, state) VALUES ('Specular Anime', 'first_cut', $1, 'approved') RETURNING id", [person])).rows[0].id);
+  await app.inject({ method: "POST", url: `/settings/security/accounts/${target}/offboard`, headers: { ...form, cookie: boss2 }, payload: "reason=contract+ended" });
+  const w = async (i: number) => (await pool.query("SELECT person_id FROM deliverables WHERE id = $1", [i])).rows[0].person_id;
+  t("offboarding deactivates the account, ends its sign-ins and temporary access, returns open work to scheduling and keeps finished work theirs", [
+    (await pool.query("SELECT status FROM accounts WHERE id = $1", [target])).rows[0].status, (await live(targetSession)).live,
+    Number((await pool.query("SELECT count(*)::int AS n FROM access_grants WHERE account_id = $1 AND revoked_at IS NULL", [target])).rows[0].n), await w(work), Number(await w(done)),
+  ], ["deactivated", false, 0, null, person]);
+  t("…and who had the work stays in the audit history", (await pool.query("SELECT before FROM audit_events WHERE action = 'deliverable.unassigned' AND entity_id = $1", [String(work)])).rows[0]?.before?.personId, person);
+
+  // Custom roles.
+  await app.inject({ method: "POST", url: "/settings/security/roles", headers: { ...form, cookie: boss2 }, payload: "label=QA+lead&perm=review.approve&perm=production.view&perm=security.manage" });
+  const role = (await pool.query("SELECT id, permissions FROM custom_roles WHERE label = 'QA lead'")).rows[0];
+  const qa = Number((await pool.query("INSERT INTO accounts (email, display_name, role, status) VALUES ('qa3@x.example.com', 'QA Three', 'viewer', 'active') RETURNING id")).rows[0].id);
+  await app.inject({ method: "POST", url: `/settings/security/accounts/${qa}/role`, headers: { ...form, cookie: boss2 }, payload: `role=${role.id}` });
+  const qaAcc = await acc.getAccount(qa);
+  t("a custom role can't include owner-only permissions, and applying it gives the account exactly its permissions", [role.permissions, qaAcc?.role, qaAcc?.grants], [["review.approve", "production.view"], "custom", ["review.approve", "production.view"]]);
+  const review = await app.inject({ method: "POST", url: `/settings/security/accounts/${qa}/reviewed`, headers: { cookie: boss2 } });
+  const access = await app.inject({ method: "GET", url: "/settings/security/access", headers: { cookie: boss2 } });
+  const events = await app.inject({ method: "GET", url: "/settings/security/events", headers: { cookie: boss2 } });
+  t("access review records reviews and lists every account; the security history lists sign-in and access events", [review.statusCode, access.statusCode, access.body.includes("QA Three"), events.statusCode, events.body.includes("account.offboarded")], [302, 200, true, 200, true]);
 }

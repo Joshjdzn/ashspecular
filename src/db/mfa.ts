@@ -34,7 +34,7 @@ export async function pendingSecret(accountId: number): Promise<string | null> {
 }
 
 /** Confirm enrolment with a code from the pending secret. Returns the recovery codes (shown once), or null for a wrong code. */
-export async function confirmEnrolment(accountId: number, code: string, at = Date.now()): Promise<string[] | null> {
+export async function confirmEnrolment(accountId: number, code: string, at = Date.now(), currentSession: number | null = null): Promise<string[] | null> {
   return inTransaction(async (c) => {
     const { rows } = await c.query("SELECT mfa_pending_sealed FROM accounts WHERE id = $1 FOR UPDATE", [accountId]);
     const secret = rows[0]?.mfa_pending_sealed ? openValue(String(rows[0].mfa_pending_sealed)) : null;
@@ -45,7 +45,11 @@ export async function confirmEnrolment(accountId: number, code: string, at = Dat
     await c.query("UPDATE accounts SET mfa_secret_sealed = mfa_pending_sealed, mfa_pending_sealed = NULL, mfa_enabled_at = now(), mfa_last_step = $2 WHERE id = $1", [accountId, step]);
     await c.query("DELETE FROM account_recovery_codes WHERE account_id = $1", [accountId]);
     for (const k of codes) await c.query("INSERT INTO account_recovery_codes (account_id, code_hash) VALUES ($1, $2)", [accountId, codeHash(accountId, k)]);
-    await audit({ action: "account.mfa.enabled", entityType: "account", entityId: accountId, after: { recoveryCodes: codes.length } }, c);
+    // Turning MFA on closes the way round it: this account's other sign-ins made without a code end now (§7).
+    // The one setting it up has just proved the code, so it counts as two-step from here.
+    const ended = await c.query("UPDATE sessions SET revoked_at = now() WHERE account_id = $1 AND revoked_at IS NULL AND NOT mfa AND id IS DISTINCT FROM $2 RETURNING id", [accountId, currentSession]);
+    if (currentSession) await c.query("UPDATE sessions SET mfa = true, reauth_at = now() WHERE id = $1 AND account_id = $2", [currentSession, accountId]);
+    await audit({ action: "account.mfa.enabled", entityType: "account", entityId: accountId, after: { recoveryCodes: codes.length, otherSignInsEnded: ended.rows.length } }, c);
     return codes;
   });
 }
@@ -111,8 +115,10 @@ export async function legacyRetirementBlockers(ownerId: number): Promise<string[
 export async function setLegacyLogin(on: boolean, by: string): Promise<void> {
   await inTransaction(async (c) => {
     await c.query("INSERT INTO app_settings (key, value, secret) VALUES ('legacy_login', $1, false) ON CONFLICT (key) DO UPDATE SET value = $1", [on ? "enabled" : "disabled"]);
-    // Turning it off ends every sign-in that came from the shared password's old cookie (they're checked per request).
-    await audit({ action: on ? "account.legacy_login.enabled" : "account.legacy_login.disabled", entityType: "secrets", entityId: "legacy_login", after: { by } }, c);
+    // Turning it off ends the old shared cookie (checked per request) AND every session the shared password
+    // started — including ones from before sessions recorded their origin ('unknown') that didn't pass a code (§7).
+    const ended = on ? { rows: [] } : await c.query("UPDATE sessions SET revoked_at = now() WHERE revoked_at IS NULL AND (origin = 'shared' OR (origin = 'unknown' AND NOT mfa)) RETURNING id");
+    await audit({ action: on ? "account.legacy_login.enabled" : "account.legacy_login.disabled", entityType: "secrets", entityId: "legacy_login", after: { by, sessionsEnded: ended.rows.length } }, c);
   });
 }
 
