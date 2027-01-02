@@ -852,6 +852,10 @@ button.nav { border: 0; cursor: pointer; font-family: var(--ui); }
 .ftip b { display: block; font-family: var(--display); font-size: 13px; }
 /* sign-out: the note on the sign-in page after signing out */
 .login .note { color: var(--dim); font-size: 13px; margin-bottom: 10px; }
+/* Passkeys (Sprint 03 §7): a quieter second way in under the password form. */
+.login form.passkey-login { background: none; padding: 12px 0 0; }
+.login form.passkey-login button { background: transparent; color: var(--text); border: 1px solid var(--line); }
+.login form.passkey-login .hint { margin: 8px 0 0; }
 .signacts { display: flex; flex-wrap: wrap; gap: 8px; margin: 10px 0; }
 .signacts form { margin: 0; }
 

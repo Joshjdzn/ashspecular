@@ -81,7 +81,7 @@ export async function ensureOwner(): Promise<Account> {
 
 // ── sessions ───────────────────────────────────────────────────────────────
 
-export async function createSession(accountId: number, meta: { ip?: string; userAgent?: string; mfa?: boolean; origin?: "shared" | "password" | "mfa" } = {}): Promise<string> {
+export async function createSession(accountId: number, meta: { ip?: string; userAgent?: string; mfa?: boolean; origin?: "shared" | "password" | "mfa" | "passkey" } = {}): Promise<string> {
   const token = newToken();
   await pool.query(
     "INSERT INTO sessions (token_hash, account_id, expires_at, ip, user_agent, mfa, origin, reauth_at) VALUES ($1, $2, now() + make_interval(days => $3), $4, $5, $6, $7, now())",

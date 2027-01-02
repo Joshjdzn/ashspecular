@@ -10,6 +10,7 @@ export async function s03DbTests(ctx: Ctx): Promise<void> {
   await workforceScope(ctx);
   await identity(ctx);
   await historyIntegrity(ctx);
+  await passkeys(ctx);
 }
 
 /** S03-F02: the release write freeze — changes refused plainly, sign-in still works, jobs skip, the bot leaves messages for the catch-up. */
@@ -193,4 +194,36 @@ async function historyIntegrity({ t, pool, today }: Ctx): Promise<void> {
   await pool.query("INSERT INTO fin_invoice_expenses (invoice_id, expense_id) VALUES ($1, $2)", [inv, exp]);
   const refused = await voidEntry("expense", exp, "test").then(() => "voided", (e: Error & { statusCode?: number }) => [e.statusCode, e.message.includes("invoice")]);
   t("an expense on an invoice can't be voided on its own: it's corrected through the invoice, and stays", [refused, Number((await pool.query("SELECT count(*)::int AS n FROM fin_expenses WHERE id = $1", [exp])).rows[0].n)], [[409, true], 1]);
+}
+
+/** §7 passkeys: the refusal paths (the browser round trip is checked with a virtual authenticator in the E2E run). */
+async function passkeys({ t, pool, app }: Ctx): Promise<void> {
+  const json = { "content-type": "application/json" };
+  const opts = await app.inject({ method: "POST", url: "/login/passkey/options", headers: { ...json, host: "board.test" }, payload: "{}" });
+  const body = opts.json() as { ok: boolean; options?: { challenge?: string; rpId?: string; userVerification?: string } };
+  t("signed out, the sign-in page can ask for a passkey challenge: single-use, for this board's address, device lock required", [opts.statusCode, body.ok, typeof body.options?.challenge, body.options?.userVerification, String(opts.headers["set-cookie"]).includes("sq_wa=")], [200, true, "string", "required", true]);
+  const forged = { id: "AAAA", rawId: "AAAA", type: "public-key", clientExtensionResults: {}, response: { clientDataJSON: "e30", authenticatorData: "AA", signature: "AA" } };
+  const noCookie = await app.inject({ method: "POST", url: "/login/passkey", headers: { ...json, host: "board.test", "x-forwarded-for": "198.51.100.91" }, payload: JSON.stringify({ response: forged }) });
+  const cookie = String(opts.headers["set-cookie"]).split(";")[0];
+  const unknown = await app.inject({ method: "POST", url: "/login/passkey", headers: { ...json, host: "board.test", cookie, "x-forwarded-for": "198.51.100.91" }, payload: JSON.stringify({ response: forged }) });
+  const replay = await app.inject({ method: "POST", url: "/login/passkey", headers: { ...json, host: "board.test", cookie, "x-forwarded-for": "198.51.100.91" }, payload: JSON.stringify({ response: forged }) });
+  const left = Number((await pool.query("SELECT count(*)::int AS n FROM webauthn_challenges")).rows[0].n);
+  t("no challenge, an unknown passkey, or a challenge used twice: refused, no sign-in, and the challenge is gone after one try", [noCookie.statusCode, unknown.statusCode, replay.statusCode, String(unknown.headers["set-cookie"] ?? "").includes("sq_session"), left], [401, 401, 401, false, 0]);
+
+  const acc = await import("../src/db/accounts.js");
+  const id = Number((await pool.query("INSERT INTO accounts (email, display_name, role, status) VALUES ('pk3@x.example.com', 'Passkey Three', 'editor', 'active') RETURNING id")).rows[0].id);
+  await pool.query("INSERT INTO account_passkeys (account_id, credential_id, public_key, label) VALUES ($1, 'cred-pk3', '\\x00', 'Old phone')", [id]);
+  const tok = await acc.createSession(id);
+  await pool.query("UPDATE sessions SET reauth_at = now() - interval '1 hour' WHERE token_hash = $1", [acc.tokenHash(tok)]);
+  const key = Number((await pool.query("SELECT id FROM account_passkeys WHERE account_id = $1", [id])).rows[0].id);
+  const stale = await app.inject({ method: "POST", url: `/account/passkeys/${key}/remove`, headers: { cookie: `${acc.SESSION_COOKIE}=${tok}` } });
+  const addStale = await app.inject({ method: "POST", url: "/account/passkeys/options", headers: { ...json, cookie: `${acc.SESSION_COOKIE}=${tok}` }, payload: "{}" });
+  await pool.query("UPDATE sessions SET reauth_at = now() WHERE token_hash = $1", [acc.tokenHash(tok)]);
+  const other = Number((await pool.query("INSERT INTO accounts (email, display_name, role, status) VALUES ('pk4@x.example.com', 'Passkey Four', 'editor', 'active') RETURNING id")).rows[0].id);
+  await pool.query("INSERT INTO account_passkeys (account_id, credential_id, public_key, label) VALUES ($1, 'cred-pk4', '\\x00', 'Theirs')", [other]);
+  const theirs = Number((await pool.query("SELECT id FROM account_passkeys WHERE account_id = $1", [other])).rows[0].id);
+  await app.inject({ method: "POST", url: `/account/passkeys/${theirs}/remove`, headers: { cookie: `${acc.SESSION_COOKIE}=${tok}` } });
+  const mine = await app.inject({ method: "POST", url: `/account/passkeys/${key}/remove`, headers: { cookie: `${acc.SESSION_COOKIE}=${tok}` } });
+  const live = async (k: number) => (await pool.query("SELECT revoked_at IS NULL AS live FROM account_passkeys WHERE id = $1", [k])).rows[0].live;
+  t("adding or removing a passkey needs a recent sign-in; you can remove only your own, and removal is recorded", [stale.statusCode, addStale.statusCode, await live(theirs), mine.statusCode, await live(key), Number((await pool.query("SELECT count(*)::int AS n FROM audit_events WHERE action = 'account.passkey.removed' AND entity_id = $1", [String(id)])).rows[0].n)], [403, 403, true, 302, false, 1]);
 }

@@ -109,6 +109,8 @@ export const ROUTE_RULES: Rule[] = [
   { test: /^\/(healthz|readyz|manifest\.webmanifest|icon-(192|512)\.png|apple-touch-icon\.png)$/, get: "public" },
   // Signing in, and its second step (only usable with the signed challenge cookie).
   { test: /^\/login(\/mfa)?$/, get: "public", post: "public" },
+  // Passkey sign-in: a single-use, expiring server challenge and a registered passkey's signature are the check (rate-limited like passwords).
+  { test: /^\/login\/passkey(\/options)?$/, post: "public" },
   // Invitation and reset links: the token in the path is the check (hashed, single-use, expiring).
   { test: /^\/(invite|reset)\/[^/]+$/, get: "public", post: "public" },
   // The calendar feed: its own key in the link is the check (rotatable).

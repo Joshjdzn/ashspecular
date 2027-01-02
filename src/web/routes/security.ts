@@ -13,6 +13,8 @@ import { legacyLoginEnabled, checkSecondFactor, confirmEnrolment, disableMfa, le
 import { otpauthUrl } from "../../auth/totp.js";
 import { addWindow, loadPolicies, removeWindow } from "../../db/people.js";
 import { editingDeadlines } from "../../production/policy.js";
+import { listPasskeys } from "../../db/passkeys.js";
+import { PASSKEY_SCRIPT } from "../passkey-script.js";
 import type { FastifyInstance } from "fastify";
 import { CATEGORY_IDS, CHANNELS } from "../../catalog.js";
 import { hasDatabase } from "../../config.js";
@@ -193,6 +195,7 @@ export function registerSecurity(app: FastifyInstance): void {
     const a = p.accountId && hasDatabase ? await getAccount(p.accountId) : null;
     const sessions = a ? await listSessions(a.id) : [];
     const mfa = a ? await mfaState(a.id) : null;
+    const keys = a ? await listPasskeys(a.id) : [];
     const current = request.sessionId;
     const when = (d: Date) => `${usDate(dateIn(ORG_TZ, d))}`;
     return reply.type("text/html").header("Cache-Control", "no-store").send(layout("Your account", null, `${pageHeader("Your account", p.permissions.has("production.view") ? `<a class="clear secondary" href="${p.channels === null ? "/" : "/production/control"}">← Board</a>` : `<a class="clear secondary" href="/me">← My assignments</a>`)}
@@ -207,10 +210,16 @@ export function registerSecurity(app: FastifyInstance): void {
           : `<p class="hint">After your password, you'll also enter a 6-digit code from an authenticator app on your phone. It stops anyone who learns your password.</p>
              <form method="post" action="/account/mfa/start"><button class="btn small">Set up two-step sign-in</button></form>`}
       </section>
+      <section class="panel" id="passkeys"><h2>Passkeys</h2>
+        <p class="hint">Sign in with your phone or computer's lock (face, fingerprint or PIN) instead of typing a password. It counts as two-step sign-in, and it only works on this board's real address.</p>
+        ${keys.length ? `<ul class="plain">${keys.map((k) => `<li>${esc(k.label)} <span class="sub">added ${esc(when(k.createdAt))}${k.lastUsedAt ? ` · last used ${esc(when(k.lastUsedAt))}` : " · not used yet"}</span>
+          <form method="post" action="/account/passkeys/${k.id}/remove" class="inline" data-confirm="Remove this passkey? You won't be able to sign in with it."><button class="linkbtn">Remove</button></form></li>`).join("")}</ul>` : ""}
+        <form data-passkey="register" class="acctform" hidden><label>Name it <input name="label" maxlength="60" placeholder="e.g. My phone"></label><button class="btn small">Add a passkey</button><p class="hint" data-passkey-msg role="status"></p></form>
+      </section>
       <section class="panel" id="sessions"><h2>Where you're signed in</h2>
         <ul class="plain">${sessions.map((s) => `<li>${esc(s.userAgent?.slice(0, 80) ?? "Unknown device")} <span class="sub">${esc(s.ip ?? "")} · since ${esc(when(s.createdAt))} · last seen ${esc(when(s.lastSeenAt))}${s.id === current ? " · this device" : ""}</span>
           ${s.id === current ? "" : `<form method="post" action="/account/sessions/${s.id}/revoke" class="inline"><button class="linkbtn">Sign out</button></form>`}</li>`).join("")}</ul>
-      </section>` : ""}`));
+      </section>${PASSKEY_SCRIPT}` : ""}`));
   });
 
   // Two-step sign-in: start (a new secret, pending), confirm with a code (recovery codes shown once), recovery, off.

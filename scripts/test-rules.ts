@@ -3256,7 +3256,7 @@ section("Every route is behind the sign-in");
   const app = await buildApp({ everyRoute: true, onRoute: (m, u) => routes.push([m, u]) });
   await app.ready();
   const fill = (url: string) => url.replace(/:(\w+)\?/g, "2026-10-02").replace(/:(\w+)/g, (_, p: string) => (p === "date" ? "2026-10-02" : p === "ym" ? "2026-10" : "1"));
-  const open = new Set(["GET /login", "POST /login", "GET /healthz", "GET /readyz", "GET /calendar.ics", "GET /manifest.webmanifest", "GET /icon-192.png", "GET /icon-512.png", "GET /apple-touch-icon.png", "GET /invite/:token", "POST /invite/:token", "GET /reset/:token", "POST /reset/:token"]);
+  const open = new Set(["GET /login", "POST /login", "POST /login/passkey", "POST /login/passkey/options", "GET /healthz", "GET /readyz", "GET /calendar.ics", "GET /manifest.webmanifest", "GET /icon-192.png", "GET /icon-512.png", "GET /apple-touch-icon.png", "GET /invite/:token", "POST /invite/:token", "GET /reset/:token", "POST /reset/:token"]);
   const leaks: string[] = [];
   for (const [method, url] of routes) {
     if (method === "HEAD" || open.has(`${method} ${url}`)) continue;

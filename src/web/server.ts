@@ -82,6 +82,7 @@ import { registerAssistant } from "./routes/assistant.js";
 import { registerTeam } from "./routes/team.js";
 import { registerSystem } from "./routes/system.js";
 import { registerIdentity } from "./routes/identity.js";
+import { registerPasskeys } from "./routes/passkeys.js";
 import { runRules } from "../db/rules.js";
 import { registerEcosystem } from "./routes/ecosystem.js";
 import { registerPeople } from "./routes/people.js";
@@ -107,8 +108,11 @@ import { ORG_TZ, dateIn } from "../parse/derive.js";
  * POST /bridge/v1/<peer>/inbound, where a signed request (HMAC, timestamp,
  * single-use nonce) from an enabled ecosystem connection is the credential;
  * it answers 503 while ECOSYSTEM_BRIDGE_LIVE is off.
+ * /login/passkey and its /options: a passkey sign-in. The single-use,
+ * five-minute server challenge and the registered passkey's signature are the
+ * credential; failures count toward the same sign-in rate limit as passwords.
  */
-const PUBLIC = new Set(["/login", "/login/mfa", "/healthz", "/readyz", "/manifest.webmanifest", "/icon-192.png", "/icon-512.png", "/apple-touch-icon.png"]);
+const PUBLIC = new Set(["/login", "/login/mfa", "/login/passkey", "/login/passkey/options", "/healthz", "/readyz", "/manifest.webmanifest", "/icon-192.png", "/icon-512.png", "/apple-touch-icon.png"]);
 const PUBLIC_PREFIX = /^\/((invite|reset)\/[A-Za-z0-9_-]{20,80}|bridge\/v1\/(ash-hq|entertainment-os)\/inbound)$/;
 
 declare module "fastify" {
@@ -321,7 +325,7 @@ export async function buildApp(opts: { everyRoute?: boolean; onRoute?: (method: 
   });
 
   // The release write freeze (db/maintenance.ts): changes are refused plainly, never half-saved. Signing in and out still work.
-  const FREEZE_EXEMPT = new Set(["/login", "/login/mfa", "/logout"]);
+  const FREEZE_EXEMPT = new Set(["/login", "/login/mfa", "/login/passkey", "/login/passkey/options", "/logout"]);
   app.addHook("onRequest", async (request, reply) => {
     if (request.method !== "POST" || !hasDatabase) return;
     const path = request.url.split("?")[0] ?? "";
@@ -423,6 +427,7 @@ export async function buildApp(opts: { everyRoute?: boolean; onRoute?: (method: 
     registerTeam(app);
     registerSystem(app);
     registerIdentity(app);
+    registerPasskeys(app);
     registerEcosystem(app);
     registerPeople(app);
   }

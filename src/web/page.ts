@@ -18,6 +18,7 @@
  */
 import { scopedRoute } from "../auth/scope.js";
 import { BEHAVIOUR_SCRIPT, SCRIPT_OPEN } from "./csp.js";
+import { PASSKEY_SCRIPT } from "./passkey-script.js";
 import { CATEGORIES, CHANNELS, channelInk } from "../catalog.js";
 import { CSS } from "./styles.js";
 import { FORMAT_BY_ID, formatOfTitle } from "./stories/formats.js";
@@ -1073,7 +1074,12 @@ export function renderLogin(error = "", note = "", next = ""): string {
         ${next && next !== "/" ? `<input type="hidden" name="next" value="${esc(next)}">` : ""}
         <button type="submit">Sign in</button>
       </form>
-    </div>`,
+      <form data-passkey="signin" class="passkey-login" hidden>
+        ${next && next !== "/" ? `<input type="hidden" name="next" value="${esc(next)}">` : ""}
+        <button type="submit" class="secondary">Sign in with a passkey</button>
+        <p class="hint" data-passkey-msg role="status"></p>
+      </form>
+    </div>${PASSKEY_SCRIPT}`,
   );
 }
 
