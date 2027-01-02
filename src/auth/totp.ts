@@ -67,8 +67,10 @@ export const otpauthUrl = (secret: string, account: string, issuer = "Specular H
 export function newRecoveryCodes(n = 10): string[] {
   const alpha = "abcdefghjkmnpqrstuvwxyz23456789";
   return Array.from({ length: n }, () => {
-    const b = randomBytes(12);
-    const s = [...b].map((x) => alpha[x % alpha.length]).join("");
+    // Rejection sampling: only bytes below the largest multiple of the alphabet's size, so every character is equally likely.
+    const limit = 256 - (256 % alpha.length);
+    let s = "";
+    while (s.length < 12) for (const x of randomBytes(16)) if (x < limit && s.length < 12) s += alpha[x % alpha.length];
     return `${s.slice(0, 4)}-${s.slice(4, 8)}-${s.slice(8, 12)}`;
   });
 }
