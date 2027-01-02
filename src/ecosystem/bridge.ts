@@ -341,6 +341,14 @@ export async function buildExport(_peer: Peer, scope: string, conn: Connection |
   } else if (scope === "out:vo.workload") {
     const { rows } = await pool.query(`SELECT a.narrator_id AS person, count(*) FILTER (WHERE a.state IN ('assigned', 'recording', 'revisions'))::int AS open, count(*) FILTER (WHERE a.state = 'submitted')::int AS to_review FROM vo_assignments a WHERE a.narrator_id IS NOT NULL GROUP BY 1`);
     payload = { narrators: rows.map((r) => ({ ref: `person:${r.person}`, open: r.open, toReview: r.to_review })) };
+  } else if (scope === "out:voice.summaries") {
+    // Only what the owner approved, from the owner's own recordings, in kinds that carry no people, money or private matters.
+    const { rows } = await pool.query(
+      `SELECT p.kind, p.title, p.decided_at FROM voice_proposals p JOIN voice_recordings r ON r.id = p.recording_id
+        LEFT JOIN accounts a ON a.id = r.account_id
+        WHERE (r.account_id IS NULL OR a.is_owner) AND p.status = 'approved' AND p.kind IN ('decision', 'business_update', 'channel_strategy') AND cardinality(p.people) = 0 AND p.decided_at > now() - interval '14 days'
+        ORDER BY p.decided_at DESC LIMIT 30`).catch(() => ({ rows: [] as Array<Record<string, unknown>> }));
+    payload = { items: rows.map((r) => ({ kind: r.kind, title: String(r.title).slice(0, 160), approvedAt: (r.decided_at as Date).toISOString() })) };
   } else if (scope === "out:backup.health") {
     // Indicators only: when the last backup, off-site copy and restore test happened and whether they passed. No records, no files.
     const { backupHealth } = await import("../ops/protection.js");
