@@ -285,7 +285,7 @@ async function accountsAndPermissions({ t, pool, app, routes, fill }: Ctx): Prom
     if (r.statusCode !== 403) contractorOpen.push(u);
   }
   // /team shows them published policies only (routes/team.ts). /me/deliverables/:id is theirs too: it answers 404 for anything not assigned to them (test-db-s02 productionOs).
-  t("…across every GET route on the board, a contractor reaches only /me and /account", contractorOpen.sort(), ["/account", "/account/reauth", "/me", "/me/deliverables/:id", "/team"]);
+  t("…across every GET route on the board, a contractor reaches only /me and /account", contractorOpen.sort(), ["/account", "/account/reauth", "/me", "/me/deliverables/:id", "/me/reviews/:id", "/team"]);
   const refused = await get("/finance", conC);
   t("…and the refusal's way back goes to their own assignments, not the dashboard", [refused.statusCode, refused.body.includes('href="/me">Back to your assignments')], [403, true]);
   // The production manager: production yes, finance and security no.

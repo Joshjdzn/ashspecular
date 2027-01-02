@@ -16,6 +16,7 @@ export async function s03DbTests(ctx: Ctx): Promise<void> {
   await canonicalSchedule(ctx);
   await bitsHandIn(ctx);
   await assignmentExceptions(ctx);
+  await scriptReview(ctx);
 }
 
 /** S03-F02: the release write freeze — changes refused plainly, sign-in still works, jobs skip, the bot leaves messages for the catch-up. */
@@ -345,4 +346,48 @@ async function assignmentExceptions({ t, pool, app, today, shiftDate }: Ctx): Pr
   t("a person's capacity is checked against its bounds and saved with 'not taking new work'", [decodeURIComponent(String(bad.headers.location)).includes("halves"), Number(row.daily_capacity), row.accepting_work], [true, 3.5, false]);
   const page = await app.inject({ method: "GET", url: "/people", headers: { cookie } });
   t("Team & workload shows each person's capacity", [page.statusCode, page.body.includes("not taking new work")], [200, true]);
+}
+
+/** S03 §10 / F07: a script reviewed pass by pass; approval waits for every pass and every blocking finding; reviewers work from their own page. */
+async function scriptReview({ t, pool, app }: Ctx): Promise<void> {
+  const acc = await import("../src/db/accounts.js");
+  const dl = await import("../src/db/deliverables.js");
+  const owner = await acc.ensureOwner();
+  const boss = `${acc.SESSION_COOKIE}=${await acc.createSession(owner.id)}`;
+  const form = (cookie: string) => ({ "content-type": "application/x-www-form-urlencoded", cookie });
+  const writer = Number((await pool.query("INSERT INTO people (display_name, roles) VALUES ('Script Writer (synthetic)', ARRAY['writer']) RETURNING id")).rows[0].id);
+  const reviewer = Number((await pool.query("INSERT INTO people (display_name, roles) VALUES ('Lore Reviewer (synthetic)', ARRAY['reviewer']) RETURNING id")).rows[0].id);
+  const rAcc = Number((await pool.query("INSERT INTO accounts (email, display_name, role, status, person_id) VALUES ('rev3@x.example.com', 'Lore Reviewer', 'qa_reviewer', 'active', $1) RETURNING id", [reviewer])).rows[0].id);
+  const rc = `${acc.SESSION_COOKIE}=${await acc.createSession(rAcc)}`;
+  const id = Number((await pool.query("INSERT INTO deliverables (channel, kind, person_id, title) VALUES ('Specular Anime', 'script', $1, 'Crossover script (synthetic)') RETURNING id", [writer])).rows[0].id);
+  await dl.submitVersion(id, { link: "https://docs.example.com/v1", note: "", by: "Writer", body: "The two heroes meet at the old tower and trade blows." });
+  await app.inject({ method: "POST", url: `/production/deliverables/${id}/review/start`, headers: form(boss) });
+  await app.inject({ method: "POST", url: `/production/deliverables/${id}/review/start`, headers: form(boss) });
+  t("setting up the review twice makes nine passes, not eighteen", Number((await pool.query("SELECT count(*)::int AS n FROM review_passes WHERE deliverable_id = $1", [id])).rows[0].n), 9);
+  await app.inject({ method: "POST", url: `/production/deliverables/${id}/review/pass/D`, headers: form(boss), payload: `reviewer=${reviewer}` });
+  const early = await app.inject({ method: "POST", url: `/production/deliverables/${id}/review/pass/F/done`, headers: form(boss), payload: "notes=x" });
+  t("a later stage can't be finished before the earlier one", decodeURIComponent(String(early.headers.location)).includes("waits for A, B, C, D, E"), true);
+  const mePage = await app.inject({ method: "GET", url: "/me", headers: { cookie: rc } });
+  const revPage = await app.inject({ method: "GET", url: `/me/reviews/${id}`, headers: { cookie: rc } });
+  const notMine = await app.inject({ method: "POST", url: `/me/reviews/${id}/A/done`, headers: form(rc), payload: "notes=x" });
+  await app.inject({ method: "POST", url: `/me/reviews/${id}/findings`, headers: form(rc), payload: `pass=D&blocking=1&body=${encodeURIComponent("Wrong power level in act 2")}` });
+  await app.inject({ method: "POST", url: `/me/reviews/${id}/D/done`, headers: form(rc), payload: "notes=lore+checked" });
+  t("the reviewer sees their pass on My assignments, finishes only their own pass, and can raise a blocking finding", [mePage.body.includes("Reviews for you"), revPage.statusCode, revPage.body.includes("Lore accuracy"), decodeURIComponent(String(notMine.headers.location)).includes("someone else's"), (await pool.query("SELECT state FROM review_passes WHERE deliverable_id = $1 AND code = 'D'", [id])).rows[0].state], [true, 200, true, true, "done"]);
+  for (const c of ["A", "B", "C", "E", "F", "G", "H", "I"]) await app.inject({ method: "POST", url: `/production/deliverables/${id}/review/pass/${c}/done`, headers: form(boss), payload: "notes=ok" });
+  const v = (await dl.getDeliverable(id))!;
+  const blocked = await app.inject({ method: "POST", url: `/production/deliverables/${id}/review`, headers: form(boss), payload: `decision=approved&v=${v.rowVersion}&version=1` });
+  t("with a blocking finding open, approval is refused and says why", [decodeURIComponent(String(blocked.headers.location)).includes("blocking finding"), (await dl.getDeliverable(id))!.state], [true, "submitted"]);
+  // Changes, a new version, then a stale approval of version 1.
+  await app.inject({ method: "POST", url: `/production/deliverables/${id}/review`, headers: form(boss), payload: `decision=changes&feedback=${encodeURIComponent("Fix the power level")}&v=${v.rowVersion}&version=1` });
+  await dl.submitVersion(id, { link: "https://docs.example.com/v2", note: "", by: "Writer", body: "The two heroes meet at the tower at dawn and trade blows." });
+  const v2 = (await dl.getDeliverable(id))!;
+  const staleApprove = await app.inject({ method: "POST", url: `/production/deliverables/${id}/review`, headers: form(boss), payload: `decision=approved&v=${v2.rowVersion}&version=1&override_ok=1&override=rush` });
+  t("approving the version you looked at when a newer one exists is refused, even with an override", decodeURIComponent(String(staleApprove.headers.location)).includes("version 2 has been handed in"), true);
+  const page = await app.inject({ method: "GET", url: `/production/deliverables/${id}`, headers: { cookie: boss } });
+  t("the card compares v1 and v2 word by word", [page.body.includes("What changed: v1 → v2"), page.body.includes("<ins>at dawn</ins>")], [true, true]);
+  const f = Number((await pool.query("SELECT id FROM review_findings WHERE deliverable_id = $1", [id])).rows[0].id);
+  await app.inject({ method: "POST", url: `/production/deliverables/${id}/review/findings/${f}/resolve`, headers: form(boss), payload: "resolution=fixed+in+v2" });
+  const board = await app.inject({ method: "POST", url: `/production/deliverables/${id}/move`, headers: form(boss), payload: `to=approved&v=${v2.rowVersion}` });
+  const ok = await app.inject({ method: "POST", url: `/production/deliverables/${id}/review`, headers: form(boss), payload: `decision=approved&v=${v2.rowVersion}&version=2` });
+  t("the board can't approve a script under review; once resolved, the review page approves it", [decodeURIComponent(String(board.headers.location)).includes("review passes"), ok.statusCode, (await dl.getDeliverable(id))!.state], [true, 302, "approved"]);
 }

@@ -141,6 +141,8 @@ export const ROUTE_RULES: Rule[] = [
   { test: /^\/production\/(deliverables\/\d+\/assign|video\/\d+\/deliverable)$/, post: "production.assign" },
   // Reviews and approvals (the handler also checks the state machine and scope).
   { test: /^\/production\/(deliverables\/\d+\/review|video\/\d+\/review)$/, post: "review.approve" },
+  // Running a script review (S03 §10): setting up passes, reviewers and stages, finishing passes, findings. Approval stays review.approve.
+  { test: /^\/production\/deliverables\/\d+\/review\/(start|pass\/[A-Za-z](\/done)?|findings(\/\d+\/resolve)?)$/, post: "production.edit" },
   // Deadlines and schedule: moving work, upload days, capacity, the owner's days off.
   { test: /^\/(calendar\/reset|calendar\/even|channel\/[^/]+\/reset)/, get: "production.schedule", post: "production.schedule" },
   { test: /^\/(r\/\d+\/(move|air)|moves\/undo|missed\/\d+\/undo|days-off(\/[^/]+)?|production\/(schedule\/capacity|margin)|production\/deliverables\/extensions\/\d+\/decide)$/, post: "production.schedule" },

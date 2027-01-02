@@ -7,7 +7,9 @@
 import { CHANNELS } from "../../catalog.js";
 import type { Deliverable, Extension, ReviewTemplate, Version } from "../../db/deliverables.js";
 import { ORG_TZ, TEAM_TZ, dateIn, renderIn, shiftDate, usDate } from "../../parse/derive.js";
-import { DELIVERABLE_KINDS, DELIVERABLE_STATES, KIND_LABEL, STATE_LABEL, dueState, timelineBars, type DeliverableState } from "../../production/deliverables.js";
+import { DELIVERABLE_KINDS, DELIVERABLE_STATES, KIND_LABEL, STATE_LABEL, dueState, timelineBars, wordCount, type DeliverableState } from "../../production/deliverables.js";
+import { approvalBlockers, overridable, passWaitingOn, reviewProgress, wordDiff } from "../../production/scriptreview.js";
+import type { FindingRow, PassRow } from "../../db/scriptreview.js";
 import { SCRIPT_OPEN } from "../csp.js";
 import { esc, safeUrl } from "../html.js";
 import { channelColour, layout, pageHeader, type Shell } from "../page.js";
@@ -103,10 +105,50 @@ function bitsSummary(checks: unknown): string {
 
 const ACTION_LABEL: Record<string, string> = { submit: "handed in", review: "reviewed", cancel: "cancelled", reopen: "reopened" };
 
-export function renderDeliverable(shell: Shell, d: Deliverable, detail: { versions: Version[]; extensions: Extension[]; transitions?: Array<{ from: string; to: string; action: string; reason: string; by: string; at: Date }> }, templates: ReviewTemplate[], flash = ""): string {
+export interface ReviewExtras { passes?: PassRow[]; findings?: FindingRow[]; people?: Array<{ id: number; label: string }>; canApprove?: boolean }
+
+/** Kept, added and removed words between two versions (S03 §10). */
+export function diffHtml(before: string, after: string): string {
+  const d = wordDiff(before, after);
+  if (!d) return `<p class="sub">These versions are too different to mark up word by word.</p>`;
+  return `<div class="wdiff">${d.map((x) => x.op === "same" ? esc(x.text) : x.op === "add" ? `<ins>${esc(x.text)}</ins>` : `<del>${esc(x.text)}</del>`).join(" ")}</div>`;
+}
+
+/** The pass-by-pass script review panel (managers). */
+function passesPanel(d: Deliverable, x: ReviewExtras, latest: Version | undefined): string {
+  const passes = x.passes ?? [];
+  if (d.kind !== "script") return "";
+  if (!passes.length) return `<section class="panel" id="passes"><h2>Script review</h2><p class="hint">Review this script pass by pass (A–I: crossover, personality and power, world building, lore, stakes, retention, ending, consistency, final), each with its own reviewer.</p>
+    <form method="post" action="/production/deliverables/${d.id}/review/start"><button class="btn small">Set up passes A–I</button></form></section>`;
+  const prog = reviewProgress(passes, x.findings ?? []);
+  const opts = (sel: number | null) => `<option value="">Nobody yet</option>${(x.people ?? []).map((p) => `<option value="${p.id}"${p.id === sel ? " selected" : ""}>${esc(p.label)}</option>`).join("")}`;
+  return `<section class="panel" id="passes"><h2>Script review <span class="n">${prog.done}/${prog.total}</span>${prog.blocking ? ` <span class="pill bad">${prog.blocking} blocking</span>` : ""}</h2>
+    <p class="hint">Passes in the same stage run side by side; a later stage waits for the ones before it.${prog.next.length ? ` Now: ${prog.next.join(", ")}.` : ""}</p>
+    <ol class="plain passes">${passes.map((p) => {
+      const waiting = passWaitingOn(passes, p.code);
+      return `<li class="pass ${p.state}"><div><strong>${esc(p.code)} · ${esc(p.label)}</strong> <span class="sub">stage ${p.stage}${p.reviewerName ? ` · ${esc(p.reviewerName)}` : ""}</span>
+        ${p.state === "done" ? `<span class="pill ok">done${p.version ? ` on v${p.version}` : ""}</span>${latest && p.version && p.version < latest.version ? ` <span class="pill soft">v${latest.version} is newer</span>` : ""}` : p.state === "skipped" ? `<span class="pill soft">skipped</span>` : waiting.length ? `<span class="pill soft">waits for ${esc(waiting.join(", "))}</span>` : `<span class="pill warn">open</span>`}</div>
+        <div class="sub">${esc(p.instructions)}</div>${p.notes ? `<blockquote>${esc(p.notes)}</blockquote>` : ""}
+        <details><summary>Change</summary>
+          <form method="post" action="/production/deliverables/${d.id}/review/pass/${esc(p.code)}" class="acctform"><label>Reviewer <select name="reviewer">${opts(p.reviewerPersonId)}</select></label><label>Stage <input type="number" name="stage" min="1" max="9" value="${p.stage}"></label><button class="clear secondary">Save</button></form>
+          <form method="post" action="/production/deliverables/${d.id}/review/pass/${esc(p.code)}" class="inline"><input type="hidden" name="state" value="${p.state === "open" ? "skipped" : "open"}"><button class="linkbtn">${p.state === "open" ? "Skip this pass" : "Reopen this pass"}</button></form>
+          ${p.state === "open" && !waiting.length ? `<form method="post" action="/production/deliverables/${d.id}/review/pass/${esc(p.code)}/done" class="acctform"><label>Notes <textarea name="notes" rows="2" maxlength="4000"></textarea></label><button class="btn small">Finish pass ${esc(p.code)}</button></form>` : ""}
+        </details></li>`;
+    }).join("")}</ol></section>
+    <section class="panel" id="findings"><h2>Findings</h2>
+      ${(x.findings ?? []).length ? `<ul class="plain findings">${(x.findings ?? []).map((f) => `<li class="${f.resolved ? "muted" : ""}"><strong>${esc(f.passCode)}</strong>${f.blocking ? ` <span class="pill ${f.resolved ? "soft" : "bad"}">blocking</span>` : ""}${f.version ? ` <span class="sub">v${f.version}</span>` : ""} ${esc(f.body)} <span class="sub">— ${esc(f.createdBy)}</span>
+        ${f.resolved ? `<div class="sub">Resolved by ${esc(f.resolvedBy ?? "")}: ${esc(f.resolution)}</div>` : `<form method="post" action="/production/deliverables/${d.id}/review/findings/${f.id}/resolve" class="acctform"><label>How it was resolved <input name="resolution" required maxlength="2000"></label><button class="linkbtn">Resolve</button></form>`}</li>`).join("")}</ul>` : `<p class="sub">No findings yet.</p>`}
+      <form method="post" action="/production/deliverables/${d.id}/review/findings" class="acctform"><label>Pass <select name="pass">${passes.map((p) => `<option value="${esc(p.code)}">${esc(p.code)} · ${esc(p.label)}</option>`).join("")}</select></label>
+        <label>Finding <input name="body" required maxlength="4000" placeholder="What's wrong, and where"></label><label class="check"><input type="checkbox" name="blocking" value="1"> Blocks approval</label><button class="clear secondary">Add</button></form>
+    </section>`;
+}
+
+export function renderDeliverable(shell: Shell, d: Deliverable, detail: { versions: Version[]; extensions: Extension[]; transitions?: Array<{ from: string; to: string; action: string; reason: string; by: string; at: Date }> } & ReviewExtras, templates: ReviewTemplate[], flash = ""): string {
   const latest = detail.versions[0];
   const tmpl = templates.filter((t) => t.appliesTo === d.kind || (d.kind === "final" && t.appliesTo === "final") || (d.kind === "short" && t.appliesTo === "short") || (d.kind === "script" && t.appliesTo === "script"));
   const pending = detail.extensions.find((x) => x.state === "pending");
+  const blockers = detail.passes?.length ? approvalBlockers({ passes: detail.passes, findings: detail.findings ?? [], intendedVersion: latest?.version ?? null, latestVersion: latest?.version ?? null }) : [];
+  const withText = detail.versions.filter((v) => v.body);
   return layout(d.title || KIND_LABEL[d.kind], shell, `${pageHeader(esc(d.title || d.recordTitle || KIND_LABEL[d.kind]), `<a class="clear secondary" href="/production/deliverables">← Deliverables</a>`)}
     ${flash ? `<p class="flash" role="status">${esc(flash)}</p>` : ""}
     <section class="panel"><dl class="facts">
@@ -122,15 +164,18 @@ export function renderDeliverable(shell: Shell, d: Deliverable, detail: { versio
     ${d.state === "submitted" && latest ? `<section class="panel" id="review"><h2>Review version ${latest.version}</h2>
       ${safeUrl(latest.link) ? `<p><a href="${esc(safeUrl(latest.link))}" rel="noopener noreferrer" target="_blank">Open what was handed in ↗</a></p>` : ""}${latest.note ? `<blockquote>${esc(latest.note)}</blockquote>` : ""}
       ${bitsSummary(latest.checks)}
-      <form method="post" action="/production/deliverables/${d.id}/review" class="acctform"><input type="hidden" name="v" value="${d.rowVersion}">
+      <form method="post" action="/production/deliverables/${d.id}/review" class="acctform"><input type="hidden" name="v" value="${d.rowVersion}"><input type="hidden" name="version" value="${latest.version}">
+        ${blockers.length ? `<div class="bitscheck bc-warn"><strong>Before approving:</strong><ul>${blockers.map((b) => `<li>${esc(b)}</li>`).join("")}</ul>${detail.canApprove && overridable(blockers) ? `<label class="check"><input type="checkbox" name="override_ok" value="1"> Approve anyway (manager override)</label><label>Why <input name="override" maxlength="500"></label>` : ""}</div>` : ""}
         ${tmpl.map((t) => `<fieldset><legend>${esc(t.name)}</legend><input type="hidden" name="template" value="${esc(t.slug)}">${t.items.map((it, i) => `<label class="check"><input type="checkbox" name="tick" value="${esc(t.slug)}:${i}"> ${esc(it)}</label>`).join("")}</fieldset>`).join("")}
         <label>Feedback for ${esc(d.personName ?? "the person")} <textarea name="feedback" rows="4" maxlength="4000" placeholder="What's good, and what needs to change"></textarea></label>
         <div class="signacts"><button class="btn small" name="decision" value="approved">Approve</button><button class="clear secondary" name="decision" value="changes">Ask for changes</button></div>
         <p class="hint">Unticked checklist items are added to the feedback when you ask for changes. Nothing here affects anyone's pay or standing.</p>
       </form></section>` : ""}
+    ${passesPanel(d, detail, latest)}
+    ${withText.length >= 2 ? `<section class="panel" id="compare"><h2>What changed: v${withText[1]!.version} → v${withText[0]!.version}</h2><p class="sub">${wordCount(withText[1]!.body!)} → ${wordCount(withText[0]!.body!)} words. <ins>Added</ins> and <del>removed</del> words are marked.</p>${diffHtml(withText[1]!.body!, withText[0]!.body!)}</section>` : ""}
     <section class="panel"><h2>Versions <span class="n">${detail.versions.length}</span></h2>
       ${detail.versions.length ? `<ol class="plain versions">${detail.versions.map((v) => `<li><strong>v${v.version}</strong> · ${esc(v.submittedBy)} · ${esc(when(v.submittedAt))} · ${v.review === "approved" ? `<span class="pill ok">Approved</span>` : v.review === "changes" ? `<span class="pill warn">Changes asked</span>` : `<span class="pill">Waiting</span>`}
-        ${safeUrl(v.link) ? ` · <a href="${esc(safeUrl(v.link))}" rel="noopener noreferrer" target="_blank">Link ↗</a>` : ""}${v.note ? `<div class="sub">${esc(v.note)}</div>` : ""}${v.feedback ? `<blockquote>${esc(v.feedback)}</blockquote>` : ""}</li>`).join("")}</ol>` : `<div class="empty">Nothing handed in yet.</div>`}
+        ${safeUrl(v.link) ? ` · <a href="${esc(safeUrl(v.link))}" rel="noopener noreferrer" target="_blank">Link ↗</a>` : ""}${v.body ? ` · ${wordCount(v.body)} words` : ""}${v.note ? `<div class="sub">${esc(v.note)}</div>` : ""}${v.feedback ? `<blockquote>${esc(v.feedback)}</blockquote>` : ""}</li>`).join("")}</ol>` : `<div class="empty">Nothing handed in yet.</div>`}
     </section>
     <section class="panel" id="state"><h2>Change its state</h2>
       <form method="post" action="/production/deliverables/${d.id}/move" class="acctform"><input type="hidden" name="v" value="${d.rowVersion}">

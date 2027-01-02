@@ -6,7 +6,7 @@
 import type { FastifyReply } from "fastify";
 import { listDeliverables } from "../../db/deliverables.js";
 import { channelScope } from "../../auth/scope.js";
-import { portalAvailability, portalDeliverables } from "../pages/portal.js";
+import { portalAvailability, portalDeliverables, portalReviews } from "../pages/portal.js";
 import { portalInvoices } from "../pages/invoices.js";
 import { finPersonOf, listInvoices } from "../../db/invoices.js";
 import { legacyLoginEnabled, checkSecondFactor, confirmEnrolment, disableMfa, legacyRetirementBlockers, mfaState, regenerateRecovery, setLegacyLogin, startEnrolment } from "../../db/mfa.js";
@@ -15,6 +15,7 @@ import { addWindow, loadPolicies, removeWindow } from "../../db/people.js";
 import { editingDeadlines } from "../../production/policy.js";
 import { listPasskeys } from "../../db/passkeys.js";
 import { PASSKEY_SCRIPT } from "../passkey-script.js";
+import { passesFor } from "../../db/scriptreview.js";
 import type { FastifyInstance } from "fastify";
 import { CATEGORY_IDS, CHANNELS } from "../../catalog.js";
 import { hasDatabase } from "../../config.js";
@@ -343,6 +344,7 @@ export function registerSecurity(app: FastifyInstance): void {
     }
     const fin = hasDatabase && p.personId ? await finPersonOf(p.personId) : null;
     const myInvoices = fin ? await listInvoices({ personId: fin }, 24) : [];
+    const reviews = hasDatabase && p.personId ? await passesFor(p.personId) : [];
     const [mineDeliverables, away] = hasDatabase && p.personId
       ? await Promise.all([
           listDeliverables(channelScope(p), { personId: p.personId }),
@@ -356,7 +358,7 @@ export function registerSecurity(app: FastifyInstance): void {
       <p class="hint">Only what's assigned to you. ${p.personId ? "" : "Your account isn't linked to a person on the team yet, so nothing can be shown: ask the owner."}</p>
       ${rows.length ? `<div class="tablewrap"><table class="tbl"><thead><tr><th>Video</th><th>Channel</th><th>Work</th><th>Due</th><th>Airs</th></tr></thead><tbody>${rows.map((r) => `<tr><td>${esc(r.title ?? "Untitled")}</td><td>${esc(r.channel ?? "")}</td><td>${r.kind === "editing" ? "Edit · first cut" : `Voiceover · ${esc(r.state)}`}</td><td>${r.due ? `${esc(renderIn(r.due, ORG_TZ, "ET"))}<br><span class="sub">${esc(renderIn(r.due, TEAM_TZ, "IST"))}</span>` : "—"}</td><td>${r.air ? esc(usDate(r.air)) : "—"}</td></tr>`).join("")}</tbody></table></div>` : `<div class="empty">Nothing assigned to you right now.</div>`}
       </section>
-      ${p.personId ? portalDeliverables(mineDeliverables) + portalAvailability(away) : ""}${fin ? portalInvoices(myInvoices, today) : ""}
+      ${p.personId ? portalReviews(reviews) + portalDeliverables(mineDeliverables) + portalAvailability(away) : ""}${fin ? portalInvoices(myInvoices, today) : ""}
       <p class="hint"><a href="/team">Studio guides and policies →</a></p>`));
   });
 }

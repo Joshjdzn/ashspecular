@@ -10,6 +10,7 @@
  *   can't be probed.
  */
 import { audit } from "../../db/audit.js";
+import { addFinding, completePass, findingsOf, passesOf, resolveFinding, setPass, startScriptReview } from "../../db/scriptreview.js";
 import type { FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
 import { CHANNELS } from "../../catalog.js";
 import { channelScope, seesChannel } from "../../auth/scope.js";
@@ -29,7 +30,7 @@ import { safeUrl } from "../html.js";
 import { formId, formText, safeDate } from "../http.js";
 import { renderError } from "../page.js";
 import { renderDeliverable, renderDeliverables, videoDeliverables, type BoardFilters } from "../pages/deliverables.js";
-import { renderPortalDeliverable } from "../pages/portal.js";
+import { renderPortalDeliverable, renderReviewerPage } from "../pages/portal.js";
 import { renderVideoStages } from "../pages/productioncontrol.js";
 import { shell } from "../shell.js";
 
@@ -66,8 +67,8 @@ export function registerDeliverables(app: FastifyInstance): void {
   app.get<{ Params: { id: string }; Querystring: { msg?: string } }>("/production/deliverables/:id", async (request, reply) => {
     const d = await managed(request, formId(request.params.id));
     if (!d) return notFound(reply);
-    const [detail, templates, transitions] = await Promise.all([deliverableDetail(d.id), listTemplates(), transitionsOf(d.id)]);
-    return reply.type("text/html").send(renderDeliverable(await shell("deliverables"), d, { ...detail, transitions }, templates, formText(request.query.msg).slice(0, 200)));
+    const [detail, templates, transitions, passes, findings, people] = await Promise.all([deliverableDetail(d.id), listTemplates(), transitionsOf(d.id), passesOf(d.id), findingsOf(d.id), directory(request)]);
+    return reply.type("text/html").send(renderDeliverable(await shell("deliverables"), d, { ...detail, transitions, passes, findings, people, canApprove: Boolean(request.principal?.permissions.has("review.approve")) }, templates, formText(request.query.msg).slice(0, 200)));
   });
 
   // Board moves: drag and drop and the Move menu post here.
@@ -102,7 +103,7 @@ export function registerDeliverables(app: FastifyInstance): void {
     let feedback = formText(b.feedback).slice(0, 4000);
     const missing = checklist.flatMap((c) => c.missing);
     if (decision === "changes" && missing.length) feedback = `${feedback}${feedback ? "\n\n" : ""}Still to do: ${missing.join("; ")}.`;
-    const problem = await reviewVersion(d.id, { decision, feedback, checklist: checklist.length ? checklist : null, by: who(request), canApprove: decision === "changes" || Boolean(request.principal?.permissions.has("review.approve")), expectedVersion: formId(b.v) });
+    const problem = await reviewVersion(d.id, { decision, feedback, checklist: checklist.length ? checklist : null, by: who(request), canApprove: decision === "changes" || Boolean(request.principal?.permissions.has("review.approve")), expectedVersion: formId(b.v), intendedVersion: formId(b.version), override: b.override_ok === "1" ? formText(b.override).slice(0, 500) : undefined });
     return reply.redirect(back(d.id, problem ?? (decision === "approved" ? "Approved." : "Sent back with your feedback.")));
   });
 
@@ -189,6 +190,73 @@ export function registerDeliverables(app: FastifyInstance): void {
     return reply.redirect(`/production/schedule?msg=${encodeURIComponent(r === "stale" ? "Someone else changed that deliverable just now. Check it and assign again." : "Assigned.")}#suggest`);
   });
 
+  // ── script review, pass by pass (S03 §10) ─────────────────────────────────
+  app.post<{ Params: { id: string } }>("/production/deliverables/:id/review/start", async (request, reply) => {
+    const d = await managed(request, formId(request.params.id));
+    if (!d) return notFound(reply);
+    if (d.kind !== "script") return reply.redirect(back(d.id, "Pass-by-pass review is for scripts."));
+    const added = await startScriptReview(d.id, who(request));
+    return reply.redirect(back(d.id, added ? "Script review set up: passes A–I." : "The review is already set up.") + "#passes");
+  });
+  app.post<{ Params: { id: string; code: string }; Body: { reviewer?: string; stage?: string; state?: string } }>("/production/deliverables/:id/review/pass/:code", async (request, reply) => {
+    const d = await managed(request, formId(request.params.id));
+    if (!d) return notFound(reply);
+    const b = request.body ?? {};
+    const reviewer = b.reviewer === undefined ? undefined : b.reviewer === "" ? null : formId(b.reviewer);
+    if (reviewer && !(await directory(request)).some((p) => p.id === reviewer)) return reply.redirect(back(d.id, "That person isn't on the team.") + "#passes");
+    const state = b.state === "skipped" || b.state === "open" ? b.state : undefined;
+    const problem = await setPass(d.id, String(request.params.code).slice(0, 2).toUpperCase(), { ...(reviewer !== undefined ? { reviewerPersonId: reviewer } : {}), ...(b.stage ? { stage: Number(b.stage) } : {}), ...(state ? { state } : {}) }, who(request));
+    return reply.redirect(back(d.id, problem ?? "Saved.") + "#passes");
+  });
+  app.post<{ Params: { id: string; code: string }; Body: { notes?: string } }>("/production/deliverables/:id/review/pass/:code/done", async (request, reply) => {
+    const d = await managed(request, formId(request.params.id));
+    if (!d) return notFound(reply);
+    const problem = await completePass(d.id, String(request.params.code).slice(0, 2).toUpperCase(), formText(request.body?.notes), who(request));
+    return reply.redirect(back(d.id, problem ?? "Pass finished.") + "#passes");
+  });
+  app.post<{ Params: { id: string }; Body: { pass?: string; body?: string; blocking?: string } }>("/production/deliverables/:id/review/findings", async (request, reply) => {
+    const d = await managed(request, formId(request.params.id));
+    if (!d) return notFound(reply);
+    const problem = await addFinding(d.id, { passCode: formText(request.body?.pass).slice(0, 2).toUpperCase(), body: formText(request.body?.body), blocking: request.body?.blocking === "1", by: who(request) });
+    return reply.redirect(back(d.id, problem ?? "Finding added.") + "#findings");
+  });
+  app.post<{ Params: { id: string; fid: string }; Body: { resolution?: string } }>("/production/deliverables/:id/review/findings/:fid/resolve", async (request, reply) => {
+    const d = await managed(request, formId(request.params.id));
+    const fid = formId(request.params.fid);
+    if (!d || !fid) return notFound(reply);
+    const problem = await resolveFinding(d.id, fid, formText(request.body?.resolution), who(request));
+    return reply.redirect(back(d.id, problem ?? "Resolved.") + "#findings");
+  });
+
+  // A reviewer's own passes: they see the script and instructions, finish their pass, raise findings.
+  async function reviewing(request: FastifyRequest, id: number | null) {
+    const p = request.principal;
+    const d = id && hasDatabase ? await getDeliverable(id) : null;
+    if (!d || !p?.personId) return null;
+    const passes = await passesOf(d.id);
+    return passes.some((x) => x.reviewerPersonId === p.personId) ? { d, passes, personId: p.personId } : null;
+  }
+  app.get<{ Params: { id: string }; Querystring: { msg?: string } }>("/me/reviews/:id", async (request, reply) => {
+    const r = await reviewing(request, formId(request.params.id));
+    if (!r) return notFound(reply);
+    const [detail, findings] = await Promise.all([deliverableDetail(r.d.id), findingsOf(r.d.id)]);
+    return reply.type("text/html").send(renderReviewerPage(r.d, r.passes, findings, detail.versions, r.personId, formText(request.query.msg).slice(0, 200)));
+  });
+  app.post<{ Params: { id: string; code: string }; Body: { notes?: string } }>("/me/reviews/:id/:code/done", async (request, reply) => {
+    const r = await reviewing(request, formId(request.params.id));
+    if (!r) return notFound(reply);
+    const problem = await completePass(r.d.id, String(request.params.code).slice(0, 2).toUpperCase(), formText(request.body?.notes), request.principal?.label ?? "", r.personId);
+    return reply.redirect(`/me/reviews/${r.d.id}?msg=${encodeURIComponent(problem ?? "Pass finished. Thank you.")}`);
+  });
+  app.post<{ Params: { id: string }; Body: { pass?: string; body?: string; blocking?: string } }>("/me/reviews/:id/findings", async (request, reply) => {
+    const r = await reviewing(request, formId(request.params.id));
+    if (!r) return notFound(reply);
+    const code = formText(request.body?.pass).slice(0, 2).toUpperCase();
+    if (!r.passes.some((x) => x.code === code && x.reviewerPersonId === r.personId)) return reply.redirect(`/me/reviews/${r.d.id}?msg=${encodeURIComponent("Raise findings from your own pass.")}`);
+    const problem = await addFinding(r.d.id, { passCode: code, body: formText(request.body?.body), blocking: request.body?.blocking === "1", by: request.principal?.label ?? "" });
+    return reply.redirect(`/me/reviews/${r.d.id}?msg=${encodeURIComponent(problem ?? "Finding added.")}`);
+  });
+
   // ── the contractor's side ─────────────────────────────────────────────────
   async function mine(request: FastifyRequest, id: number | null) {
     const p = request.principal;
@@ -214,7 +282,8 @@ export function registerDeliverables(app: FastifyInstance): void {
     // Bits: the format is checked as it's handed in (exact words, panels); AI imagery can't be handed in at all.
     const check = isBitsChannel(d.channel) ? bitsCheck({ script: String(request.body?.script ?? "").slice(0, 20_000), panels: /^\d{1,3}$/.test(request.body?.panels ?? "") ? Number(request.body?.panels) : null, aiImagery: request.body?.ai === "1" }) : null;
     if (check?.blocking) return reply.redirect(`/me/deliverables/${d.id}?msg=${encodeURIComponent(check.problems.find((p) => p.includes("AI imagery"))!)}`);
-    const r = await submitVersion(d.id, { link, note, by: request.principal?.label ?? "", ...(check ? { checks: { bits: check } } : {}) });
+    const body = d.kind === "script" || d.kind === "short" ? String(request.body?.script ?? "").slice(0, 100_000) : "";
+    const r = await submitVersion(d.id, { link, note, by: request.principal?.label ?? "", body, ...(check ? { checks: { bits: check } } : {}) });
     const flagged = check?.problems.length ? ` Format: ${check.problems.join(" ")}` : "";
     return reply.redirect(`/me/deliverables/${d.id}?msg=${encodeURIComponent(r.ok ? `Version ${r.version} handed in. You'll see the feedback here.${flagged}` : r.reason)}`);
   });

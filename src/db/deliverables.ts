@@ -9,7 +9,9 @@ import { transitionProblem, type DeliverableKind, type DeliverableState, type Tr
 import { canonicalItems, capacityOf, OWNER_ID, type SItem, type SPerson } from "../production/schedule.js";
 import { loadPeople, loadWork, ownerDaysOff } from "./people.js";
 import { shiftDate } from "../parse/derive.js";
+import { approvalBlockers, overridable } from "../production/scriptreview.js";
 import { audit } from "./audit.js";
+import { findingsOf, passesOf } from "./scriptreview.js";
 import { inTransaction, pool, type Db } from "./pool.js";
 
 export interface Deliverable {
@@ -19,7 +21,7 @@ export interface Deliverable {
   /** Bumped on every change (S03-F08): a form carries it, and a stale one is refused instead of overwriting. */
   rowVersion: number;
 }
-export interface Version { id: number; version: number; link: string; note: string; checks: unknown; submittedBy: string; submittedAt: Date; review: "pending" | "approved" | "changes"; feedback: string; checklist: unknown; reviewedBy: string | null; reviewedAt: Date | null }
+export interface Version { id: number; version: number; link: string; note: string; checks: unknown; body: string | null; submittedBy: string; submittedAt: Date; review: "pending" | "approved" | "changes"; feedback: string; checklist: unknown; reviewedBy: string | null; reviewedAt: Date | null }
 export interface Extension { id: number; requestedDue: Date; previousDue: Date | null; reason: string; state: "pending" | "approved" | "declined"; requestedBy: string; decidedBy: string | null; createdAt: Date }
 
 const SELECT = `SELECT d.*, pe.display_name AS person_name, r.title AS record_title, to_char(r.air_date, 'YYYY-MM-DD') AS air,
@@ -62,7 +64,7 @@ export async function deliverableDetail(id: number): Promise<{ versions: Version
     pool.query("SELECT * FROM deliverable_extensions WHERE deliverable_id = $1 ORDER BY created_at DESC", [id]),
   ]);
   return {
-    versions: v.rows.map((r) => ({ id: Number(r.id), version: Number(r.version), link: String(r.link), note: String(r.note), checks: r.checks ?? null, submittedBy: String(r.submitted_by), submittedAt: r.submitted_at, review: r.review, feedback: String(r.feedback), checklist: r.checklist, reviewedBy: r.reviewed_by, reviewedAt: r.reviewed_at })),
+    versions: v.rows.map((r) => ({ id: Number(r.id), version: Number(r.version), link: String(r.link), note: String(r.note), checks: r.checks ?? null, body: r.body ?? null, submittedBy: String(r.submitted_by), submittedAt: r.submitted_at, review: r.review, feedback: String(r.feedback), checklist: r.checklist, reviewedBy: r.reviewed_by, reviewedAt: r.reviewed_at })),
     extensions: x.rows.map((r) => ({ id: Number(r.id), requestedDue: r.requested_due, previousDue: r.previous_due, reason: String(r.reason), state: r.state, requestedBy: String(r.requested_by), decidedBy: r.decided_by, createdAt: r.created_at })),
   };
 }
@@ -111,7 +113,7 @@ async function touch(c: Db, id: number, expectedVersion: number | null | undefin
 }
 
 /** The person hands in a version. Only from To do or Changes asked; the deliverable goes to review. */
-export async function submitVersion(id: number, v: { link: string; note: string; by: string; checks?: unknown }): Promise<{ ok: true; version: number } | { ok: false; reason: string }> {
+export async function submitVersion(id: number, v: { link: string; note: string; by: string; checks?: unknown; body?: string }): Promise<{ ok: true; version: number } | { ok: false; reason: string }> {
   return inTransaction(async (c) => {
     const { rows } = await c.query("SELECT state FROM deliverables WHERE id = $1 FOR UPDATE", [id]);
     if (!rows[0]) return { ok: false, reason: "Not found." };
@@ -120,21 +122,41 @@ export async function submitVersion(id: number, v: { link: string; note: string;
     if (!moved.ok) return { ok: false, reason: "This can't take a new version now." };
     const n = await c.query("SELECT COALESCE(max(version), 0) + 1 AS n FROM deliverable_versions WHERE deliverable_id = $1", [id]);
     const version = Number(n.rows[0].n);
-    await c.query("INSERT INTO deliverable_versions (deliverable_id, version, link, note, submitted_by, checks) VALUES ($1, $2, $3, $4, $5, $6)", [id, version, v.link, v.note, v.by, v.checks === undefined ? null : JSON.stringify(v.checks)]);
+    await c.query("INSERT INTO deliverable_versions (deliverable_id, version, link, note, submitted_by, checks, body) VALUES ($1, $2, $3, $4, $5, $6, $7)", [id, version, v.link, v.note, v.by, v.checks === undefined ? null : JSON.stringify(v.checks), v.body?.trim() ? v.body.slice(0, 100_000) : null]);
     await audit({ action: "deliverable.submitted", entityType: "deliverable", entityId: id, after: { version } }, c);
     return { ok: true, version };
   });
 }
 
-/** A reviewer approves the latest version or asks for changes (with feedback and the checklist they ticked). */
-export async function reviewVersion(id: number, r: { decision: "approved" | "changes"; feedback: string; checklist: unknown; by: string; canApprove?: boolean; expectedVersion?: number | null }): Promise<string | null> {
+/**
+ * A reviewer approves the latest version or asks for changes (with feedback and the checklist they ticked).
+ * Approval checks (S03-F07): the version they looked at (`intendedVersion`) is still the latest; and when
+ * the script has review passes, every pass is done or skipped and no blocking finding is open — unless a
+ * manager overrides with a reason, which is recorded.
+ */
+export async function reviewVersion(id: number, r: { decision: "approved" | "changes"; feedback: string; checklist: unknown; by: string; canApprove?: boolean; expectedVersion?: number | null; intendedVersion?: number | null; override?: string }): Promise<string | null> {
   return inTransaction(async (c) => {
+    await c.query("SELECT id FROM deliverables WHERE id = $1 FOR UPDATE", [id]);
     const v = await c.query("SELECT id, version FROM deliverable_versions WHERE deliverable_id = $1 ORDER BY version DESC LIMIT 1", [id]);
-    const moved = await transition(c, id, r.decision, "review", { actor: "manager", canApprove: r.canApprove ?? true, feedback: r.feedback, by: r.by, expectedVersion: r.expectedVersion });
+    const latest = v.rows[0] ? Number(v.rows[0].version) : null;
+    if (r.intendedVersion != null && latest !== null && r.intendedVersion !== latest) return `You were looking at version ${r.intendedVersion}, but version ${latest} has been handed in since. Review the new one.`;
+    let override = "";
+    if (r.decision === "approved") {
+      const [passes, findings] = await Promise.all([passesOf(id, c), findingsOf(id, c)]);
+      if (passes.length) {
+        const blockers = approvalBlockers({ passes, findings, intendedVersion: r.intendedVersion ?? null, latestVersion: latest });
+        if (blockers.length) {
+          if (!r.override?.trim() || !overridable(blockers)) return `Not yet: ${blockers.join(" ")}${overridable(blockers) ? " A manager can approve anyway with a reason." : ""}`;
+          override = r.override.trim().slice(0, 500);
+          await audit({ action: "deliverable.approval_override", entityType: "deliverable", entityId: id, after: { blockers }, reason: override }, c);
+        }
+      }
+    }
+    const moved = await transition(c, id, r.decision, "review", { actor: "manager", canApprove: r.canApprove ?? true, feedback: override ? `${r.feedback}${r.feedback ? "\n\n" : ""}Approved over: ${override}` : r.feedback, by: r.by, expectedVersion: r.expectedVersion });
     if (!moved.ok) return moved.reason === "That move isn't possible from here." ? "There's no version waiting for review." : moved.reason;
     if (!v.rows[0]) throw new Error("a submitted deliverable has no version");
     await c.query("UPDATE deliverable_versions SET review = $2, feedback = $3, checklist = $4, reviewed_by = $5, reviewed_at = now() WHERE id = $1", [v.rows[0].id, r.decision, r.feedback, r.checklist === null ? null : JSON.stringify(r.checklist), r.by]);
-    await audit({ action: `deliverable.${r.decision === "approved" ? "approved" : "changes_requested"}`, entityType: "deliverable", entityId: id, after: { version: Number(v.rows[0].version) } }, c);
+    await audit({ action: `deliverable.${r.decision === "approved" ? "approved" : "changes_requested"}`, entityType: "deliverable", entityId: id, after: { version: latest, override: override || undefined } }, c);
     return null;
   });
 }
@@ -146,6 +168,7 @@ export async function reviewVersion(id: number, r: { decision: "approved" | "cha
  */
 export async function moveDeliverable(id: number, to: DeliverableState, action: TransitionAction, opts: { by: string; canApprove: boolean; reason?: string; expectedVersion?: number | null }): Promise<{ ok: true; from: DeliverableState } | { ok: false; reason: string; stale?: boolean }> {
   return inTransaction(async (c) => {
+    if (action === "review" && (await c.query("SELECT 1 FROM review_passes WHERE deliverable_id = $1 LIMIT 1", [id])).rows.length) return { ok: false, reason: "This script has review passes: approve it from its review page." };
     const moved = await transition(c, id, to, action, { actor: "manager", canApprove: opts.canApprove, reason: opts.reason, feedback: action === "review" ? "Approved from the board." : undefined, by: opts.by, expectedVersion: opts.expectedVersion });
     if (!moved.ok) return moved;
     if (action === "review") await c.query("UPDATE deliverable_versions SET review = 'approved', feedback = 'Approved from the board.', reviewed_by = $2, reviewed_at = now() WHERE id = (SELECT id FROM deliverable_versions WHERE deliverable_id = $1 ORDER BY version DESC LIMIT 1)", [id, opts.by]);

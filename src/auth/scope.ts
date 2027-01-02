@@ -57,10 +57,11 @@ interface ScopedRoute {
 export const SCOPED_ROUTES: ScopedRoute[] = [
   // Specific before general: the contractor's deliverable routes carry an entity check the broad /me rule would skip (S03-F06).
   { test: /^\/me\/deliverables\/(\d+)(\/|$)/, methods: ["GET", "POST"], entity: "deliverable" },
+  { test: /^\/me\/reviews\/(\d+)(\/|$)/, methods: ["GET", "POST"], entity: "deliverable" },
   { test: /^\/(me|me\/invoices|me\/availability(\/\d+\/remove)?|account(\/.*)?|logout|whats-new)$/, methods: ["GET", "POST"] },
   { test: /^\/production\/deliverables$/, methods: ["GET"] },
   { test: /^\/production\/schedule$/, methods: ["GET"] },
-  { test: /^\/production\/deliverables\/(\d+)(\/(move|review|assign))?$/, methods: ["GET", "POST"], entity: "deliverable" },
+  { test: /^\/production\/deliverables\/(\d+)(\/(move|review|assign)(\/.*)?)?$/, methods: ["GET", "POST"], entity: "deliverable" },
   { test: /^\/production\/deliverables\/extensions\/(\d+)\/decide$/, methods: ["POST"], entity: "extension" },
   { test: /^\/production\/shorts\/batches$/, methods: ["POST"] },
   { test: /^\/production\/shorts\/batches\/(\d+)\/state$/, methods: ["POST"], entity: "batch" },

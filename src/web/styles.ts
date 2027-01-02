@@ -852,6 +852,16 @@ button.nav { border: 0; cursor: pointer; font-family: var(--ui); }
 .ftip b { display: block; font-family: var(--display); font-size: 13px; }
 /* sign-out: the note on the sign-in page after signing out */
 .login .note { color: var(--dim); font-size: 13px; margin-bottom: 10px; }
+/* Script review (Sprint 03 §10): passes, findings, word-by-word comparison */
+.passes .pass { padding: 10px 0; border-top: 1px solid var(--line); }
+.passes .pass:first-child { border-top: 0; }
+.passes .pass.done strong, .passes .pass.skipped strong { color: var(--ink3); }
+.passes details summary, .exception summary { cursor: pointer; color: var(--ink3); font-size: 13px; margin-top: 4px; }
+.findings li { padding: 6px 0; }
+.wdiff { line-height: 1.7; font-size: 14px; overflow-wrap: anywhere; }
+.wdiff ins { background: rgba(86, 201, 144, 0.18); color: var(--ink); text-decoration: none; border-radius: 3px; padding: 0 2px; }
+.wdiff del { background: rgba(242, 104, 94, 0.18); color: var(--ink3); border-radius: 3px; padding: 0 2px; }
+.scripttext { white-space: pre-wrap; line-height: 1.6; font-size: 14px; overflow-wrap: anywhere; margin-top: 8px; }
 /* Bits format check (Sprint 03) */
 .bitsfmt { border: 1px solid var(--line); border-radius: 12px; padding: 10px 12px; display: flex; flex-direction: column; gap: 8px; min-width: 0; max-width: 100%; }
 .bitsfmt textarea { width: 100%; }

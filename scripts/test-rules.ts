@@ -3948,6 +3948,23 @@ section("Scheduling accuracy — eligibility, confirmed absences, overdue work, 
   t("person capacity bounds: halves from ½ to 10, empty for the studio's", [s.personCapacityOf("2.5"), s.personCapacityOf(""), s.personCapacityOf("0"), s.personCapacityOf("2.3"), s.personCapacityOf("11")], [2.5, null, undefined, undefined, undefined]);
 }
 
+section("Script review — passes A–I, stages, blocking findings, approval checks (S03 §10, F07)");
+{
+  const r = await import("../src/production/scriptreview.js");
+  t("the template has Specular's nine passes in order", r.SCRIPT_PASSES.map((p) => p.code).join(""), "ABCDEFGHI");
+  t("retention keeps approved surviving text; consistency protects continuity", [r.SCRIPT_PASSES.find((p) => p.code === "F")!.instructions.includes("Keep approved surviving text"), r.SCRIPT_PASSES.find((p) => p.code === "H")!.instructions.includes("continuity")], [true, true]);
+  const passes = r.SCRIPT_PASSES.map((p) => ({ code: p.code, label: p.label, stage: p.stage, state: "open" as const, reviewerPersonId: null, version: null }));
+  t("stage 1 runs side by side; retention waits for stage 1; final waits for everything", [r.activePasses(passes).map((p) => p.code).join(""), r.passWaitingOn(passes, "F").join(""), r.passWaitingOn(passes, "I").length], ["ABCDE", "ABCDE", 8]);
+  const done = passes.map((p) => ({ ...p, state: (p.code === "C" ? "skipped" : "done") as "done" | "skipped" }));
+  t("a skipped pass doesn't hold up later stages or count in progress", [r.passWaitingOn(done.map((p) => (p.code === "I" ? { ...p, state: "open" as const } : p)), "I"), r.reviewProgress(done, []).total], [[], 8]);
+  const blocking = [{ id: 1, passCode: "D", blocking: true, resolved: false }];
+  t("approval needs every pass finished and no open blocking finding", [r.approvalBlockers({ passes: done, findings: [], intendedVersion: 2, latestVersion: 2 }), r.approvalBlockers({ passes: done, findings: blocking, intendedVersion: 2, latestVersion: 2 }), r.approvalBlockers({ passes, findings: [], intendedVersion: 2, latestVersion: 2 })[0]!.slice(0, 19)], [[], ["1 blocking finding not resolved."], "Passes still open: "]);
+  const stale = r.approvalBlockers({ passes: done, findings: [], intendedVersion: 1, latestVersion: 2 });
+  t("approving a version that's no longer the latest is refused, and that can't be overridden", [stale[0]!.startsWith("You were looking at version 1"), r.overridable(stale), r.overridable(["1 blocking finding not resolved."])], [true, false, true]);
+  t("comparison marks kept, added and removed words", r.wordDiff("He ran to the old tower", "He ran to the tower at dawn"), [{ op: "same", text: "He ran to the" }, { op: "del", text: "old" }, { op: "same", text: "tower" }, { op: "add", text: "at dawn" }]);
+  t("…and gives up politely on versions too different to mark up", r.wordDiff("a b c d", "w x y z", 3), null);
+}
+
 console.log(
   `\n${pass} passed, ${fail} failed\n`,
 );
