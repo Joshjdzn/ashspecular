@@ -20,10 +20,16 @@ import { config } from "../config.js";
 import type { StoredRecord } from "../db/records.js";
 import { ORG_TZ } from "../parse/derive.js";
 
+/** Changes when someone makes a new feed link (Settings → Security); every older link stops working. */
+let feedEpoch = "";
+export function setFeedEpoch(value: string): void {
+  feedEpoch = value;
+}
+
 export function feedKey(): string {
   const set = process.env.CALENDAR_FEED_KEY?.trim();
   if (set) return set;
-  return createHmac("sha256", config.sessionSecret).update("calendar-feed-v1").digest("base64url").slice(0, 32);
+  return createHmac("sha256", config.sessionSecret).update(feedEpoch ? `calendar-feed-v1|${feedEpoch}` : "calendar-feed-v1").digest("base64url").slice(0, 32);
 }
 
 export function checkFeedKey(given: string | undefined): boolean {

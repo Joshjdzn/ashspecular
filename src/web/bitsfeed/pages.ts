@@ -3,6 +3,7 @@
  * first), and Sources & settings (the tags watched per channel, the caps,
  * re-scoring). Every card links to its original post.
  */
+import { SCRIPT_OPEN } from "../csp.js";
 import { ORG_TZ, dateIn, usDate } from "../../parse/derive.js";
 import { IDEA_BOUNDS, type Feed, type FeedTab, type IdeaRow, type IdeaSettings, type SourceRow, type UsageRow } from "../../db/ideas.js";
 import type { ScoreBreakdown, SimilarMatch } from "../../ideas/score.js";
@@ -228,7 +229,7 @@ export function ideaCard(s: SourceRow, back = "/ideas"): string {
           full || cls
             ? `<form method="post" action="/ideas/s/${s.id}/classify" class="iclsf" data-act title="The clarification tag on the Short: ${tag ? esc(tag) : "none (canon)"}">
                 <input type="hidden" name="back" value="${esc(back)}">
-                <select name="classification" class="icls ${cls === "CANON" ? "canon" : ""}" onchange="this.form.requestSubmit ? this.form.requestSubmit() : this.form.submit()">${classOptions(cls)}</select>
+                <select name="classification" class="icls ${cls === "CANON" ? "canon" : ""}" data-autosubmit>${classOptions(cls)}</select>
               </form>`
             : ""
         }
@@ -293,7 +294,7 @@ export function ideaRowCard(i: IdeaRow): string {
       </div>
       <form method="post" action="/ideas/i/${i.id}/status" class="istatus" data-act>
         <input type="hidden" name="back" value="/ideas?tab=approved">
-        <select name="status" onchange="this.form.requestSubmit ? this.form.requestSubmit() : this.form.submit()">${IDEA_STATUSES.map((st) => `<option value="${st.id}"${st.id === i.status ? " selected" : ""}>${esc(st.label)}</option>`).join("")}</select>
+        <select name="status" data-autosubmit>${IDEA_STATUSES.map((st) => `<option value="${st.id}"${st.id === i.status ? " selected" : ""}>${esc(st.label)}</option>`).join("")}</select>
       </form>
     </header>
     <h3 class="ihl">${esc(i.title)}</h3>
@@ -496,7 +497,7 @@ export function renderIdeaSources(shell: Shell, d: SourcesPageData): string {
       </form>
       <div class="ifacts">
         <form method="post" action="/ideas/sources/feed/${f.id}/poll"><button class="ibtn subtle"${f.enabled ? "" : " disabled"}>Read now</button></form>
-        <form method="post" action="/ideas/sources/feed/${f.id}/delete" onsubmit="return confirm('Stop watching #${esc(f.query).replace(/'/g, "")}? Posts it found stay.')"><button class="ibtn subtle">Remove</button></form>
+        <form method="post" action="/ideas/sources/feed/${f.id}/delete" data-confirm="Stop watching #${esc(f.query)}? Posts it found stay."><button class="ibtn subtle">Remove</button></form>
       </div>
     </li>`;
   const groups = [...byChannel]
@@ -539,7 +540,7 @@ export function renderIdeaSources(shell: Shell, d: SourcesPageData): string {
 // ── behaviour ─────────────────────────────────────────────────────────────
 
 /** Card actions in place: the card is swapped for its new state, no reload, no jump. */
-const CARD_SCRIPT = `<script>
+const CARD_SCRIPT = `${SCRIPT_OPEN}
 (function () {
   document.addEventListener("submit", function (e) {
     var form = e.target;

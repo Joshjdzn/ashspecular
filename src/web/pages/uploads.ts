@@ -3,6 +3,9 @@
  * against its channel's usual, Shorts' daily view, ideas from what worked,
  * Gaming's series, and one channel on its own page.
  */
+import { parseListQuery, pickVideos, type ListQuery } from "../videolist.js";
+import { SCRIPT_OPEN } from "../csp.js";
+import { voApproved, voStage } from "../../narration/status.js";
 import { CATEGORIES, CHANNELS, type CategoryId, contrastRatio } from "../../catalog.js";
 import { type ChannelCadence, type DailyCadence, type PaceState, STORIES_EVERY_DAYS, dayOf, daysBetween } from "../cadence.js";
 import type { ChannelLink, Upload } from "../../jobs/youtube.js";
@@ -351,7 +354,7 @@ function ideasPanel(
     ? `<form method="get" action="/uploads" class="ichan">
         <input type="hidden" name="cat" value="${category}">
         <label>Ideas for
-          <select name="ch" onchange="this.form.submit()">
+          <select name="ch" data-autosubmit>
             <option value="">all ${esc(catLabel)} channels</option>
             ${channels.map((c) => `<option value="${esc(c)}"${c === channel ? " selected" : ""}>${esc(c)}</option>`).join("")}
           </select>
@@ -452,6 +455,8 @@ const PACE: Record<PaceState, { label: string; icon: string; cls: string }> = {
 /** One channel on the Uploads page by itself. */
 export interface ChannelFocus {
   channel: string;
+  /** The every-video list's sort, filter and page. */
+  list?: ListView;
   /** Every upload the board has for it, newest first. */
   all: Upload[];
   /** Stories only: Story Lab ideas ranked by how well they fit this channel, and why. */
@@ -470,7 +475,9 @@ export function boardStage(r: StoredRecord, today: string): { group: BoardGroup;
   if (r.uploadedAt) return { group: "uploaded", label: "Uploaded", tone: "ok" };
   if (r.pausedAt) return { group: "paused", label: "Paused", tone: "" };
   const group: BoardGroup = !r.airDate ? "unscheduled" : r.airDate < today ? "overdue" : "upcoming";
-  if (r.status === "done" || r.voState === "approved") return { group, label: "VO in · to cut", tone: group === "overdue" ? "late" : "ok" };
+  const stage = voStage(r);
+  if (voApproved(stage)) return { group, label: "VO in · to cut", tone: group === "overdue" ? "late" : "ok" };
+  if (stage === "submitted") return { group, label: `${r.voNarrator ? `${r.voNarrator}: ` : ""}VO submitted · awaiting approval`, tone: group === "overdue" ? "late" : "wait" };
   if (r.noScriptAt || !scriptFor({ id: r.id, code: r.code, title: r.title })) return { group, label: "Waiting on its script", tone: group === "overdue" ? "late" : "warn" };
   if (r.voOwner === "narrator") {
     const who = r.voNarrator ? `${r.voNarrator}: ` : "";
@@ -525,7 +532,7 @@ function boardVideosPanel(f: ChannelFocus, today: string): string {
     </div>
     <div class="bvlist" id="bvlist" data-show="notup">${rows || `<p class="hint">Nothing on the board for this channel yet.</p>`}</div>
     <p class="hint bvnone">Nothing here.</p>
-    <script>
+    ${SCRIPT_OPEN}
     (function () {
       var box = document.getElementById("boardvid"), list = document.getElementById("bvlist"), key = "bv_filter";
       function show(g) {
@@ -665,9 +672,8 @@ function outlierPanel(
  * Every video the board has for the channel — views, how it did against the
  * usual, its tier — sortable and filterable, sixty at a time.
  */
-function everyVideoPanel(f: ChannelFocus, perf: Map<string, Performance>, shorts: Map<string, ShortScore> | null, now: Date): string {
-  void now;
-  return videoListPanel(f.all, perf, shorts, null);
+function everyVideoPanel(f: ChannelFocus, perf: Map<string, Performance>, shorts: Map<string, ShortScore> | null): string {
+  return videoListPanel(f.all, perf, shorts, null, f.list ?? { q: parseListQuery({}), base: `/uploads` });
 }
 
 /** "Specular Manga" → "Manga". */
@@ -675,20 +681,40 @@ const shortName = (name: string) => name.replace(/^Specular\s+/i, "");
 
 /**
  * The every-video list: views, how each did against its channel's usual, its
- * tier — sortable and filterable, sixty at a time. Given channels, it's every
- * video on all of them: each row says its channel, and a Channels menu turns
- * channels off and on (remembered in this browser, per `key`).
+ * tier — sorted, filtered and paged on the server (F12), a hundred at a time.
+ * Given channels, it's every video on all of them: each row says its channel,
+ * and a Channels menu turns channels off and on (remembered in this browser,
+ * per `key`, in a cookie the server reads).
  */
-function videoListPanel(all: Upload[], perf: Map<string, Performance>, shorts: Map<string, ShortScore> | null, many: { channels: string[]; key: string; paused: Set<string> } | null): string {
-  const SHOW = 60;
+export interface ListView {
+  q: ListQuery;
+  /** The page's own path with its other parameters (e.g. "/uploads/all?cat=stories"). */
+  base: string;
+}
+
+function videoListPanel(all: Upload[], perf: Map<string, Performance>, shorts: Map<string, ShortScore> | null, many: { channels: string[]; key: string; paused: Set<string> } | null, view: ListView): string {
   const idx = new Map((many?.channels ?? []).map((c, i) => [c, i]));
-  const rows = all
-    .map((u, i) => {
-      const j = judged(u, perf, shorts);
+  const off = many ? view.q.off ?? new Set<number>() : null;
+  const scored = all.map((u) => {
+    const j = judged(u, perf, shorts);
+    return { u, j, t: u.publishedAt.getTime(), v: u.views ?? -1, m: j ? j.multiple : -1, k: j?.kind ?? "none", c: many ? idx.get(u.channel) ?? -1 : -1 };
+  });
+  const got = pickVideos(scored, { ...view.q, off });
+  const href = (change: Partial<{ sort: string; f: string; page: number }>) => {
+    const sp = new URLSearchParams();
+    const sort = change.sort ?? view.q.sort, f = change.f ?? view.q.only, page = change.page ?? 1;
+    if (sort !== "t") sp.set("sort", sort);
+    if (f !== "all") sp.set("f", f);
+    if (page > 1) sp.set("page", String(page));
+    if (many && view.q.off) { sp.append("ch", "-"); many.channels.forEach((_c, i) => { if (!off!.has(i)) sp.append("ch", String(i)); }); }
+    const qs = sp.toString();
+    return `${view.base}${qs ? (view.base.includes("?") ? "&" : "?") + qs : ""}#everyvid`;
+  };
+  const rows = got.rows
+    .map(({ u, j }) => {
       const age = relativeDay(dayOf(u.publishedAt));
       const chan = many ? `<span class="evc" style="--c:${channelColour(u.channel)}"><i></i>${esc(shortName(u.channel))}</span>` : "";
-      return `<a class="evrow ${j?.kind ?? "none"}" href="${esc(safeUrl(u.url))}" target="_blank" rel="noreferrer"
-        data-t="${u.publishedAt.getTime()}" data-v="${u.views ?? -1}" data-m="${j ? j.multiple.toFixed(4) : -1}" data-k="${j?.kind ?? "none"}"${many ? ` data-c="${idx.get(u.channel) ?? -1}"` : ""}${i >= SHOW ? " hidden" : ""}>
+      return `<a class="evrow ${j?.kind ?? "none"}" href="${esc(safeUrl(u.url))}" target="_blank" rel="noreferrer">
         <span class="evm ${j ? (j.multiple >= 1 ? "up" : "down") : ""}" title="${esc(j ? `${formatMultiple(j.multiple)} the channel's usual · ${j.note}` : "Not scored yet")}">${j ? esc(formatMultiple(j.multiple)) : "—"}</span>
         <span class="evt">${esc(u.title)}</span>
         <span class="evd">${chan}${esc(usDate(dayOf(u.publishedAt)))} · ${esc(age)}</span>
@@ -697,90 +723,50 @@ function videoListPanel(all: Upload[], perf: Map<string, Performance>, shorts: M
       </a>`;
     })
     .join("");
-  const n = all.length;
   const counts = new Map<string, number>();
   for (const u of all) counts.set(u.channel, (counts.get(u.channel) ?? 0) + 1);
+  const shownCount = many ? many.channels.filter((_c, i) => !off!.has(i)).length : 0;
+  const keep = `${view.q.sort !== "t" ? `<input type="hidden" name="sort" value="${view.q.sort}">` : ""}${view.q.only !== "all" ? `<input type="hidden" name="f" value="${view.q.only}">` : ""}`;
+  const baseParams = [...new URLSearchParams(view.base.split("?")[1] ?? "")].map(([k, v]) => `<input type="hidden" name="${esc(k)}" value="${esc(v)}">`).join("");
   const menu = many
-    ? `<details class="evchans" id="evchans"><summary class="tab">Channels <b id="evchn">${many.channels.length}/${many.channels.length}</b></summary><div>
+    ? `<details class="evchans" id="evchans"><summary class="tab">Channels <b id="evchn">${shownCount}/${many.channels.length}</b></summary><form method="get" action="${esc(view.base.split("?")[0] ?? "")}#everyvid" data-evchans="${esc(`ev_off_${many.key}`)}">${baseParams}${keep}<input type="hidden" name="ch" value="-">
         <div class="evchall"><button type="button" data-all="1">All</button><button type="button" data-all="0">None</button></div>
-        ${many.channels.map((c, i) => `<label style="--c:${channelColour(c)}"><input type="checkbox" value="${i}" checked><i></i>${esc(shortName(c))}${many.paused.has(c) ? " ⏸" : ""}<small>${counts.get(c) ?? 0}</small></label>`).join("")}
-      </div></details>`
+        ${many.channels.map((c, i) => `<label style="--c:${channelColour(c)}"><input type="checkbox" name="ch" value="${i}"${off!.has(i) ? "" : " checked"}><i></i>${esc(shortName(c))}${many.paused.has(c) ? " ⏸" : ""}<small>${counts.get(c) ?? 0}</small></label>`).join("")}
+        <button class="btn small">Show these</button>
+      </form></details>`
     : "";
+  const tab = (on: boolean, link: string, label: string) => `<a class="tab${on ? " on" : ""}" href="${esc(link)}"${on ? ` aria-current="true"` : ""}>${label}</a>`;
+  const pager = got.pages > 1
+    ? `<nav class="pager" aria-label="Pages">${got.page > 1 ? `<a class="clear secondary" href="${esc(href({ page: got.page - 1 }))}" rel="prev">← Newer</a>` : ""}<span class="sub">Page ${got.page} of ${got.pages}</span>${got.page < got.pages ? `<a class="clear secondary" href="${esc(href({ page: got.page + 1 }))}" rel="next">Older →</a>` : ""}</nav>`
+    : "";
+  const n = got.total;
   return `<div class="panel everyvid${many ? " many" : ""}" id="everyvid">
     <div class="uphead">
-      <h2>Every video <span class="sub"><span id="evcount">${n}</span> upload${n === 1 ? "" : "s"}${many ? ` on ${many.channels.length} channels` : ""} · views as of the last read</span></h2>
+      <h2>Every video <span class="sub"><span id="evcount">${n}</span> upload${n === 1 ? "" : "s"}${many ? ` on ${shownCount} channel${shownCount === 1 ? "" : "s"}` : ""} · views as of the last read</span></h2>
       <div class="tabs evsort" role="group" aria-label="Sort">
-        <button type="button" class="tab on" data-sort="t">Newest</button>
-        <button type="button" class="tab" data-sort="v">Most viewed</button>
-        <button type="button" class="tab" data-sort="m">Best vs usual</button>
-        <button type="button" class="tab" data-sort="w">Weakest</button>
+        ${tab(view.q.sort === "t", href({ sort: "t" }), "Newest")}${tab(view.q.sort === "v", href({ sort: "v" }), "Most viewed")}${tab(view.q.sort === "m", href({ sort: "m" }), "Best vs usual")}${tab(view.q.sort === "w", href({ sort: "w" }), "Weakest")}
       </div>
       <div class="tabs evfilter" role="group" aria-label="Show">
-        <button type="button" class="tab on" data-f="all">All</button>
-        <button type="button" class="tab" data-f="up">Outliers up</button>
-        <button type="button" class="tab" data-f="down">Outliers down</button>
+        ${tab(view.q.only === "all", href({ f: "all" }), "All")}${tab(view.q.only === "up", href({ f: "up" }), "Outliers up")}${tab(view.q.only === "down", href({ f: "down" }), "Outliers down")}
       </div>
       ${menu}
     </div>
-    <div class="evlist" id="evlist">${rows || `<p class="hint">No uploads read yet.</p>`}</div>
-    <p class="hint evnone" id="evnone" hidden>No videos on the channels picked.</p>
-    ${n > SHOW ? `<button type="button" class="clear secondary evmore" id="evmore">Show all</button>` : ""}
-    <script>
+    <div class="evlist" id="evlist">${rows || (all.length ? `<p class="hint evnone" id="evnone">No videos on the channels picked.</p>` : `<p class="hint">No uploads read yet.</p>`)}</div>
+    ${pager}
+    ${many ? `${SCRIPT_OPEN}
     (function () {
-      var list = document.getElementById("evlist"), more = document.getElementById("evmore"), chans = document.getElementById("evchans");
-      var rows = Array.prototype.slice.call(list.querySelectorAll(".evrow"));
-      var key = "t", only = "all", all = false, LIMIT = ${SHOW}, off = {}, store = ${many ? JSON.stringify(`ev_off_${many.key}`) : "null"};
-      if (store) { try { (localStorage.getItem(store) || "").split(",").forEach(function (x) { if (x !== "") off[x] = true; }); } catch (e) {} }
-      function num(el, k) { return Number(el.getAttribute("data-" + k)); }
-      function draw() {
-        var picked = rows.filter(function (r) { return (only === "all" || r.getAttribute("data-k") === only) && !off[r.getAttribute("data-c")]; });
-        picked.sort(function (a, b) {
-          if (key === "w") {
-            var am = num(a, "m"), bm = num(b, "m");
-            if (am < 0) return 1;
-            if (bm < 0) return -1;
-            return am - bm;
-          }
-          return num(b, key) - num(a, key);
-        });
-        rows.forEach(function (r) { r.hidden = true; });
-        picked.forEach(function (r, i) { r.hidden = !all && i >= LIMIT; list.appendChild(r); });
-        if (more) { more.hidden = all || picked.length <= LIMIT; more.textContent = "Show all " + picked.length; }
-        var c = document.getElementById("evcount"); if (c) c.textContent = picked.length;
-        var none = document.getElementById("evnone"); if (none) none.hidden = picked.length > 0 || !rows.length;
-        if (chans) {
-          var boxes = chans.querySelectorAll("input[type=checkbox]"), on = 0;
-          boxes.forEach(function (b) { b.checked = !off[b.value]; if (b.checked) on++; });
-          document.getElementById("evchn").textContent = on + "/" + boxes.length;
-        }
-      }
-      function save() { if (store) { try { localStorage.setItem(store, Object.keys(off).join(",")); } catch (e) {} } }
-      function pick(group, attr, set) {
-        document.querySelectorAll(group + " button").forEach(function (b) {
-          b.addEventListener("click", function () {
-            document.querySelectorAll(group + " button").forEach(function (x) { x.classList.toggle("on", x === b); });
-            set(b.getAttribute(attr));
-            draw();
-          });
-        });
-      }
-      pick(".evsort", "data-sort", function (v) { key = v; });
-      pick(".evfilter", "data-f", function (v) { only = v; });
-      if (chans) {
-        chans.addEventListener("change", function (e) { if (e.target.value === undefined) return; if (e.target.checked) delete off[e.target.value]; else off[e.target.value] = true; save(); draw(); });
-        chans.querySelectorAll("[data-all]").forEach(function (b) {
-          b.addEventListener("click", function () {
-            off = {};
-            if (b.getAttribute("data-all") === "0") chans.querySelectorAll("input[type=checkbox]").forEach(function (x) { off[x.value] = true; });
-            save(); draw();
-          });
-        });
-        document.addEventListener("click", function (e) { if (chans.open && !chans.contains(e.target)) chans.open = false; });
-      }
-      if (more) more.addEventListener("click", function () { all = true; draw(); });
-      draw();
+      var chans = document.getElementById("evchans"); if (!chans) return;
+      var form = chans.querySelector("form"), store = form.getAttribute("data-evchans");
+      chans.querySelectorAll("[data-all]").forEach(function (b) {
+        b.addEventListener("click", function () { var on = b.getAttribute("data-all") === "1"; form.querySelectorAll("input[type=checkbox]").forEach(function (x) { x.checked = on; }); });
+      });
+      form.addEventListener("submit", function () {
+        var offs = []; form.querySelectorAll("input[type=checkbox]").forEach(function (x) { if (!x.checked) offs.push(x.value); });
+        document.cookie = store + "=" + offs.join(",") + "; path=/uploads; max-age=31536000; samesite=lax";
+      });
+      document.addEventListener("click", function (e) { if (chans.open && !chans.contains(e.target)) chans.open = false; });
     })();
-    </script>
+    </script>` : ""}
   </div>`;
 }
 
@@ -788,7 +774,7 @@ function videoListPanel(all: Upload[], perf: Map<string, Performance>, shorts: M
  * Every video on every channel of a category (Stories: all of them), newest
  * first, with each one's channel; a Channels menu leaves channels out.
  */
-export function renderEveryVideo(shell: Shell, d: { category: CategoryId; channels: string[]; uploads: Upload[]; perf: Map<string, Performance>; shorts: Map<string, ShortScore> | null }): string {
+export function renderEveryVideo(shell: Shell, d: { category: CategoryId; channels: string[]; uploads: Upload[]; perf: Map<string, Performance>; shorts: Map<string, ShortScore> | null; list: ListView }): string {
   const cat = UPLOAD_CATEGORIES.find((c) => c.id === d.category);
   const label = cat?.label ?? "Uploads";
   const paused = new Set(d.channels.filter((c) => shell.pausedChannels?.[c]));
@@ -800,7 +786,7 @@ export function renderEveryVideo(shell: Shell, d: { category: CategoryId; channe
     ).join("")}</nav>
     <div class="usub">Every upload on ${d.channels.length} ${esc(label)} channel${d.channels.length === 1 ? "" : "s"}, newest first · tap one to watch it on YouTube</div>`;
   const sorted = [...d.uploads].sort((a, b) => b.publishedAt.getTime() - a.publishedAt.getTime());
-  return layout(`Every ${label} video`, shell, `${header}${videoListPanel(sorted, d.perf, d.shorts, { channels: d.channels, key: d.category, paused })}`);
+  return layout(`Every ${label} video`, shell, `${header}${videoListPanel(sorted, d.perf, d.shorts, { channels: d.channels, key: d.category, paused }, d.list)}`);
 }
 
 /** Story Lab's ideas, the ones that fit this channel first, each opening its blueprint. */
@@ -1324,7 +1310,7 @@ export function renderUploads(
     }
     ${focus && linked.length ? outlierPanel(focus, perf, data.shorts?.scores ?? null, typical.get(focus.channel) ?? null) : ""}
     ${focus?.board ? boardVideosPanel(focus, dateIn(ORG_TZ, now)) : ""}
-    ${focus && linked.length ? everyVideoPanel(focus, perf, data.shorts?.scores ?? null, now) : ""}
+    ${focus && linked.length ? everyVideoPanel(focus, perf, data.shorts?.scores ?? null) : ""}
     ${focus?.lab ? channelLabPanel(focus) : ""}
     ${focus?.next ? gamingNextPanel(focus, now) : ""}
     ${focus?.series && linked.length ? seriesPanel(focus.series, { oneOffs: focus.all.length - focus.series.reduce((n, s) => n + s.episodes.length, 0), single: true }, now) : ""}
@@ -1333,7 +1319,7 @@ export function renderUploads(
     ${data.ideas ? ideasPanel(category, data.ideas, data.idea ?? null, data.channels, data.ideaChannel ?? null, data.hooks) : ""}
     ${latest && !focus ? `<div class="panel"><h2>Latest uploads</h2><div class="ulatest-list">${latest}</div></div>` : ""}
     ${links}
-    <script>
+    ${SCRIPT_OPEN}
     // Hover any upload, gap, day or Short for what it is — on every chart.
     document.querySelectorAll(".uptip").forEach(function (tip) {
       var box = tip.parentElement;

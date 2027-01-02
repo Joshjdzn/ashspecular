@@ -2,6 +2,7 @@
  * Tasks: anything forwarded into #tasks or added here, with snooze, repeat
  * and a timer like any other work.
  */
+import { SCRIPT_OPEN } from "../csp.js";
 import { ORG_TZ, dateIn } from "../../parse/derive.js";
 import { PAUSE_ICON, PLAY_ICON, type Shell, fmtMin, layout, pageHeader } from "../page.js";
 import { PRIORITIES, PRIORITY, TASK_CATEGORIES, TASK_CATEGORY } from "../../tasks/parse.js";
@@ -162,7 +163,7 @@ export function renderTasks(shell: Shell, d: TasksData): string {
           : ""
       }
     </section>
-    <script>
+    ${SCRIPT_OPEN}
     (function () {
       // ✎ opens the task's edit form under it; the other menus close when one opens.
       document.querySelectorAll(".tmenu").forEach(function (m) {

@@ -15,7 +15,14 @@ import { cadenceFor, dailyFor } from "../cadence.js";
 import { channelHealth, postingSlots, scoreShorts, typicalShort } from "../shorts-perf.js";
 import { listFocus } from "../../db/storylab.js";
 import { loadChannelColours, sampleAvatars } from "../../jobs/avatars.js";
-import { renderEveryVideo, renderUploads } from "../pages/uploads.js";
+import { renderEveryVideo, renderUploads, type ListView } from "../pages/uploads.js";
+import { offFromCookie, parseListQuery } from "../videolist.js";
+
+/** The every-video list's sort, filter, page and channels from the query (or, for channels, the remembered cookie). */
+function listView(query: Record<string, unknown>, base: string, remembered: string | undefined): ListView {
+  const q = parseListQuery(query);
+  return { q: { ...q, off: q.off ?? (remembered === undefined ? null : offFromCookie(remembered)) }, base };
+}
 import { channelVideos } from "../../db/records.js";
 import { hasDatabase } from "../../config.js";
 import { scoreAll, typicalViews } from "../performance.js";
@@ -144,7 +151,7 @@ export function registerUploads(app: FastifyInstance): void {
    * each channel's own page scores them; the page's Channels menu leaves
    * channels out.
    */
-  app.get<{ Querystring: { cat?: string } }>("/uploads/all", async (request, reply) => {
+  app.get<{ Querystring: Record<string, string | string[] | undefined> & { cat?: string } }>("/uploads/all", async (request, reply) => {
     const category = (UPLOAD_CATEGORIES.find((c) => c.id === request.query.cat)?.id ?? "stories") as CategoryId;
     const target = UPLOAD_TARGETS[category];
     const channels = channelsIn(category);
@@ -161,6 +168,7 @@ export function registerUploads(app: FastifyInstance): void {
       uploads: everything.filter((u) => inCat.has(u.channel)),
       perf: scoreAll(views, now),
       shorts: target.kind === "daily" ? scoreShorts(views, now) : null,
+      list: listView(request.query, `/uploads/all?cat=${category}`, request.cookies[`ev_off_${category}`]),
     }));
   });
 
@@ -169,7 +177,7 @@ export function registerUploads(app: FastifyInstance): void {
    * what stands out, and what to make next — the ideas from its own videos,
    * and for Stories, the Story Lab ideas that fit it.
    */
-  app.get<{ Params: { id: string }; Querystring: { range?: string; idea?: string } }>(
+  app.get<{ Params: { id: string }; Querystring: Record<string, string | string[] | undefined> & { range?: string; idea?: string } }>(
     "/uploads/channel/:id",
     async (request, reply) => {
       const ch = CHANNELS.find((c) => c.id === request.params.id);
@@ -203,7 +211,7 @@ export function registerUploads(app: FastifyInstance): void {
           .filter((v) => v.title),
         now,
       );
-      const ideaTitle = (request.query.idea ?? "").trim().slice(0, 200);
+      const ideaTitle = String(request.query.idea ?? "").trim().slice(0, 200);
 
       // Stories: Story Lab's ideas, the ones that fit this channel first.
       let lab: Array<{ idea: import("../stories/lab.js").LabIdea; fit: string[] }> | undefined;
@@ -237,7 +245,7 @@ export function registerUploads(app: FastifyInstance): void {
                   slots: postingSlots(views.filter((v) => now.getTime() - v.publishedAt.getTime() < 30 * 86_400_000), shortScores),
                 }
               : undefined,
-            focus: { channel: name, all, lab, series, next: series ? nextUp(series, now) : undefined, board: board ?? undefined },
+            focus: { channel: name, all, list: listView(request.query, `/uploads/channel/${ch.id}${request.query.range ? `?range=${range}` : ""}`, undefined), lab, series, next: series ? nextUp(series, now) : undefined, board: board ?? undefined },
           },
           now,
         ),

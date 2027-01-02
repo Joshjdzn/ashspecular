@@ -10,6 +10,7 @@
  * page: Story Lab shows what's in the pool, and the lore's own ideas when
  * it's empty.
  */
+import { scheduleJob } from "./runner.js";
 import { canUseClaude } from "../ai/claude.js";
 import { CHANNELS } from "../catalog.js";
 import { listIdeaMarks } from "../db/lab.js";
@@ -101,8 +102,7 @@ export async function refillStoryIdeas(opts: { only?: string; max?: number } = {
 export function startStoryIdeas(build: () => Promise<StoryContext>): void {
   context = build;
   const every = Math.max(15_000, Number(process.env.STORYLAB_AI_TICK_MS) || 5 * 60_000);
-  setInterval(() => void refillStoryIdeas().catch((err) => console.error("[story ideas] refill failed:", err)), every).unref();
-  setTimeout(() => void refillStoryIdeas().catch((err) => console.error("[story ideas] refill failed:", err)), Math.min(45_000, every)).unref();
+  scheduleJob("story-ideas", async () => { await refillStoryIdeas(); }, { everyMs: every, bootDelayMs: Math.min(45_000, every) });
 }
 
 /** One of a channel's ideas was used up (rerolled or saved): top it up now, without holding the page. */

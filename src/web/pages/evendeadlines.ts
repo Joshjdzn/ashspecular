@@ -31,7 +31,7 @@ const WHY: Record<string, string> = { late: "was due", earlier: "moved up from",
 export function renderEvenDeadlines(shell: Shell, v: EvenDueView): string {
   const p = v.plan;
   const undoForm = (label: string) =>
-    `<form method="post" action="/calendar/even-deadlines/undo" class="rsinline"><button class="clear secondary" onclick="return confirm('Put every VO day and upload back as they were before evening out?')">${esc(label)}</button></form>`;
+    `<form method="post" action="/calendar/even-deadlines/undo" class="rsinline"><button class="clear secondary" data-confirm="Put every VO day and upload back as they were before evening out?">${esc(label)}</button></form>`;
   const notes = [
     v.done ? `<div class="rsnote ok"><p><b>Done.</b> ${esc(v.done)}</p>${undoForm("Undo")}<a class="clear secondary" href="/calendar?mode=deadlines">Open the calendar</a></div>` : "",
     v.undone ? `<div class="rsnote"><p>Undone: every VO day and upload is back as it was.</p></div>` : "",
@@ -41,8 +41,8 @@ export function renderEvenDeadlines(shell: Shell, v: EvenDueView): string {
   const intro = `<section class="panel rsintro">
     <p><b>Lines every pending VO up with its upload:</b> each is due ${VO_BUFFER_DAYS} days before its upload, no more than ${v.perDay} a day (days off get none). Where a day's full, a VO moves to the nearest earlier day with room; if there's none, it can be due ${EVEN_WINDOW_DAYS} days before its upload, and failing that it goes to the next day with room and <b>its upload moves</b> to ${VO_BUFFER_DAYS} days after it, with the channel's later uploads.</p>
     <p>Best after <a href="/calendar/even">Even out uploads</a>: line the uploads up first, then the VOs follow them. Late VOs go first, biggest channels first, as in Future reset. Nothing changes until you press the button at the bottom, and Undo puts everything back for a day after.</p>
-    <form method="get" action="/calendar/even-deadlines" class="rsper"><label>VOs a day <select name="per" onchange="this.form.submit()">${Array.from({ length: RESET_BOUNDS.max - RESET_BOUNDS.min + 1 }, (_, i) => i + RESET_BOUNDS.min).map((n) => `<option${n === v.perDay ? " selected" : ""}>${n}</option>`).join("")}</select></label>
-      <label>Start <select name="from" onchange="this.form.submit()"><option value="today"${v.from === "today" ? " selected" : ""}>Today, ${esc(short(v.starts.today))}</option><option value="tomorrow"${v.from === "tomorrow" ? " selected" : ""}>Tomorrow, ${esc(short(v.starts.tomorrow))}</option></select></label><noscript><button class="clear secondary">Show</button></noscript></form>
+    <form method="get" action="/calendar/even-deadlines" class="rsper"><label>VOs a day <select name="per" data-autosubmit>${Array.from({ length: RESET_BOUNDS.max - RESET_BOUNDS.min + 1 }, (_, i) => i + RESET_BOUNDS.min).map((n) => `<option${n === v.perDay ? " selected" : ""}>${n}</option>`).join("")}</select></label>
+      <label>Start <select name="from" data-autosubmit><option value="today"${v.from === "today" ? " selected" : ""}>Today, ${esc(short(v.starts.today))}</option><option value="tomorrow"${v.from === "tomorrow" ? " selected" : ""}>Tomorrow, ${esc(short(v.starts.tomorrow))}</option></select></label><noscript><button class="clear secondary">Show</button></noscript></form>
   </section>`;
 
   const header = pageHeader("Even out deadlines", `<a class="clear secondary" href="/calendar/reset">Future reset</a><a class="clear secondary" href="/calendar?mode=deadlines">← Calendar</a>`);

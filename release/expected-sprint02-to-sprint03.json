@@ -1,0 +1,35 @@
+{
+ "about": "Approved transformations when production runs Sprint 02 (001-084) and moves to Sprint 03. No existing row may change; Sprint 03 only redefines the foreign keys listed (CASCADE to RESTRICT).",
+ "changes": [
+  {
+   "table": "deliverables",
+   "constraints": [
+    "deliverables_record_id_fkey",
+    "deliverables_short_item_id_fkey"
+   ],
+   "reason": "087: deliverables refuse deletion of their video or Short (RESTRICT) instead of vanishing with it; no rows change"
+  },
+  {
+   "table": "deliverable_versions",
+   "constraints": [
+    "deliverable_versions_deliverable_id_fkey"
+   ],
+   "reason": "087: versions and review decisions are kept (RESTRICT instead of CASCADE); no rows change"
+  },
+  {
+   "table": "deliverable_extensions",
+   "constraints": [
+    "deliverable_extensions_deliverable_id_fkey"
+   ],
+   "reason": "087: extension requests are kept (RESTRICT instead of CASCADE); no rows change"
+  },
+  {
+   "table": "fin_invoice_expenses",
+   "constraints": [
+    "fin_invoice_expenses_invoice_id_fkey",
+    "fin_invoice_expenses_expense_id_fkey"
+   ],
+   "reason": "087: invoice allocations can't vanish with an expense or invoice (RESTRICT); no rows change"
+  }
+ ]
+}

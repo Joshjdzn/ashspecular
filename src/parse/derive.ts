@@ -96,9 +96,24 @@ export function dateIn(zone: string, at: Date = new Date()): string {
  */
 export const SHORTS_DAY_STARTS_HOUR = 3;
 
-/** The Bits/Reading day a moment belongs to, in the studio's zone. */
+/**
+ * The operational day a moment belongs to: its local (wall-clock) date in
+ * `zone`, or the day before when the local time is earlier than the boundary
+ * hour. Evaluated on the wall clock, not by subtracting elapsed hours — on a
+ * daylight-saving change day those differ (3:30 AM on the spring-forward day
+ * is 2.5 elapsed hours after midnight, and 2:30 AM on the fall-back day is
+ * 3.5). This is the day boundary only; delivery deadlines are separate.
+ */
+export function operationalDay(at: Date, zone: string = ORG_TZ, boundaryHour: number = SHORTS_DAY_STARTS_HOUR): string {
+  const parts = new Intl.DateTimeFormat("en-CA", { timeZone: zone, year: "numeric", month: "2-digit", day: "2-digit", hour: "2-digit", hourCycle: "h23" }).formatToParts(at);
+  const get = (type: string) => parts.find((p) => p.type === type)?.value ?? "";
+  const date = `${get("year")}-${get("month")}-${get("day")}`;
+  return Number(get("hour")) < boundaryHour ? shiftDate(date, -1) : date;
+}
+
+/** The Bits/Reading day a moment belongs to, in the studio's zone (3 AM wall-clock boundary). */
 export function shortsDay(at: Date = new Date()): string {
-  return dateIn(ORG_TZ, new Date(at.getTime() - SHORTS_DAY_STARTS_HOUR * 3_600_000));
+  return operationalDay(at, ORG_TZ, SHORTS_DAY_STARTS_HOUR);
 }
 
 /** Shift a YYYY-MM-DD by whole days without touching clock time. */

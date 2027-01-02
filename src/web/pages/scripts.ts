@@ -105,7 +105,7 @@ export function renderScriptBoard(shell: Shell, url: string, full: ScriptReport,
       <div class="meta">${meta.join("")}</div>
       ${pill}
       <form method="post" action="/scripts/josh/hide" class="scrm"><input type="hidden" name="id" value="${esc(r.id)}"><input type="hidden" name="title" value="${esc(r.title)}"><input type="hidden" name="on" value="1">
-        <button aria-label="${esc(`Remove ${r.title}`)}" title="Remove from the Scripts tab" onclick="return confirm(${esc(JSON.stringify(confirmText))})">×</button></form>
+        <button aria-label="${esc(`Remove ${r.title}`)}" title="Remove from the Scripts tab" data-confirm="${esc(confirmText)}">×</button></form>
     </div>`;
   };
 

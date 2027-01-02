@@ -52,11 +52,31 @@ export function registerIntake(): void {
   });
 }
 
-async function handle(message: Msg): Promise<void> {
+export async function handle(message: Msg): Promise<void> {
   if (message.author.id === client.user?.id) return;
   const channelName = message.channel && "name" in message.channel ? message.channel.name : null;
-  if (isTasksChannel(message.channelId, channelName)) return captureTask(message);
-  if (!isIntakeChannel(message.channelId, channelName)) return;
+  const tasks = isTasksChannel(message.channelId, channelName);
+  if (!tasks && !isIntakeChannel(message.channelId, channelName)) return;
+  if (hasDatabase) {
+    // Frozen for a release: leave it unread; the catch-up reads it once the freeze ends (bot/catchup.ts).
+    const { maintenance } = await import("../db/maintenance.js");
+    if ((await maintenance()).on) return;
+    const { alreadySeen } = await import("./catchup.js");
+    if (await alreadySeen(message.id)) return;
+  }
+  if (tasks) {
+    await captureTask(message);
+    if (hasDatabase) await (await import("./catchup.js")).markSeen(message.id, message.channelId, "task");
+    return;
+  }
+  try {
+    await intakeRecord(message);
+  } finally {
+    if (hasDatabase) await (await import("./catchup.js")).markSeen(message.id, message.channelId, "record");
+  }
+}
+
+async function intakeRecord(message: Msg): Promise<void> {
 
   const input = flatten(message);
   if (!input.content && !input.forwardedFrom && !input.attachments?.length) return;

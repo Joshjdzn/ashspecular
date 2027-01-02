@@ -6,6 +6,9 @@
  * Dates come back as "YYYY-MM-DD" text (to_char), never Date objects, so no
  * time zone can move a day.
  */
+import { audit, auditSafely } from "./audit.js";
+import { voidEntry } from "./finvoid.js";
+import { currentContext } from "../context.js";
 import { inTransaction, pool } from "./pool.js";
 import type { ExpenseFact, ExpenseType, Facts, IncomeFact, RecurringFact, Thresholds, ChannelMonth } from "../finance/metrics.js";
 import { DEFAULT_THRESHOLDS } from "../finance/metrics.js";
@@ -344,18 +347,23 @@ export async function saveExpense(e: ExpenseInput, id?: number): Promise<number>
     for (const s of e.splits) {
       await client.query("INSERT INTO fin_expense_splits (expense_id, channel, weight) VALUES ($1, $2, $3) ON CONFLICT DO NOTHING", [expenseId, s.channel, s.weight]);
     }
+    await audit({ action: id ? "finance.expense.updated" : "finance.expense.created", entityType: "fin_expenses", entityId: expenseId!, after: { amount: e.amount, date: e.date, status: e.status, type: e.type, recordId: e.recordId } }, client);
     return expenseId!;
   });
 }
 
+/** "Delete" voids: the expense, its splits and attachments are kept in fin_voided and can be restored (finvoid.ts). */
 export async function deleteExpense(id: number): Promise<void> {
-  await pool.query("DELETE FROM fin_expenses WHERE id = $1", [id]);
+  await voidEntry("expense", id, currentContext().actor.label || "board");
 }
 
 /** Pay what's owed: unpaid becomes paid on a date. */
 export async function markPaid(ids: number[], on: string): Promise<void> {
   if (!ids.length) return;
-  await pool.query("UPDATE fin_expenses SET status = 'paid', paid_on = $2, updated_at = now() WHERE id = ANY($1::bigint[]) AND status = 'unpaid'", [ids, on]);
+  await inTransaction(async (c) => {
+    const { rows } = await c.query("UPDATE fin_expenses SET status = 'paid', paid_on = $2, updated_at = now() WHERE id = ANY($1::bigint[]) AND status = 'unpaid' RETURNING id", [ids, on]);
+    if (rows.length) await audit({ action: "finance.expense.marked-paid", entityType: "fin_expenses", entityId: rows.map((r) => r.id).join(","), after: { status: "paid", paidOn: on, count: rows.length }, reason: "marked paid on the board (no payment is made by the board)" }, c);
+  });
 }
 
 export async function addAttachment(expenseId: number, file: { filename: string; mime: string; data: Buffer }): Promise<void> {
@@ -366,7 +374,7 @@ export async function getAttachment(id: number): Promise<{ filename: string; mim
   return rows[0] ? { filename: rows[0].filename, mime: rows[0].mime, data: rows[0].data } : null;
 }
 export async function deleteAttachment(id: number): Promise<void> {
-  await pool.query("DELETE FROM fin_attachments WHERE id = $1", [id]);
+  await voidEntry("attachment", id, currentContext().actor.label || "board");
 }
 
 // ── subscriptions and recurring costs ──────────────────────────────────────
@@ -450,11 +458,12 @@ export async function saveRecurring(r: RecurringInput, id?: number): Promise<num
   }
   await pool.query("DELETE FROM fin_recurring_splits WHERE recurring_id = $1", [rid]);
   for (const s of r.splits) await pool.query("INSERT INTO fin_recurring_splits (recurring_id, channel, weight) VALUES ($1, $2, $3) ON CONFLICT DO NOTHING", [rid, s.channel, s.weight]);
+  await auditSafely({ action: id ? "finance.recurring.updated" : "finance.recurring.created", entityType: "fin_recurring", entityId: rid!, after: { vendor: r.vendor, amount: r.amount, frequency: r.frequency, active: r.active, autoPost: r.autoPost, postStatus: r.postStatus } });
   return rid!;
 }
 
 export async function deleteRecurring(id: number): Promise<void> {
-  await pool.query("DELETE FROM fin_recurring WHERE id = $1", [id]);
+  await voidEntry("recurring", id, currentContext().actor.label || "board");
 }
 
 /** Post one bill of a recurring cost as an expense on `date`, then move its next bill on. */
@@ -487,6 +496,20 @@ export async function postDueBills(today: string): Promise<number> {
     }
   }
   return posted;
+}
+
+/** The bills postDueBills would post now, without posting them (the job's dry run). */
+export async function dueBillsPreview(today: string): Promise<Array<{ recurringId: number; vendor: string; date: string }>> {
+  const out: Array<{ recurringId: number; vendor: string; date: string }> = [];
+  for (const r of await listRecurring()) {
+    if (!r.active || !r.autoPost || !r.nextBill) continue;
+    let bill: string | null = r.nextBill;
+    for (let i = 0; bill && bill <= today && i < 60; i++) {
+      out.push({ recurringId: r.id, vendor: r.vendor, date: bill });
+      bill = nextBill(bill, r.frequency);
+    }
+  }
+  return out;
 }
 
 /** "Billed now": post the next bill by hand, whatever its date. */
@@ -544,6 +567,7 @@ export async function saveIncome(i: IncomeInput, id?: number): Promise<number> {
          source = $8, channel = $9, company_id = $10, notes = $11, review = $12, updated_at = now() WHERE id = $1`,
       [id, ...vals],
     );
+    await auditSafely({ action: "finance.income.updated", entityType: "fin_income", entityId: id, after: { amount: i.amount, periodStart: i.periodStart, periodEnd: i.periodEnd, channel: i.channel } });
     return id;
   }
   const { rows } = await pool.query(
@@ -551,11 +575,12 @@ export async function saveIncome(i: IncomeInput, id?: number): Promise<number> {
      VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12) RETURNING id`,
     [...vals, i.voiceId ?? null],
   );
+  await auditSafely({ action: "finance.income.created", entityType: "fin_income", entityId: Number(rows[0].id), after: { amount: i.amount, periodStart: i.periodStart, periodEnd: i.periodEnd, channel: i.channel } });
   return Number(rows[0].id);
 }
 
 export async function deleteIncome(id: number): Promise<void> {
-  await pool.query("DELETE FROM fin_income WHERE id = $1", [id]);
+  await voidEntry("income", id, currentContext().actor.label || "board");
 }
 
 /** One stream's month, per channel, plus each channel's entered views — for the monthly entry grid. */

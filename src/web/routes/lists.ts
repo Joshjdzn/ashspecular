@@ -5,7 +5,8 @@
 import { CATEGORIES, CHANNELS } from "../../catalog.js";
 import { SORTS, type SortDir, type SortKey, type SortState, renderCategory, renderList, renderPaused } from "../pages/lists.js";
 import { channelCounts, listByCategory, listByChannel, listLate, listPaused, listRemoved, openByCategory, search } from "../../db/records.js";
-import { channelPauseButton, channelPausedTag } from "../page.js";
+import { channelPauseButton, channelPausedTag, navFor } from "../page.js";
+import { searchMore } from "../../db/search.js";
 import { esc } from "../html.js";
 import { canSetEvery } from "../targets.js";
 import { hasDatabase } from "../../config.js";
@@ -53,10 +54,16 @@ export function registerLists(app: FastifyInstance): void {
         .type("text/html")
         .send(renderList(s, "Search", "Type at least two characters.", []));
     }
-    const list = await search(q);
+    const p = request.principal;
+    // A channel-limited account searches only its channels (S02-F01).
+    const [list, more] = await Promise.all([search(q.slice(0, 100), 60, p?.channels ?? null), p ? searchMore(q.slice(0, 100), p) : Promise.resolve([])]);
+    const pages = p ? navFor(s, p).map((n) => n.item).filter((i) => i.label.toLowerCase().includes(q.toLowerCase())).slice(0, 6) : [];
+    const lead = pages.length || more.length
+      ? `<section class="panel searchmore"><ul class="plain dlist">${[...pages.map((i) => ({ kind: "Page", title: i.label, sub: "", href: i.href })), ...more].map((h) => `<li><span class="pill">${esc(h.kind)}</span> <a href="${esc(h.href)}"><strong>${esc(h.title)}</strong></a>${h.sub ? ` <span class="sub">${esc(h.sub)}</span>` : ""}</li>`).join("")}</ul></section>${list.length ? `<h2 class="searchh">Videos and records</h2>` : ""}`
+      : "";
     return reply
       .type("text/html")
-      .send(renderList(s, `“${q}”`, `Nothing matches “${q}”.`, list, listSort(request, reply)));
+      .send(renderList(s, `“${q}”`, more.length || pages.length ? "No videos or records match." : `Nothing matches “${q}”.`, list, listSort(request, reply), "", lead));
   });
 
   // The old address keeps working for anything that already links to it.

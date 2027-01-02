@@ -97,8 +97,8 @@ function revisionHistoryHtml(d: { channels: ChannelHistory[]; all: string[]; ch:
   const opt = (v: string, label: string, sel: string) => `<option value="${esc(v)}"${v === sel ? " selected" : ""}>${esc(label)}</option>`;
   const picker = `<form class="histpick" method="get" action="/revisions">
       <input type="hidden" name="view" value="history">
-      <label>Channel <select name="ch" onchange="this.form.submit()">${opt("", "Every channel", d.ch)}${d.all.map((c) => opt(c, c, d.ch)).join("")}</select></label>
-      <label>Sort <select name="sort" onchange="this.form.submit()">${opt("attention", "Needs attention first", d.sort)}${opt("best", "Best first", d.sort)}${opt("name", "A–Z", d.sort)}</select></label>
+      <label>Channel <select name="ch" data-autosubmit>${opt("", "Every channel", d.ch)}${d.all.map((c) => opt(c, c, d.ch)).join("")}</select></label>
+      <label>Sort <select name="sort" data-autosubmit>${opt("attention", "Needs attention first", d.sort)}${opt("best", "Best first", d.sort)}${opt("name", "A–Z", d.sort)}</select></label>
       <noscript><button class="clear secondary">Show</button></noscript>
     </form>`;
   const markForm = (channel: string, mark: "flag" | "trophy" | "clear", label: string, cls = "") =>

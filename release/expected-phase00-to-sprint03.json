@@ -1,0 +1,4 @@
+{
+  "about": "Approved transformations when production is on the Phase 00 baseline (migrations 001-063) and moves to Sprint 03 (064-085 and later Sprint 03 migrations). Every migration in between is additive for existing tables; no existing row may change.",
+  "changes": []
+}

@@ -27,7 +27,7 @@ const days = (n: number) => `${n} day${n === 1 ? "" : "s"}`;
 export function renderEvenOut(shell: Shell, v: EvenView): string {
   const p = v.plan;
   const undoForm = (label: string) =>
-    `<form method="post" action="/calendar/even/undo" class="rsinline"><button class="clear secondary" onclick="return confirm('Put every upload and its deadlines back as they were before evening out?')">${esc(label)}</button></form>`;
+    `<form method="post" action="/calendar/even/undo" class="rsinline"><button class="clear secondary" data-confirm="Put every upload and its deadlines back as they were before evening out?">${esc(label)}</button></form>`;
   const notes = [
     v.done ? `<div class="rsnote ok"><p><b>Done.</b> ${esc(v.done)}</p>${undoForm("Undo")}<a class="clear" href="/calendar/even-deadlines">Next: even out the deadlines</a><a class="clear secondary" href="/calendar?mode=posting">Open the calendar</a></div>` : "",
     v.undone ? `<div class="rsnote"><p>Undone: every upload and its deadlines are back as they were.</p></div>` : "",
@@ -39,7 +39,7 @@ export function renderEvenOut(shell: Shell, v: EvenView): string {
   const intro = `<section class="panel rsintro">
     <p><b>Lines the upcoming uploads up with each channel's upload frequency</b> (Settings → Channels): every channel's next upload goes its frequency after its last one that went up (posted 11/2 on every 7 days: next 11/9), and each after that the same distance on. Only uploads from today on move, never ones already up, paused or daily batches, and nothing goes nearer than ${EVEN_WINDOW_DAYS} days from today unless it already was. Each video's VO and script deadlines move with its upload; a VO that would fall before today is due today.</p>
     <p><b>Uploads a day:</b> with no limit nobody waits. Pick a limit and, only where a day would go over it, a channel starts a few days later, once; after that its gaps are its frequency again. Nothing changes until you press the button at the bottom, and Undo puts everything back for a day after.</p>
-    <form method="get" action="/calendar/even" class="rsper"><label>Uploads a day <select name="cap" onchange="this.form.submit()">${capOptions}</select></label><noscript><button class="clear secondary">Show</button></noscript></form>
+    <form method="get" action="/calendar/even" class="rsper"><label>Uploads a day <select name="cap" data-autosubmit>${capOptions}</select></label><noscript><button class="clear secondary">Show</button></noscript></form>
   </section>`;
 
   const header = pageHeader("Even out uploads", `<a class="clear secondary" href="/calendar?mode=posting">← Calendar</a>`);

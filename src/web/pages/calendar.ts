@@ -3,6 +3,7 @@
  * deadline, with drag-to-move, the category and channel filters, days off,
  * and the Google Calendar subscription.
  */
+import { SCRIPT_OPEN } from "../csp.js";
 import { CATEGORIES, CHANNELS, channelInk } from "../../catalog.js";
 import type { CalendarEntry, CalendarMode, StoredRecord } from "../../db/records.js";
 import { LABELS, type Shell, actions, channelColour, colourOf, displayTitle, gapDismiss, layout, offTag, offToggle, pageHeader, pinControl, scriptMark, titleOnDay } from "../page.js";
@@ -143,7 +144,7 @@ function channelPicker(chide: string[]): string {
         <div class="chgroup"><label><input type="checkbox" value="nochannel"${off.has("nochannel") ? "" : " checked"}>No channel</label></div>
       </div>
     </div>
-    <script>
+    ${SCRIPT_OPEN}
     (function () {
       var pick = document.getElementById("chanpick"), count = document.getElementById("chancount");
       var boxes = Array.prototype.slice.call(pick.querySelectorAll("input[type=checkbox]"));
@@ -317,7 +318,7 @@ const MOVED_JS = `
  * reloads — onto the same day, since the address follows the view.
  */
 function columnDragScript(mode: CalendarMode): string {
-  return `<script>
+  return `${SCRIPT_OPEN}
     (function () {
       var mode = ${jsonForScript(mode)};
       var dragging = null;
@@ -383,7 +384,7 @@ function subscribePanel(feedUrl: string): string {
         <label><input type="checkbox" data-opt="batches"> Daily batches</label>
       </div>
       <div class="subcopy">
-        <input type="text" readonly id="feedurl" value="${esc(feedUrl)}" aria-label="Calendar link" onclick="this.select()">
+        <input type="text" readonly id="feedurl" value="${esc(feedUrl)}" aria-label="Calendar link" data-select>
         <button type="button" class="chipbtn go" id="feedcopy">Copy</button>
       </div>
       <ol>
@@ -395,7 +396,7 @@ function subscribePanel(feedUrl: string): string {
       Keep the link private — anyone with it can read the calendar. Changing the board's password retires it.</p>
     </div>
   </details>
-  <script>
+  ${SCRIPT_OPEN}
   (function () {
     var base = ${jsonForScript(feedUrl)};
     var input = document.getElementById("feedurl"), webcal = document.getElementById("feedwebcal");
@@ -531,7 +532,7 @@ export function renderCalendar(
             mode === "posting" ? "airing" : "due"
           } this month${hide.length || st.length ? " in what's shown" : ""}.</div>`
     }
-    <script>
+    ${SCRIPT_OPEN}
     // Drag a chip onto another day: it moves there at once, the change is
     // saved, and the page reloads so every count on it agrees.
     (function () {
@@ -640,7 +641,7 @@ export function renderDay(
       ${columns}
       <a class="dayedge" href="/day/${shiftDay(last, 1)}${q}">Later →</a>
     </div>
-    <script>
+    ${SCRIPT_OPEN}
     (function () {
       var mode = ${jsonForScript(mode)};
       var strip = document.getElementById("daystrip");

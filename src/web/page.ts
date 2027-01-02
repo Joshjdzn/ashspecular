@@ -16,6 +16,9 @@
  * carried by category so a glance tells you which side of the business a row
  * belongs to.
  */
+import { scopedRoute } from "../auth/scope.js";
+import { BEHAVIOUR_SCRIPT, SCRIPT_OPEN } from "./csp.js";
+import { PASSKEY_SCRIPT } from "./passkey-script.js";
 import { CATEGORIES, CHANNELS, channelInk } from "../catalog.js";
 import { CSS } from "./styles.js";
 import { FORMAT_BY_ID, formatOfTitle } from "./stories/formats.js";
@@ -26,7 +29,9 @@ import type { Release } from "./changelog.js";
 import type { StoredScript } from "../db/scripts.js";
 import { corpus, learnsFrom, splitScript } from "./stories/corpus.js";
 import { dayOf } from "./cadence.js";
-import { esc, safeHref, safeUrl } from "./html.js";
+import { esc, jsonForScript, safeHref, safeUrl } from "./html.js";
+import { currentPrincipal, homeFor, type Permission, type Principal } from "../auth/permissions.js";
+import { cookieNames } from "./navprefs.js";
 import { everyFor } from "./targets.js";
 import { scriptFor } from "./scriptindex.js";
 import { VO_STATE_LABEL } from "../narration/rules.js";
@@ -56,7 +61,7 @@ export interface Shell {
   /** Channels with production paused, and the day each was paused (YYYY-MM-DD). */
   pausedChannels?: Record<string, string>;
   counts: Record<string, number>;
-  nav: { reviews: number; queue: number; recurring: number; calendar: number; behind?: number | null; vo?: number; narration?: number; forgotten?: number; tasks?: number; tasksUrgent?: number; financeAlerts?: number; ideas?: number; competitors?: number };
+  nav: { reviews: number; queue: number; recurring: number; calendar: number; behind?: number | null; vo?: number; narration?: number; forgotten?: number; tasks?: number; tasksUrgent?: number; financeAlerts?: number; ideas?: number; competitors?: number; publications?: number; jobFailures?: number };
   lastIntake: Date | null;
   /** How many records are removed; the rail links to them when there are any. */
   removed?: number;
@@ -78,16 +83,22 @@ export function layout(title: string, shell: Shell | null, body: string): string
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>${esc(title)} · Specular</title>
+<meta name="theme-color" content="#0B0B0D">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black">
+<meta name="apple-mobile-web-app-title" content="Specular">
+<link rel="manifest" href="/manifest.webmanifest">
+<link rel="apple-touch-icon" href="/apple-touch-icon.png">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link href="https://fonts.googleapis.com/css2?family=Bricolage+Grotesque:opsz,wght@12..96,600;12..96,700;12..96,800&family=Archivo:wght@400;500;600;700&display=swap" rel="stylesheet">
 <style>${CSS}</style>
-<script>try{if(localStorage.getItem("rail")==="closed")document.documentElement.classList.add("rail-closed")}catch(e){}</script>
+${SCRIPT_OPEN}try{if(localStorage.getItem("rail")==="closed")document.documentElement.classList.add("rail-closed")}catch(e){}</script>
 </head><body>${
     shell
       ? `<div class="shell">${sidebar(shell)}<main>${body}</main></div>`
       : `<main style="max-width:none">${body}</main>`
-  }<script>
+  }${SCRIPT_OPEN}
   // The sidebar button: remembered per browser. "[" does the same.
   function toggleRail() {
     var closed = document.documentElement.classList.toggle("rail-closed");
@@ -131,7 +142,7 @@ export function layout(title: string, shell: Shell | null, body: string): string
     put();
     window.addEventListener("load", put);
   })();
-  </script></body></html>`;
+  </script>${BEHAVIOUR_SCRIPT}</body></html>`;
 }
 
 /**
@@ -166,102 +177,145 @@ export const RAIL_ITEMS: Array<{ key: string; label: string; group: "Pages" | "C
 
 const GEAR_ICON = `<svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="10" cy="10" r="2.6"/><path d="M10 2.6v2M10 15.4v2M17.4 10h-2M4.6 10h-2M15.2 4.8l-1.4 1.4M6.2 13.8l-1.4 1.4M15.2 15.2l-1.4-1.4M6.2 6.2 4.8 4.8"/></svg>`;
 
+/** One destination in the workspaces navigation. */
+interface NavItem {
+  key: string;
+  label: string;
+  href: string;
+  perm: Permission;
+  badge?: (s: Shell) => string;
+  /** Shown only when this is true (e.g. Scripts when the scriptwriter's board is set). */
+  when?: (s: Shell) => boolean;
+}
+
+const count = (n: number | null | undefined) => (n === null || n === undefined ? "" : `<span class="n">${n}</span>`);
+const flag = (n: number | undefined, title: string) => (n ? `<span class="sideflag" title="${esc(title)}">${n}</span>` : "");
+
+/**
+ * The workspaces: every existing page, grouped by what it's for. Only pages
+ * that exist are listed (no empty promises), each only to people whose
+ * permissions open it — the server refuses the rest anyway (auth/permissions.ts).
+ */
+export const NAV: Array<{ id: string; label: string; items: NavItem[] }> = [
+  { id: "command", label: "Command Centre", items: [
+    { key: "executive", label: "Executive Overview", href: "/executive", perm: "production.view" },
+    { key: "inbox", label: "Inbox", href: "/inbox", perm: "production.view" },
+    { key: "assistant", label: "Assistant", href: "/assistant", perm: "production.view" },
+    { key: "myday", label: "My Day", href: "/my-day", perm: "production.view" },
+    { key: "dashboard", label: "Dashboard", href: "/", perm: "production.view" },
+    { key: "me", label: "My assignments", href: "/me", perm: "assignments.own" },
+    { key: "team", label: "Team", href: "/team", perm: "production.view" },
+  ] },
+  { id: "production", label: "Production", items: [
+    { key: "control", label: "Production Control", href: "/production/control", perm: "production.view" },
+    { key: "deliverables", label: "Deliverables", href: "/production/deliverables", perm: "production.view" },
+    { key: "schedule", label: "Scheduling", href: "/production/schedule", perm: "production.view" },
+    { key: "calendar", label: "Calendar", href: "/calendar", perm: "production.view", badge: (s) => `${s.gaps?.length ? `<span class="gapbadge" title="${s.gaps.length} expected upload${s.gaps.length === 1 ? "" : "s"} in the next 8 days with nothing assigned">${s.gaps.length}</span>` : ""}${count(s.nav.calendar)}` },
+    { key: "queue", label: "Queue", href: "/queue", perm: "production.view", badge: (s) => count(s.nav.queue) },
+    { key: "vo", label: "VO Queue", href: "/vo", perm: "production.view", badge: (s) => count(s.nav.vo ?? null) },
+    { key: "narration", label: "Narration", href: "/narration", perm: "narration.manage", badge: (s) => flag(s.nav.narration, `${s.nav.narration} narration thing(s) need you`) },
+    { key: "reviews", label: "Revisions", href: "/revisions", perm: "revisions.use", badge: (s) => count(s.nav.reviews) },
+    { key: "shorts", label: "Shorts reserve", href: "/production/shorts", perm: "production.view" },
+    { key: "recurring", label: "Recurring", href: "/recurring", perm: "production.view", badge: (s) => count(s.nav.recurring) },
+    { key: "scripts", label: "Scripts", href: "/scripts", perm: "scripts.use", when: (s) => Boolean(s.scripts) },
+    { key: "publications", label: "Publications", href: "/publications", perm: "publications.review", badge: (s) => flag(s.nav.publications, `${s.nav.publications} upload match(es) to review`) },
+    { key: "tasks", label: "Tasks", href: "/tasks", perm: "tasks.use", badge: (s) => `${flag(s.nav.tasksUrgent, `${s.nav.tasksUrgent} urgent or late`)}${count(s.nav.tasks || null)}` },
+    { key: "forgotten", label: "Forgotten", href: "/forgotten", perm: "production.view", badge: (s) => flag(s.nav.forgotten, `${s.nav.forgotten} slipping through the cracks`) },
+  ] },
+  { id: "intelligence", label: "Intelligence", items: [
+    { key: "uploads", label: "Uploads", href: "/uploads", perm: "uploads.view", badge: (s) => count(s.nav.behind ?? null) },
+    { key: "network", label: "Network Overview", href: "/network", perm: "analytics.view" },
+    { key: "storylab", label: "Story Lab", href: "/story-lab", perm: "storylab.use" },
+    { key: "ideas", label: "Idea Feed", href: "/ideas", perm: "ideas.use", badge: (s) => count(s.nav.ideas ?? null) },
+    { key: "competitors", label: "Competitors", href: "/competitors", perm: "competitors.view", badge: (s) => count(s.nav.competitors ?? null) },
+  ] },
+  { id: "people", label: "People", items: [
+    { key: "people", label: "Team & workload", href: "/people", perm: "people.view" },
+  ] },
+  { id: "finance", label: "Finance", items: [
+    { key: "finance", label: "Finance", href: "/finance", perm: "finance.view", badge: (s) => flag(s.nav.financeAlerts, `${s.nav.financeAlerts} sustainability alert(s)`) },
+    { key: "invoices", label: "Invoices", href: "/finance/invoices", perm: "finance.view" },
+    { key: "growth", label: "Growth plan", href: "/finance/plan", perm: "finance.view" },
+  ] },
+  { id: "operations", label: "Operations", items: [
+    { key: "automation", label: "Automation Centre", href: "/automation", perm: "automation.manage", badge: (s) => flag(s.nav.jobFailures, `${s.nav.jobFailures} automation(s) failing`) },
+    { key: "integrations", label: "Integrations", href: "/integrations", perm: "integrations.manage" },
+    { key: "system", label: "System health", href: "/integrations/system", perm: "integrations.manage" },
+    { key: "audit", label: "Audit history", href: "/audit", perm: "audit.view" },
+  ] },
+];
+
+/** The destinations this person may open, for the menu and the command palette. */
+export function navFor(s: Shell, p: Principal | null): Array<{ group: string; item: NavItem }> {
+  const off = new Set(s.railHide ?? []);
+  return NAV.flatMap((g) => g.items.filter((i) => !off.has(i.key) && (!i.when || i.when(s)) && (p ? p.permissions.has(i.perm) && (p.channels === null || scopedRoute("GET", i.href.split("?")[0]!) !== null) : true)).map((item) => ({ group: g.label, item })));
+}
+
+const MOB_ICONS: Record<string, string> = {
+  home: `<svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 9.5 10 4l7 5.5V16a1 1 0 0 1-1 1h-3.5v-4.5h-5V17H4a1 1 0 0 1-1-1z"/></svg>`,
+  prod: `<svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" aria-hidden="true"><path d="M4 5h12M4 10h8M4 15h10"/></svg>`,
+  cal: `<svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" aria-hidden="true"><rect x="3" y="4.5" width="14" height="12" rx="2.5"/><path d="M3 8.5h14M7 3v3M13 3v3"/></svg>`,
+  search: `<svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" aria-hidden="true"><circle cx="9" cy="9" r="5"/><path d="m13 13 4 4"/></svg>`,
+  menu: `<svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" aria-hidden="true"><path d="M3.5 6h13M3.5 10h13M3.5 14h13"/></svg>`,
+};
+
 function sidebar(s: Shell): string {
   const off = new Set(s.railHide ?? []);
-  const item = (href: string, label: string, n: number | null, key: string) =>
-    off.has(key)
-      ? ""
-      : `<a class="${s.active === key ? "on" : ""}" href="${href}">${esc(label)}${
-          n === null ? "" : `<span class="n">${n}</span>`
-        }</a>`;
-
-  const cats = CATEGORIES.filter((c) => !off.has(`cat-${c.id}`))
-    .map(
-      (c) => `<a class="cat" style="--c:${c.color}" href="/category/${c.id}">
-      <span class="dot"></span>${esc(c.label)}<span class="n">${s.counts[c.id] ?? 0}</span>
-    </a>`,
-    )
-    .join("");
-
+  const p = currentPrincipal();
+  const visible = navFor(s, p);
+  const pins = new Set(cookieNames("nav_pins"));
+  const link = (i: NavItem) => `<div class="navrow"><a class="${s.active === i.key ? "on" : ""}" href="${i.href}"${s.active === i.key ? ' aria-current="page"' : ""}>${esc(i.label)}${i.badge ? i.badge(s) : ""}</a><button type="button" class="pinbtn" data-pin="${i.key}" aria-pressed="${pins.has(i.key)}" title="${pins.has(i.key) ? "Unpin" : "Pin to the top"}" aria-label="${pins.has(i.key) ? "Unpin" : "Pin"} ${esc(i.label)}">${pins.has(i.key) ? "★" : "☆"}</button></div>`;
+  const pinned = visible.filter((v) => pins.has(v.item.key));
+  const groups = NAV.map((g) => {
+    const mine = visible.filter((v) => v.group === g.label);
+    if (!mine.length) return "";
+    const openNow = mine.some((v) => v.item.key === s.active) || g.id === "command" || g.id === "production";
+    return `<details class="navgroup" data-keep="nav-${g.id}"${openNow ? " open" : ""}><summary>${esc(g.label)}</summary>${mine.map((v) => link(v.item)).join("")}</details>`;
+  }).join("");
+  const studio = p ? p.permissions.has("production.view") : true;
+  const cats = studio ? CATEGORIES.filter((c) => !off.has(`cat-${c.id}`))
+    .map((c) => `<a class="cat" style="--c:${c.color}" href="/category/${c.id}"><span class="dot"></span>${esc(c.label)}<span class="n">${s.counts[c.id] ?? 0}</span></a>`)
+    .join("") : "";
   // "Live" is only honest if it says when, so it says when.
   const ago = s.lastIntake ? timeAgo(s.lastIntake) : "nothing yet";
+  const palette = visible.map((v) => ({ l: v.item.label, g: v.group, h: v.item.href }));
+  if (!p || p.permissions.has("settings.manage")) palette.push({ l: "Settings", g: "Settings", h: "/settings" });
+  if (!p || p.permissions.has("security.manage")) palette.push({ l: "Security", g: "Settings", h: "/settings/security" }, { l: "Ecosystem Bridge", g: "Settings", h: "/settings/ecosystem" }, { l: "Data & recovery", g: "Settings", h: "/settings/data" });
+  palette.push({ l: "Your account", g: "Settings", h: "/account" });
+  const home = visible.find((v) => v.item.key === "executive") ?? visible.find((v) => v.item.key === "myday") ?? visible[0];
 
-  return `<aside><div class="inner">
-    <a class="mark" href="/">Specular</a>
-    ${
-      off.has("search")
-        ? ""
-        : `<form class="search" method="get" action="/search" role="search">
-      <input type="search" name="q" placeholder="Search…" value="${esc(s.query ?? "")}"
-        aria-label="Search everything">
-    </form>`
-    }
-    <nav>
-      ${item("/", "Dashboard", null, "dashboard")}
-      ${item("/network", "Network Overview", null, "network")}
-      ${item("/my-day", "My Day", null, "myday")}
-      ${
-        off.has("tasks")
-          ? ""
-          : `<a class="${s.active === "tasks" ? "on" : ""}" href="/tasks">Tasks${
-              s.nav.tasksUrgent ? `<span class="sideflag" title="${s.nav.tasksUrgent} urgent or late">${s.nav.tasksUrgent}</span>` : ""
-            }${s.nav.tasks ? `<span class="n">${s.nav.tasks}</span>` : ""}</a>`
-      }
-      ${item("/vo", "VO Queue", s.nav.vo ?? null, "vo")}
-      ${
-        off.has("narration")
-          ? ""
-          : `<a class="${s.active === "narration" ? "on" : ""}" href="/narration">Narration${
-              s.nav.narration ? `<span class="sideflag" title="${s.nav.narration} narration thing${s.nav.narration === 1 ? "" : "s"} need${s.nav.narration === 1 ? "s" : ""} you: a submitted VO to review, a late one, or one due soon with no narrator">${s.nav.narration}</span>` : ""
-            }</a>`
-      }
-      ${
-        off.has("forgotten")
-          ? ""
-          : `<a class="${s.active === "forgotten" ? "on" : ""}" href="/forgotten">Forgotten${
-              s.nav.forgotten ? `<span class="sideflag" title="${s.nav.forgotten} thing${s.nav.forgotten === 1 ? "" : "s"} slipping through the cracks">${s.nav.forgotten}</span>` : ""
-            }</a>`
-      }
-      ${
-        off.has("calendar")
-          ? ""
-          : `<a class="${s.active === "calendar" ? "on" : ""}" href="/calendar">Calendar${
-              s.gaps?.length ? `<span class="gapbadge" title="${s.gaps.length} expected upload${s.gaps.length === 1 ? "" : "s"} in the next 8 days with nothing assigned">${s.gaps.length}</span>` : ""
-            }<span class="n">${s.nav.calendar}</span></a>`
-      }
-      ${item("/revisions", "Revisions", s.nav.reviews, "reviews")}
-      ${item("/queue", "Queue", s.nav.queue, "queue")}
-      ${item("/recurring", "Recurring", s.nav.recurring, "recurring")}
-      ${s.scripts ? item("/scripts", "Scripts", null, "scripts") : ""}
-      ${item("/uploads", "Uploads", s.nav.behind ?? null, "uploads")}
-      ${item("/story-lab", "Story Lab", null, "storylab")}
-      ${item("/ideas", "Idea Feed", s.nav.ideas ?? null, "ideas")}
-      ${item("/competitors", "Competitors", s.nav.competitors ?? null, "competitors")}
-      ${
-        off.has("finance")
-          ? ""
-          : `<a class="${s.active === "finance" ? "on" : ""}" href="/finance">Finance${
-              s.nav.financeAlerts ? `<span class="sideflag" title="${s.nav.financeAlerts} sustainability alert${s.nav.financeAlerts === 1 ? "" : "s"}">${s.nav.financeAlerts}</span>` : ""
-            }</a>`
-      }
+  return `<aside id="rail" aria-label="Navigation"><div class="inner">
+    <div class="railtop"><a class="mark" href="${p ? homeFor(p) : "/"}">Specular <small>HQ</small></a>
+      <button type="button" class="railclose" data-action="close-nav" aria-label="Close the menu">×</button></div>
+    ${off.has("search") || !studio ? "" : `<form class="search" method="get" action="/search" role="search">
+      <input type="search" name="q" placeholder="Search…   ⌘K" value="${esc(s.query ?? "")}" aria-label="Search everything" aria-keyshortcuts="Control+K Meta+K">
+    </form>`}
+    <nav aria-label="Workspaces">
+      ${pinned.length ? `<div class="navgroup pinned"><div class="navlabel">Pinned</div>${pinned.map((v) => link(v.item)).join("")}</div>` : ""}
+      ${groups}
     </nav>
-    ${cats ? `<h3>Categories</h3>\n    <div class="cats">${cats}</div>` : ""}
-    ${off.has("live") ? "" : `<div class="live"><span class="pulse"></span>#intake · ${esc(ago)}</div>`}
-    ${
-      (s.paused || Object.keys(s.pausedChannels ?? {}).length) && !off.has("paused")
-        ? `<a class="removed-link paused-link${s.active === "paused" ? " on" : ""}" href="/paused">Paused · ${s.paused ?? 0}${
-            Object.keys(s.pausedChannels ?? {}).length ? ` · ${Object.keys(s.pausedChannels ?? {}).length} channel${Object.keys(s.pausedChannels ?? {}).length === 1 ? "" : "s"}` : ""
-          }</a>`
-        : ""
-    }
-    ${
-      s.removed && !off.has("removed")
-        ? `<a class="removed-link${s.active === "removed" ? " on" : ""}" href="/removed">Removed · ${s.removed}</a>`
-        : ""
-    }
-    ${off.has("whatsnew") ? "" : `<a class="removed-link${s.active === "whatsnew" ? " on" : ""}" href="/whats-new">What's new</a>`}
-    <a class="settings-link${s.active === "settings" ? " on" : ""}" href="/settings">${GEAR_ICON}Settings</a>
-  </div></aside>`;
+    ${cats ? `<details class="navgroup" data-keep="nav-cats"><summary>Categories</summary><div class="cats">${cats}</div></details>` : ""}
+    ${off.has("live") || !studio ? "" : `<div class="live"><span class="pulse"></span>#intake · ${esc(ago)}</div>`}
+    ${studio && (s.paused || Object.keys(s.pausedChannels ?? {}).length) && !off.has("paused")
+      ? `<a class="removed-link paused-link${s.active === "paused" ? " on" : ""}" href="/paused">Paused · ${s.paused ?? 0}${Object.keys(s.pausedChannels ?? {}).length ? ` · ${Object.keys(s.pausedChannels ?? {}).length} channel${Object.keys(s.pausedChannels ?? {}).length === 1 ? "" : "s"}` : ""}</a>` : ""}
+    ${studio && s.removed && !off.has("removed") ? `<a class="removed-link${s.active === "removed" ? " on" : ""}" href="/removed">Removed · ${s.removed}</a>` : ""}
+    ${off.has("whatsnew") || !studio ? "" : `<a class="removed-link${s.active === "whatsnew" ? " on" : ""}" href="/whats-new">What's new</a>`}
+    ${!p || p.permissions.has("settings.manage") ? `<a class="settings-link${s.active === "settings" ? " on" : ""}" href="/settings">${GEAR_ICON}Settings</a>` : ""}
+    <div class="whoami"><a href="/account">${esc(p?.label ?? "Owner")}</a><form method="post" action="/logout"><button class="linkbtn">Sign out</button></form></div>
+  </div></aside>
+  <nav class="mobbar" aria-label="Quick navigation">
+    <a href="${home?.item.href ?? "/"}"${s.active === home?.item.key ? ' aria-current="page"' : ""}>${MOB_ICONS.home}<span>Home</span></a>
+    ${studio ? `<a href="/production/control"${s.active === "control" ? ' aria-current="page"' : ""}>${MOB_ICONS.prod}<span>Production</span></a>
+    ${!p || p.channels === null ? `<a href="/calendar"${s.active === "calendar" ? ' aria-current="page"' : ""}>${MOB_ICONS.cal}<span>Calendar</span></a>` : ""}
+    <button type="button" data-action="palette">${MOB_ICONS.search}<span>Search</span></button>` : ""}
+    <button type="button" data-action="open-nav" aria-controls="rail">${MOB_ICONS.menu}<span>Menu</span></button>
+  </nav>
+  <div class="navscrim" data-action="close-nav" hidden></div>
+  <dialog class="palette" id="palette" aria-label="Go to">
+    <form method="get" action="/search" class="palform"><input type="search" name="q" id="palq" placeholder="Go to a page, or search…" autocomplete="off" aria-label="Go to a page, or search" aria-controls="palres"></form>
+    <ul id="palres" role="listbox"></ul>
+    <script type="application/json" id="paldata">${jsonForScript(palette)}</script>
+  </dialog>`;
 }
 
 export function timeAgo(at: Date): string {
@@ -300,7 +354,7 @@ export function pageHeader(title: string, extra = ""): string {
     timeZone: ORG_TZ, weekday: "long", day: "numeric", month: "long",
   }).format(now);
   return `<header class="page">
-    <button class="railtoggle" type="button" onclick="toggleRail()"
+    <button class="railtoggle" type="button" data-action="toggle-rail"
       aria-label="Hide or show the sidebar" title="Hide or show the sidebar ( [ )">
       <svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round">
         <rect x="2.5" y="3.5" width="15" height="13" rx="3"/><path d="M7.5 3.5v13"/>
@@ -480,7 +534,7 @@ export function bell(notices: Notice[], seen: number): string {
       <div class="nempty nfiltered" hidden>Nothing of this kind right now.</div>
     </div>
   </div>
-  <script>
+  ${SCRIPT_OPEN}
   (function () {
     var bell = document.getElementById("bell"), panel = document.getElementById("notices");
     var count = document.getElementById("bellcount"), alerts = document.getElementById("alerts");
@@ -849,7 +903,7 @@ export function channelPauseButton(shell: Shell, channel: string, size: "full" |
     ? `Paused since ${usDate(since)} — resume and its work comes back with its deadlines`
     : "Pause production: its work comes off every deadline, the calendar and the bell, and no new daily batches open";
   return `<form method="post" action="/channels/${since ? "resume" : "pause"}" class="chpause${size === "compact" ? " compact" : ""}"${
-    since ? "" : ` onsubmit="return confirm('Pause ${esc(channel.replace(/'/g, ""))}? Its open work comes off every deadline until you resume it.')"`
+    since ? "" : ` data-confirm="Pause ${esc(channel)}? Its open work comes off every deadline until you resume it."`
   }><input type="hidden" name="channel" value="${esc(channel)}"><button class="clear secondary${since ? " on" : ""}" title="${esc(tip)}">${since ? PLAY_ICON : PAUSE_ICON}<span>${label}</span></button></form>`;
 }
 
@@ -972,7 +1026,7 @@ export function scriptCard(sc: StoredScript, colour: string, from = ""): string 
       <div class="sacts">
         ${inLab ? `<form method="post" action="/story-lab/check#check"><input type="hidden" name="title" value="${esc(sc.title)}"><input type="hidden" name="script" value="${esc(sc.body)}"><button class="clear secondary">Check its structure</button></form>` : ""}
         ${sc.url ? `<form method="post" action="/scripts/${sc.id}/refresh"><button class="clear secondary" title="Read the doc again for its latest draft">Re-read the doc</button></form>` : ""}
-        <form method="post" action="/scripts/${sc.id}/remove" onsubmit="return confirm('Remove this script? Story Lab stops learning from it.')"><button class="clear secondary">Remove</button></form>
+        <form method="post" action="/scripts/${sc.id}/remove" data-confirm="Remove this script? Story Lab stops learning from it."><button class="clear secondary">Remove</button></form>
       </div>
     </div>`;
 }
@@ -988,7 +1042,22 @@ export function scriptForm(action: string, opts: { title?: boolean; url?: string
     </form>`;
 }
 
-export function renderLogin(error = "", note = ""): string {
+/** The second step of signing in: a code from the authenticator app, or a recovery code. */
+export function renderMfaChallenge(error = ""): string {
+  return layout("Two-step sign-in", null, `<div class="login">
+      <h1>Specular</h1>
+      <p>Enter the 6-digit code from your authenticator app, or one of your recovery codes.</p>
+      <form method="post" action="/login/mfa">
+        ${error ? `<div class="err" role="alert">${esc(error)}</div>` : ""}
+        <label class="sr" for="mfa-code">Code</label>
+        <input id="mfa-code" name="code" inputmode="numeric" autocomplete="one-time-code" placeholder="123456 or a recovery code" maxlength="20" autofocus required>
+        <button type="submit">Continue</button>
+      </form>
+      <p class="hint"><a href="/login">Start again</a></p>
+    </div>`);
+}
+
+export function renderLogin(error = "", note = "", next = ""): string {
   return layout(
     "Sign in",
     null,
@@ -996,24 +1065,34 @@ export function renderLogin(error = "", note = ""): string {
       <h1>Specular</h1>
       <p>Everything the studio has going out.</p>
       <form method="post" action="/login">
-        ${error ? `<div class="err">${esc(error)}</div>` : ""}
+        ${error ? `<div class="err" role="alert">${esc(error)}</div>` : ""}
         ${note ? `<div class="note" role="status">${esc(note)}</div>` : ""}
-        <input type="password" name="password" placeholder="Password" autofocus>
+        <label class="sr" for="login-email">Email</label>
+        <input id="login-email" type="email" name="email" placeholder="Email (leave empty for the studio password)" autocomplete="username" inputmode="email">
+        <label class="sr" for="login-password">Password</label>
+        <input id="login-password" type="password" name="password" placeholder="Password" autocomplete="current-password" autofocus required>
+        ${next && next !== "/" ? `<input type="hidden" name="next" value="${esc(next)}">` : ""}
         <button type="submit">Sign in</button>
       </form>
-    </div>`,
+      <form data-passkey="signin" class="passkey-login" hidden>
+        ${next && next !== "/" ? `<input type="hidden" name="next" value="${esc(next)}">` : ""}
+        <button type="submit" class="secondary">Sign in with a passkey</button>
+        <p class="hint" data-passkey-msg role="status"></p>
+      </form>
+    </div>${PASSKEY_SCRIPT}`,
   );
 }
 
 /** A page that failed or isn't there, said plainly with the way back. Nothing internal is shown. */
-export function renderError(status: number, message = ""): string {
+/** `home`: where the way-back link goes (the person's own first page; a contractor can't open the dashboard). */
+export function renderError(status: number, message = "", home?: string): string {
   const missing = status === 404;
   return layout(
     missing ? "Not found" : "Something went wrong",
     null,
     `<div class="empty" style="padding:40px 22px;line-height:1.7">
       <strong style="color:var(--text)">${missing ? "That page isn't here." : message ? esc(message) : "Something went wrong on the board."}</strong><br>
-      ${missing || message ? "" : "It's been logged. Try again, or "}<a href="/">Back to the dashboard</a>
+      ${missing || message ? "" : "It's been logged. Try again, or "}${(() => { const p = currentPrincipal(); home ??= p ? homeFor(p) : "/"; return `<a href="${esc(home)}">${home === "/" ? "Back to the dashboard" : home === "/me" ? "Back to your assignments" : "Back to the board"}</a>`; })()}
     </div>`,
   );
 }
@@ -1067,7 +1146,7 @@ export function fmtMin(m: number): string {
 }
 
 /** One tooltip for every element with data-tip ("title|line|line"). */
-export const TIP_SCRIPT = `<div class="ftip" id="ftip" hidden></div><script>
+export const TIP_SCRIPT = `<div class="ftip" id="ftip" hidden></div>${SCRIPT_OPEN}
 (function () {
   var tip = document.getElementById("ftip");
   if (!tip) return;

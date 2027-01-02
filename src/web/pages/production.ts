@@ -5,6 +5,7 @@
  * Everything comes from one ProductionView (productiondata.ts), so the
  * dashboard, this page and My Day's Focus say the same thing.
  */
+import { SCRIPT_OPEN } from "../csp.js";
 import { esc, safeUrl } from "../html.js";
 import { CHANNELS } from "../../catalog.js";
 import { CLOSE, TOO_CLOSE, type TitleMatch } from "../titlecheck.js";
@@ -162,7 +163,7 @@ export function productionQueue(v: ProductionView | null, limit: number | null =
     ${shown.length ? `<div class="pqlist">${shown.map(row).join("")}</div>` : ""}
     ${more.length ? `<details class="pqmore" data-keep="q-more"><summary>Show all ${rest.length}</summary><div class="pqlist">${more.map(row).join("")}</div></details>` : ""}
     <p class="pqnone empty">Nothing of that kind right now.</p>
-    <script>(function(){var s=document.currentScript.parentNode,more=s.querySelector(".pqmore"),key="pq_filter";
+    ${SCRIPT_OPEN}(function(){var s=document.currentScript.parentNode,more=s.querySelector(".pqmore"),key="pq_filter";
       function pick(f){s.dataset.f=f;s.querySelectorAll(".pqchip").forEach(function(b){b.classList.toggle("on",b.dataset.pick===f);});
         if(more)more.open=f!=="all";var any=f==="all"||f==="script"&&s.querySelector(".pqfeatwrap")||s.querySelector('.pqrow[data-f~="'+f+'"]');s.classList.toggle("pqempty",!any);
         try{localStorage.setItem(key,f);}catch(e){}}
@@ -212,7 +213,7 @@ export function coverageTimeline(v: ProductionView | null): string {
       <div class="covrow covhead"><span class="covname"></span><div class="covcells">${head}</div></div>
       ${v.timeline.map((r) => timelineRow(r, v.plan.today)).join("")}
     </div></div>
-    <script>(function(){var s=document.getElementById("covscroll"),t=s&&s.querySelector(".covhead .today"),n=s&&s.querySelector(".covrow:not(.covhead) .covname");if(!s||!t||!n||s.scrollWidth<=s.clientWidth)return;var x=t.getBoundingClientRect().left-s.getBoundingClientRect().left;s.scrollLeft=Math.max(0,x-n.offsetWidth-4*t.offsetWidth);})();</script>
+    ${SCRIPT_OPEN}(function(){var s=document.getElementById("covscroll"),t=s&&s.querySelector(".covhead .today"),n=s&&s.querySelector(".covrow:not(.covhead) .covname");if(!s||!t||!n||s.scrollWidth<=s.clientWidth)return;var x=t.getBoundingClientRect().left-s.getBoundingClientRect().left;s.scrollLeft=Math.max(0,x-n.offsetWidth-4*t.offsetWidth);})();</script>
   </section>`;
 }
 
@@ -333,7 +334,7 @@ export function titleCheck(q: string, channel: string, results: string): string 
       <button class="clear secondary">Check</button>
     </form>
     <div class="tcresults" aria-live="polite">${results}</div>
-    <script>(function(){var f=document.querySelector("#titlecheck form"),q=f.tq,c=f.tch,out=document.querySelector("#titlecheck .tcresults"),t=0,n=0;
+    ${SCRIPT_OPEN}(function(){var f=document.querySelector("#titlecheck form"),q=f.tq,c=f.tch,out=document.querySelector("#titlecheck .tcresults"),t=0,n=0;
       function run(){var id=++n,v=q.value.trim();if(!v){out.innerHTML="";return;}
         fetch("/titlecheck?q="+encodeURIComponent(v)+"&channel="+encodeURIComponent(c.value),{headers:{accept:"text/html"}}).then(function(r){return r.ok?r.text():"";}).then(function(h){if(id===n)out.innerHTML=h;}).catch(function(){});}
       q.addEventListener("input",function(){clearTimeout(t);t=setTimeout(run,250);});c.addEventListener("change",run);

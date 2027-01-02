@@ -3,6 +3,7 @@
  * each with ↻ Reroll and Use; a page per compilation with its output block
  * and editor package; and the catalog — history, exclusions, runtimes.
  */
+import { SCRIPT_OPEN } from "./csp.js";
 import type { FastifyInstance } from "fastify";
 import {
   compilationChannel, addExclusion, addSkip, discardCompilation, listCompilations, listExclusions, loadCatalog, loadPast, planCompilation,
@@ -189,7 +190,7 @@ export function specularPanel(s: SpecularState, msg = ""): string {
             .join("")}</ul></div>`
         : ""
     }
-    <script>
+    ${SCRIPT_OPEN}
     (function () {
       var panel = document.getElementById("specular");
       panel.addEventListener("submit", function (e) {
@@ -252,7 +253,7 @@ export function packageBlock(c: Compilation): string {
 }
 
 const copyBox = (id: string, text: string) =>
-  `<div class="spcopy"><pre id="${id}">${esc(text)}</pre><button class="wnbtn" type="button" onclick="var t=document.getElementById('${id}').innerText;navigator.clipboard&&navigator.clipboard.writeText(t).then(()=>{this.textContent='✓ Copied'})">Copy</button></div>`;
+  `<div class="spcopy"><pre id="${id}">${esc(text)}</pre><button class="wnbtn" type="button" data-copy-from="${id}">Copy</button></div>`;
 
 const thumbUrl = (id: string, size: "hqdefault" | "maxresdefault" | "mqdefault" = "hqdefault") => (/^[\w-]{11}$/.test(id) ? `https://i.ytimg.com/vi/${id}/${size}.jpg` : "");
 
@@ -353,7 +354,7 @@ export function renderCompilation(shell: Shell, c: Compilation, d: { typical: nu
         }
         ${
           c.status === "planned"
-            ? `<form method="post" action="/story-lab/specular/${c.id}/discard" class="spform" onsubmit="return confirm('Discard this ${c.kind === "movie" ? "Movie" : "Sleep"}? Its slot on the calendar opens again.')"><button class="wnbtn warn">Discard</button></form>`
+            ? `<form method="post" action="/story-lab/specular/${c.id}/discard" class="spform" data-confirm="Discard this ${c.kind === "movie" ? "Movie" : "Sleep"}? Its slot on the calendar opens again."><button class="wnbtn warn">Discard</button></form>`
             : ""
         }
       </details>

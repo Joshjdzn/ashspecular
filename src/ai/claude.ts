@@ -14,7 +14,7 @@ export const canUseClaude = () => Boolean(process.env.ANTHROPIC_API_KEY?.trim())
 /**
  * Which Claude model each feature asks: the one place that's decided.
  * ANTHROPIC_MODEL sets it for every feature; a feature's own variable
- * (IDEAS_MODEL, COMPETITORS_MODEL, STORYLAB_MODEL) overrides that for it
+ * (IDEAS_MODEL, COMPETITORS_MODEL, STORYLAB_MODEL, ASSISTANT_MODEL) overrides that for it
  * alone. With neither set, the first features keep claude-opus-5 and the
  * later ones claude-opus-5-5, as each always has.
  */
@@ -26,6 +26,7 @@ const FEATURE_MODELS = {
   ideas: { env: "IDEAS_MODEL", fallback: "claude-opus-5-5" },
   competitors: { env: "COMPETITORS_MODEL", fallback: "claude-opus-5-5" },
   storylab: { env: "STORYLAB_MODEL", fallback: "claude-opus-5-5" },
+  assistant: { env: "ASSISTANT_MODEL", fallback: "claude-opus-5-5" },
 } as const;
 export type ClaudeFeature = keyof typeof FEATURE_MODELS;
 
@@ -95,15 +96,29 @@ export async function askClaude<T>(opts: {
       messages: [{ role: "user", content: opts.content }],
     });
   } catch (err) {
-    throw claudeErrorOf(err);
+    const e = claudeErrorOf(err);
+    recordCall(opts.what ?? "", model, null, e.message);
+    throw e;
   }
   const usage: Usage = {
     input: response.usage.input_tokens ?? 0,
     output: response.usage.output_tokens ?? 0,
     cacheRead: response.usage.cache_read_input_tokens ?? 0,
   };
+  recordCall(opts.what ?? "", response.model ?? model, usage, response.stop_reason === "refusal" || response.stop_reason === "max_tokens" ? String(response.stop_reason) : null);
   if (response.stop_reason === "refusal") throw new ClaudeError(`Claude declined to ${opts.what ?? "answer"}.`, false);
   if (response.stop_reason === "max_tokens") throw new ClaudeError("The answer ran too long and was cut off.", true);
   if (!response.parsed_output) throw new ClaudeError("Claude's answer couldn't be read.", true);
   return { parsed: response.parsed_output as T, model: response.model ?? model, usage };
+}
+
+/** Log a call's metadata (never its content) to ai_calls, for usage visibility. Best effort; a failure is logged. */
+function recordCall(what: string, model: string, usage: Usage | null, error: string | null): void {
+  if (!process.env.DATABASE_URL) return;
+  void import("../db/pool.js")
+    .then(({ pool }) => pool.query(
+      "INSERT INTO ai_calls (what, model, input_tokens, output_tokens, cache_read_tokens, ok, error) VALUES ($1, $2, $3, $4, $5, $6, $7)",
+      [what.slice(0, 120), model.slice(0, 80), usage?.input ?? 0, usage?.output ?? 0, usage?.cacheRead ?? 0, error === null, error?.slice(0, 200) ?? null],
+    ))
+    .catch((err) => console.error("[ai] couldn't record a call:", err));
 }

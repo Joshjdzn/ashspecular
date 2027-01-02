@@ -295,7 +295,7 @@ export function renderFinanceChannel(shell: Shell, d: ChannelData): string {
   const months = trimLeading(f, monthsEnding(month, 12), { channel });
   const trend = series(f, months, { channel }).map((s, i) => ({ month: months[i]!, revenue: s.revenue, expenses: s.expenses, profit: s.profit }));
   const companySel = `<form method="post" action="/finance/channels/${encodeURIComponent(channel)}/company" class="ffilters" style="margin:0">
-    <select name="company" onchange="this.form.submit()" aria-label="Company">${`<option value="">No company</option>`}${lists.companies.filter((c) => !c.archived).map((c) => `<option value="${c.id}"${c.id === d.companyId ? " selected" : ""}>${esc(c.name)}</option>`).join("")}</select>
+    <select name="company" data-autosubmit aria-label="Company">${`<option value="">No company</option>`}${lists.companies.filter((c) => !c.archived).map((c) => `<option value="${c.id}"${c.id === d.companyId ? " selected" : ""}>${esc(c.name)}</option>`).join("")}</select>
     <noscript><button class="clear secondary">Set</button></noscript></form>`;
 
   const body = `<div class="fheadrow">${monthSwitch(month, href)}<span style="display:flex;gap:6px;flex-wrap:wrap">${flags.map((fl) => flagPill(fl)).join("")}</span><span class="sp"></span>${companySel}

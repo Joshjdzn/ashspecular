@@ -61,7 +61,11 @@ async function post(content: string): Promise<boolean> {
 }
 
 /** Announce any new breakouts. At most five a run, oldest first. */
-export async function announceBreakouts(now: Date = new Date()): Promise<number> {
+/** A job's at-most-once send (jobs/runner.ts sendOnce); outside a job it just sends. */
+export type Once = (key: string, send: () => Promise<void>) => Promise<"sent" | "already">;
+const direct: Once = async (_key, send) => { await send(); return "sent"; };
+
+export async function announceBreakouts(now: Date = new Date(), once: Once = direct): Promise<number> {
   const weekAgo = new Date(now.getTime() - 7 * 86_400_000);
   const pending = await unalertedSince(weekAgo);
   if (!pending.size) return 0;
@@ -75,7 +79,9 @@ export async function announceBreakouts(now: Date = new Date()): Promise<number>
     .slice(0, 5);
   let sent = 0;
   for (const h of hits) {
-    const ok = await post(
+    // S03-F13: each breakout is announced at most once, whichever worker gets there; a worker that lost its lease sends nothing.
+    let ok = false;
+    const r = await once(`breakout:${h.id}`, async () => { ok = await post(
       breakoutMessage({
         channel: h.u!.channel,
         title: h.u!.title,
@@ -85,7 +91,8 @@ export async function announceBreakouts(now: Date = new Date()): Promise<number>
         basis: h.p!.basis,
         ageHours: (now.getTime() - h.u!.publishedAt.getTime()) / 3_600_000,
       }),
-    ).catch(() => false);
+    ).catch(() => false); });
+    if (r === "already") { await markAlerted(h.id); continue; }
     // Marked either way when there's nowhere to post, so turning an alert
     // channel on later doesn't replay old news; kept pending if a post failed.
     const configured = Boolean(process.env.BREAKOUT_WEBHOOK_URL?.trim() || process.env.BREAKOUT_CHANNEL_ID?.trim());

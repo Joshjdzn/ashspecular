@@ -42,6 +42,7 @@ async function main(): Promise<void> {
 }
 
 main().catch((err) => {
-  console.error("[start] failed:", err);
+  if (err instanceof Error && err.name === "SchemaNotReadyError") console.error(`[start] not starting: ${err.message}`);
+  else console.error("[start] failed:", err);
   process.exit(1);
 });

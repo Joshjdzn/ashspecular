@@ -3,6 +3,7 @@
  * move with ↑ ↓), the run they'd go up on, how ready each one is, and the one
  * button that does it — with Undo for a day after.
  */
+import { SCRIPT_OPEN } from "../csp.js";
 import { esc } from "../html.js";
 import { channelColour, layout, pageHeader, type Shell } from "../page.js";
 import { ORG_TZ, usDate } from "../../parse/derive.js";
@@ -103,7 +104,7 @@ export function renderChannelReset(shell: Shell, channel: string, v: ChannelRese
   if (!v) return layout("Channel reset", shell, `${header}<section class="panel"><div class="empty">There's no channel called ${esc(channel)}.</div></section>`);
   const p = v.plan;
   const undoForm = (label: string) =>
-    `<form method="post" action="${base}/undo" class="rsinline"><button class="clear secondary" onclick="return confirm('Put ${esc(channel)}\\'s uploads and their deadlines back as they were before the reset?')">${esc(label)}</button></form>`;
+    `<form method="post" action="${base}/undo" class="rsinline"><button class="clear secondary" data-confirm="Put ${esc(channel)}'s uploads and their deadlines back as they were before the reset?">${esc(label)}</button></form>`;
   const notes = [
     v.done ? `<div class="rsnote ok"><p><b>Done.</b> ${esc(v.done)}</p>${undoForm("Undo")}<a class="clear secondary" href="/calendar?mode=posting">Open the calendar</a></div>` : "",
     v.undone ? `<div class="rsnote"><p>Undone: ${esc(channel)}'s uploads and their deadlines are back as they were.</p></div>` : "",
@@ -158,7 +159,7 @@ export function renderChannelReset(shell: Shell, channel: string, v: ChannelRese
     : p.rows.length ? `<section class="panel"><div class="empty">Already on this run: nothing would move.</div></section>` : "";
 
   // Drag (or ↑ ↓) and Leave rewrite the hidden fields and fetch the new preview in place; without scripts, Show does it.
-  const script = `<script>
+  const script = `${SCRIPT_OPEN}
   (function () {
     var form = document.getElementById("crform");
     if (!form) return;

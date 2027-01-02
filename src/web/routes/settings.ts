@@ -3,6 +3,11 @@
  * estimates, API keys, limits, the login password, channel names and
  * colours, adding and removing channels.
  */
+import { randomBytes } from "node:crypto";
+import { pool } from "../../db/pool.js";
+import { setFeedEpoch } from "../ics.js";
+import { SESSION_COOKIE, createSession } from "../../db/accounts.js";
+import { audit } from "../../db/audit.js";
 import { CATEGORIES, CHANNELS, categoryChoices } from "../../catalog.js";
 import { COMP_BOUNDS, compSetting, usageToday as compUsageToday, getCompSettings, saveCompSettings } from "../../db/competitors.js";
 import { COOKIE_NAME, checkPassword, cookieOptions, issueToken, passwordChangedAt } from "../auth.js";
@@ -25,7 +30,7 @@ import { endEverySession, saveBoardPassword } from "../../db/password.js";
 import { cookieList, forgetGaps, forgetPaces, refreshOwnPaces, shell } from "../shell.js";
 import { keepUndo, respaceChannel } from "../moves.js";
 import type { MoveSnapshot } from "../../db/records.js";
-import type { FastifyInstance } from "fastify";
+import type { FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
 import { listChannelNarration, setChannelMode, type ChannelNarration } from "../../db/narration.js";
 import { narrationChannels } from "../../narration/rules.js";
 import { modeMessage } from "../pages/narration.js";
@@ -62,6 +67,14 @@ const limitsView = async (saved: boolean) => {
 
 // API keys: save (replace), test, or remove one service's key. Takes effect straight away.
 const keyTests = new Map<string, { at: number; results: Array<{ masked: string; ok: boolean; note: string }> }>();
+
+/** After every sign-in was ended: this browser gets a fresh one (an individual session when it can). */
+async function signBackIn(request: FastifyRequest, reply: FastifyReply, to: string) {
+  const opts = cookieOptions(request.protocol === "https");
+  const id = request.principal?.accountId;
+  if (id) return reply.setCookie(SESSION_COOKIE, await createSession(id, { ip: request.ip, userAgent: String(request.headers["user-agent"] ?? "") }), opts).redirect(to);
+  return reply.setCookie(COOKIE_NAME, issueToken(), opts).redirect(to);
+}
 
 export function registerSettings(app: FastifyInstance): void {
   // Settings: the sidebar's items, the dashboard's lists, the days off.
@@ -153,14 +166,26 @@ export function registerSettings(app: FastifyInstance): void {
     if (next !== (b.again ?? "")) return fail("The two new passwords don't match.");
     if (await checkPassword(next)) return fail("That's the password already.");
     await saveBoardPassword(next);
-    return reply.setCookie(COOKIE_NAME, issueToken(), cookieOptions(request.protocol === "https")).redirect("/settings?pw=changed#password");
+    await audit({ action: "account.shared-password.changed", entityType: "secrets", entityId: "board_password", after: { password: "changed" } });
+    return signBackIn(request, reply, "/settings?pw=changed#password");
   });
 
   // Every other browser and phone signed out; this one gets a fresh sign-in.
   app.post("/settings/sessions/end", async (request, reply) => {
     if (!hasDatabase) return reply.redirect(`/settings?${new URLSearchParams({ pwerr: "Sign-ins can only be ended with the database connected." }).toString()}#signout`);
     await endEverySession();
-    return reply.setCookie(COOKIE_NAME, issueToken(), cookieOptions(request.protocol === "https")).redirect("/settings?pw=ended#signout");
+    await audit({ action: "sessions.ended-all", entityType: "sessions" });
+    return signBackIn(request, reply, "/settings?pw=ended#signout");
+  });
+
+  // A new calendar feed link: the old one (shared, or held by someone who left) stops working.
+  app.post("/settings/calendar-feed/rotate", async (_request, reply) => {
+    if (!hasDatabase) return reply.redirect("/settings#signout");
+    const epoch = randomBytes(12).toString("base64url");
+    await pool.query("INSERT INTO app_settings (key, value, secret) VALUES ('calendar_feed_epoch', $1, false) ON CONFLICT (key) DO UPDATE SET value = $1", [epoch]);
+    setFeedEpoch(epoch);
+    await audit({ action: "calendar.feed.rotated", entityType: "secrets", entityId: "calendar_feed" });
+    return reply.redirect("/settings?pw=feed#signout");
   });
 
   app.get<{
@@ -203,7 +228,7 @@ export function registerSettings(app: FastifyInstance): void {
         }),
         newColour: distinctColour([...CHANNELS.map((c) => c.color), ...CATEGORIES.map((c) => c.color)]),
         estimatesSaved: request.query.estimates === "saved",
-        password: { changedAt: passwordChangedAt(), saved: request.query.pw === "changed", ended: request.query.pw === "ended", error: (request.query.pwerr ?? "").slice(0, 200) },
+        password: { changedAt: passwordChangedAt(), saved: request.query.pw === "changed", ended: request.query.pw === "ended", feedRotated: request.query.pw === "feed", error: (request.query.pwerr ?? "").slice(0, 200) },
         keys: hasDatabase ? keysView(request.query) : undefined,
         limits: hasDatabase ? await limitsView(request.query.limits === "saved").catch(() => undefined) : undefined,
         coloursSaved:

@@ -1,7 +1,7 @@
 import "../preflight.js";
 import { Events } from "discord.js";
 import { client, isIntakeChannel } from "./client.js";
-import { registerIntake } from "./intake.js";
+import { handle, registerIntake } from "./intake.js";
 import { config, hasDatabase } from "../config.js";
 import { modelFor } from "../ai/claude.js";
 
@@ -29,7 +29,25 @@ client.once(Events.ClientReady, (ready) => {
       : "[bot] no API key — assignment posts and Frame.io links parse by pattern; prose is filed by channel name only",
   );
   if (!isIntakeChannel("probe")) console.log("[bot] (channel filter active)");
+  if (hasDatabase) startCatchUp();
 });
+
+/** Catch up on messages posted while the bot was stopped (now), and whenever a release freeze ends. */
+function startCatchUp(): void {
+  void (async () => {
+    const { catchUp } = await import("./catchup.js");
+    const { maintenance } = await import("../db/maintenance.js");
+    const run = () => catchUp((m) => handle(m as Parameters<typeof handle>[0])).catch((err) => console.error("[bot] catch-up failed:", err));
+    let frozen = (await maintenance(undefined, true)).on;
+    if (!frozen) await run();
+    setInterval(() => {
+      void maintenance(undefined, true).then(async (m) => {
+        if (frozen && !m.on) await run();
+        frozen = m.on;
+      }).catch((err) => console.error("[bot] couldn't read the freeze:", err));
+    }, 60_000).unref();
+  })();
+}
 
 client.on(Events.Error, (err) => console.error("[bot] gateway error:", err));
 

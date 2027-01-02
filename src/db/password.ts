@@ -3,6 +3,7 @@
  * Without one, DASHBOARD_PASSWORD (on the server) is the password.
  */
 import { pool } from "./pool.js";
+import { setFeedEpoch } from "../web/ics.js";
 import { clearLoginFailures, hashPassword, noteLoginFailure, restoreLoginFailures, setSessionEpoch, setStoredPassword, type StoredPassword } from "../web/auth.js";
 import { randomBytes } from "node:crypto";
 
@@ -16,6 +17,8 @@ export async function loadBoardPassword(): Promise<void> {
   setStoredPassword(rows[0] ? { hash: String(rows[0].hash), salt: String(rows[0].salt), generation: String(rows[0].generation), changedAt: rows[0].changed_at as Date } : null);
   const epoch = await pool.query("SELECT value FROM app_settings WHERE key = 'session_epoch'");
   setSessionEpoch(String(epoch.rows[0]?.value ?? ""));
+  const feed = await pool.query("SELECT value FROM app_settings WHERE key = 'calendar_feed_epoch'");
+  setFeedEpoch(String(feed.rows[0]?.value ?? ""));
 }
 
 /** The last fifteen minutes' wrong passwords, back into the slow-down after a restart. */
@@ -45,6 +48,8 @@ export async function endEverySession(): Promise<void> {
     [epoch],
   );
   setSessionEpoch(epoch);
+  // Individual sign-ins too (migration 069), when there are any.
+  await pool.query("UPDATE sessions SET revoked_at = now() WHERE revoked_at IS NULL").catch((err) => console.error("[auth] couldn't end the individual sessions:", err));
 }
 
 /** Save a new password; every other sign-in ends. */

@@ -28,23 +28,61 @@ src/
   start.ts            production entrypoint: prepares the DB, starts the bot, the schedule, the board
   preflight.ts        imported first by every entrypoint: checkConfig() and guardProcess() before anything loads
   config.ts           settings read once at start (+ checkConfig: fail fast on bad values)
-  process.ts          guardProcess: a stray promise rejection is logged, not fatal
+  process.ts          guardProcess (a stray rejection is logged, not fatal) and graceful shutdown: onShutdown(name, fn, order) on SIGTERM/SIGINT
+  context.ts          AsyncLocalStorage: who is acting (person, job, command, integration), the signed-in principal, a correlation id, and a job's lease fence (inTransaction checks it)
+  auth/permissions.ts permissions, role presets, ROUTE_RULES (route → permission, deny by default), OWNER_ONLY, homeFor
+  auth/scope.ts       channel/department scope (deny by default): SCOPED_ROUTES, entity channel checks, scopeClause for queries
+  auth/totp.ts        RFC 6238 one-time codes and recovery codes (no library); db/mfa.ts holds the sign-in side
+  auth/reauth.ts      sensitive-action re-authentication: REAUTH_MINUTES and the SENSITIVE route list (checked in server.ts)
+  auth/classification.ts data classes (internal/confidential/restricted) and what may be shared with an AI provider
+  production/policy.ts production policies: scoped, dated deliverable deadlines (resolvePolicy, editingDeadlines), DST checks
+  automation/rules.ts automation rules (pure): triggers, who each may notify, evaluate(); db/rules.ts candidates and runs; job "automation-rules"
+  team/rules.ts       team rules (pure): delivery metrics, hiring moves, goal progress; db/team.ts knowledge (versions, acks), goals, cases, hiring; routes/pages team.ts
+  production/schedule.ts the scheduling service (pure): canonicalItems (deliverables + legacy VO/edit + owner work, deduplicated), effort-based capacity, conflicts, candidate status with reasons, what-if scenarios
+  production/deliverables.ts deliverable rules (pure): TRANSITIONS and transitionProblem (the one state table), Bits format check, review checklists, timeline bars, batch progress
+  production/scriptreview.ts script review passes A–I (pure): stages, approval blockers, word diff (Myers); db/scriptreview.ts passes and findings
+  ai/controls.ts      AI cost and access controls: atomic daily reservations (ai_usage_day), settings, estimates, usage history; page routes/aisettings.ts
+  ecosystem/          the Ecosystem Bridge (foundation only, off): contracts.ts (provisional protocol, scopes, zod schemas,
+                      forbidden private fields), bridge.ts (connections, HMAC signing, inbound checks, exports)
+  db/quality.ts       system health and data-quality checks (fixed SQL, read-only); routes/pages system.ts at /integrations/system
+  ops/inventory.ts    the preservation inventory: row counts and fingerprints compared before/after a restore or release
+  ops/backup.ts       the backup core shared by the board and npm run ops: snapshot dump, AES-256-GCM, verify, restore (new database only), rehearse, prune
+  ops/protection.ts   data protection (DATA_PROTECTION.md): tiers and retention (pure), the catalog, nightly backup, off-site copy,
+                      restore test, pre-deploy backup, the guarded migration (AUTO_RELEASE), recovery copies, status and alerts;
+                      jobs/protection.ts schedules it; ops/s3.ts is the S3-compatible client (SigV4, no SDK); page at /settings/data
   catalog.ts          the categories and every channel — the source of truth for channels
+  ai/assistant.ts     the assistant: a fixed, scoped, read-only snapshot, the prompt, local-only links, the daily cap (route in web/routes/assistant.ts)
   ai/claude.ts        the one Claude client (rebuilt when the key changes), askClaude(), modelFor(feature)
   parse/              message → record: rules, patterns, the Claude prompt, dates (derive.ts holds the date rules)
-  bot/                Discord client, intake (records and tasks), the reply card
-  db/                 every SQL query, one file per area; pool.ts (inTransaction), migrate.ts, prepare.ts
-    migrations/       NNN_name.sql, applied in order at start, each in a transaction
-  jobs/               background work: schedule (batches, digest, nudge), hourly (YouTube + posting check),
+  bot/                Discord client, intake (records and tasks), the reply card; catchup.ts files messages sent during a freeze or outage once (intake_seen)
+  db/                 every SQL query, one file per area; pool.ts (inTransaction, TLS), migrate.ts (checksums, advisory
+                      lock, history check), release.ts (environment, start policy, assertSafeTarget), prepare.ts
+    audit.ts          the append-only audit trail (audit(), redact()); crypto.ts sealed values (v2 keys, rotation)
+    accounts.ts       accounts, sessions (hashed), invitations, resets, lockout; people.ts team, availability, policies, Shorts
+    publications.ts   publication matches and their review queue; lifecycle.ts milestones; finvoid.ts finance voiding
+    deliverables.ts   deliverables, versions, reviews, extension requests, review templates, Shorts batches (every list takes a scope)
+    mfa.ts            two-step sign-in, recovery codes, temporary grants, the shared password's retirement switch
+    passkeys.ts       WebAuthn passkeys (@simplewebauthn/server): credentials, single-use challenges; routes/passkeys.ts, web/passkey-script.ts
+    maintenance.ts    the release write freeze (app_settings 'maintenance'): POSTs 503, jobs skip, the bot defers to bot/catchup.ts
+    identity.ts       Who's who: editor names → people (decided by a person, audited), unknown channel names; page at /people/reconcile
+    channelsettings.ts channel names and renames (channel_name_history keeps every earlier name; currentChannelName)
+    migrations/       NNN_name.sql, applied in order, each in a transaction unless marked `-- migrate: no-transaction`
+  jobs/               background work, every job through jobs/runner.ts (leases, heartbeat, timeouts, pause, history): schedule (batches, digest, nudge), hourly (YouTube + posting check),
                       ideas, competitors, storyideas, youtube, avatars, breakouts, postcheck,
                       network (channel totals, every video's views, the daily alerts),
                       analytics (YouTube Analytics: sign-in, each connected channel's days)
   web/
     server.ts         buildApp(): the app, its guards and every route module; startWeb(): jobs + listen
-    routes/           one module per area: registerX(app) — the HTTP handlers
+    routes/           one module per area: registerX(app) — the HTTP handlers (identity.ts: reauth, access review, custom roles, offboarding, security events)
     pages/            one module per page: renderX(shell, data) → HTML string
     page.ts           the frame every page shares: layout(), sidebar, bell, record rows, widgets, icons
-    styles.ts         the stylesheet
+    styles.ts         the stylesheet (the Sprint 01 design-system block is at the end: focus, nav groups, drawer, kpis…)
+    csp.ts            Content-Security-Policy: SCRIPT_OPEN + applyNonce (a fresh nonce per page), BEHAVIOUR_SCRIPT (data- attributes
+                      instead of inline handlers: data-confirm, data-autosubmit, data-copy, data-select…)
+    executive.ts      the Executive Overview's model; lifecycle.ts a video's honest stage history (plus the seventeen CANONICAL_STAGES, WORKFLOW_TEMPLATES, plannedDeliverables); integrations.ts each integration's state
+    people.ts         availability conflicts and workload (pure); shorts.ts the Shorts reserve (pure); videolist.ts list paging (pure)
+    postcheck.ts      publication reconciliation: evidence, confirmed/probable/ambiguous/unmatched (pure)
+    icons.ts          the Home Screen manifest and icons (PNG drawn in code; no service worker)
     shell.ts          what every page needs before rendering: sidebar counts, the work, gaps, notices
     http.ts           request/response helpers: safe redirects, safeDate, formText/formId, toCsv, wantsJson, originIsThisBoard
     html.ts           esc, safeUrl, safeHref, jsonForScript — the only ways outside text enters HTML
@@ -60,9 +98,15 @@ src/
     production.ts     the production plan: each empty upload's latest safe and recommended assign-by days, videos at risk, the ranking, the coverage timeline's cells (pure)
     titlecheck.ts     the title check: each title read for who's in it and what happens between them (premise, roles), scored 0–100 with a reason (pure; names from stories/lore.ts)
     productiondata.ts gathers what the plan needs (schedule, prep days, narration, margin) — one call for the dashboard, /production and My Day's Focus
+    routes/deliverables.ts + pages/deliverables.ts   the Deliverables board (kanban with drag and drop, timeline), each deliverable's review, a video's deliverables
+    inbox.ts          the unified inbox: live items from executive decisions, deliverables and scheduling, per-person done/snooze (routes/pages inbox.ts; My Day's Needs you)
+    pages/portal.ts   the contractor's side: their deliverables, handing in versions, asking for more time, time away (routes in deliverables.ts and security.ts /me)
+    routes/growth.ts + pages/growth.ts   the growth plan: history, forecast, goal, simulation (rules in src/finance/forecast.ts)
+    routes/invoices.ts + pages/invoices.ts   invoices: finance's checks, decisions and payment records; the contractor's /me/invoices (rules in src/finance/invoices.ts, queries in db/invoices.ts)
     finance/ bitsfeed/ competitors/   larger areas with their own routes.ts + pages.ts
     stories/          Story Lab's lore, dice, blueprints, idea scoring
   competitors/ finance/ ideas/ revisions/ tasks/ compilations/   each area's pure logic
+  narration/status.ts the one VO status model (voStage, voApproved, readyForEditing)
   narration/rules.ts  whose VO each Stories video is (same rule as vo_owner() in SQL), states, stages, the first set-up's plan, the workflow's steps (VO_STEPS) and who's given VOs by themselves (autoNarratorFor)
   network/            Network Overview: periods, day figures and estimated revenue (compute.ts),
                       movers/momentum/health/milestones (insights.ts), alerts, the page's model
@@ -70,6 +114,16 @@ src/
 scripts/
   test-rules.ts       the test suite (npm run test:rules) — no API key or database needed
   test-db.ts          the board on a real Postgres (npm run test:db): every migration, every page, the main actions
+  test-db-sprint.ts   Sprint 01's database scenarios (release safety, reconciliation, identity, keys, jobs, permissions,
+                      voiding, the bridge, people/Shorts/policies), run by test-db.ts; then test-db-s02.ts and test-db-s03.ts
+                      (Sprint 03: write freeze, route policies, scope, identity, history integrity, passkeys, reconciliation;
+                      test-db-dp.ts: data protection against a local signature-checking S3 stand-in)
+  isolation.ts        imported by the tests: no sockets or fetch outside localhost, and the database must be local and *_test
+  ops.ts              backup / verify / rehearse / gate / release / freeze / restore / inventory / check / prune / status / since / protect (npm run ops)
+  rehearse-production.ts  the production rehearsal (npm run rehearse:production, under railway run): a read-only copy of
+                      production restored locally, migrated, and checked for records, sign-in, credentials and pages
+  keys.ts             stored-credential status, key generation and rotation (npm run keys); owner.ts the owner account;
+                      repair.ts checksum repairs for the migration history
   eval.ts             scores the parser against evals/cases/ (needs ANTHROPIC_API_KEY)
   doctor.ts           preflight checks for a new setup
 ```
@@ -86,17 +140,23 @@ Rule of thumb for each layer:
 
 ## How a request flows
 
-1. `server.ts` hooks, in order: POSTs whose `Origin` names another site are
-   refused (403); the cookies are put in async-local storage (`shell.ts`
-   reads them); anything but `/login`, `/healthz` and `/calendar.ics` without
-   a valid session cookie is redirected to `/login`.
+1. `server.ts` hooks, in order: POSTs marked `Sec-Fetch-Site: cross-site` or
+   whose `Origin` names another site are refused (403); the cookies are put in
+   async-local storage (`shell.ts` reads them); the principal is resolved
+   (account session, or the legacy shared-password cookie as the owner) and
+   anything outside `PUBLIC`/`PUBLIC_PREFIX` without one is sent to `/login`;
+   `allowed()` checks the route's permission (ROUTE_RULES) and a
+   channel-limited person can't open another channel's record; the rest of
+   the request runs `actingAs` that person for the audit trail.
 2. The route (in `routes/<area>.ts`) validates its input (`safeDate`,
    allow-lists, range tables like `COMP_BOUNDS`; a date is only ever a real
    day in 1970–2199, `isRealDate` in parse/derive.ts), calls `db/` and logic, then
    either renders a page — `renderX(await shell("area"), data)` — or
    redirects (only ever to `localPath()`/`refererPath()`).
-3. On the way out every answer gets `nosniff`, `X-Frame-Options: SAMEORIGIN`
-   and `Referrer-Policy: same-origin`, and text over 1 KB is gzipped when the
+3. On the way out every answer gets `nosniff`, `X-Frame-Options: SAMEORIGIN`,
+   `Referrer-Policy: same-origin`, `Permissions-Policy` and (over https) HSTS;
+   every page gets a Content-Security-Policy with a fresh script nonce and, when
+   signed in, `Cache-Control: private, no-store`; and text over 1 KB is gzipped when the
    browser accepts it (pages carry their CSS inline, so this is most of their size).
 4. Errors thrown anywhere reach the one error handler: logged with the route,
    answered with a plain page (or JSON for `Accept: application/json` /
@@ -109,24 +169,29 @@ card actions).
 
 ## Sign-in and permissions
 
-- **One shared password**, no accounts. `DASHBOARD_PASSWORD`, or the one set in
-  Settings (stored as a salted scrypt hash in `board_password`).
-- **Session**: cookie `specular_session` = `expiry.HMAC(SESSION_SECRET, expiry|generation|e:epoch)`,
-  30 days, `httpOnly`, `SameSite=Lax`, `Secure` over https. Changing the
-  password changes the generation; Settings → Sign out everywhere else changes
-  the epoch (`app_settings.session_epoch`). Either signs every other browser
-  out. `POST /logout` clears this browser's cookie.
-- **Throttling**: 10 wrong passwords per address in 15 minutes, 200 across all
-  addresses (X-Forwarded-For can be forged). Counted in memory, kept in
-  `login_failures` and read back at start, so a restart doesn't reset it.
-- **GET never changes anything** that matters (a page may remember what it
-  showed, like Story Lab's cards). Recording mode starts its timer with a POST
-  from the page, not on opening.
-- **Authorization**: signed in = allowed everything; there are no roles. The
-  only other door is the calendar feed, checked by its own key
-  (`CALENDAR_FEED_KEY` or one derived from `SESSION_SECRET`).
-- **Discord**: anyone who can see an intake channel can file records and use
-  a card's buttons; the Discord server's own permissions are the gate.
+- **Accounts** (`accounts`, migration 069): email + scrypt password (12+
+  characters), a role preset plus grants and denies, optional channel limits,
+  status pending/active/suspended/deactivated. Sessions live in `sessions`
+  (only the token's hash; cookie `sq_session`, 30 days, httpOnly, SameSite=Lax,
+  Secure over https). Suspending or deactivating ends them at once.
+- **The legacy shared password** (`DASHBOARD_PASSWORD` or Settings) still
+  signs in, as the owner account (created on first use), so nothing changes
+  for the owner. Its cookie keeps working as before.
+- **Invitations and resets** are one-time links (hashed, expiring, single
+  use). An accepted invitation waits for the owner to activate it; the board
+  never sends email.
+- **Lockout**: ten wrong passwords lock an account for a while; the old
+  per-address throttling stays in front of it.
+- **Authorization is deny by default**: `ROUTE_RULES` in `auth/permissions.ts`
+  names the permission for each path and method; anything unlisted needs
+  `production.view` (GET) or `production.edit` (POST). `OWNER_ONLY`
+  (security, data recovery, the Ecosystem Bridge) can't be granted. A test
+  opens every GET route as a contractor and fails if one answers beyond
+  `/me` and `/account`.
+- **GET never changes anything** that matters. Recording mode starts and
+  ends with POSTs (`rec_session`).
+- **The calendar feed** is checked by its own key; **the bridge endpoint** by
+  its HMAC signature (and it answers 503 while the kill switch is off).
 - A test (`Every route is behind the sign-in`) asks every registered route as
   a stranger and fails if one answers without sending them to `/login`.
 
@@ -156,8 +221,12 @@ card actions).
 
 - Plain SQL with `pg`; every query parameterised. Where a table or column name
   is chosen in code it comes from a fixed list, never from the request.
-- `migrations/NNN_name.sql` run in order at start (`prepareDatabase()`), each in
-  its own transaction, recorded in `schema_migrations`. Migrations only ever
+- `migrations/NNN_name.sql` run in order, each in its own transaction, under a
+  PostgreSQL advisory lock, recorded in `schema_migrations` with a checksum
+  (a changed applied file stops the start). **Local** starts migrate;
+  **production and staging** starts refuse to run with pending migrations
+  unless `MIGRATE_ON_START=true` — migrate deliberately with the release
+  steps in DEPLOYMENT.md, after a verified backup. Migrations only ever
   add: `CREATE … IF NOT EXISTS`, `ADD COLUMN IF NOT EXISTS`, and data fixes
   that cope with rows already there. Never edit an applied migration — add the
   next number.
@@ -179,6 +248,12 @@ card actions).
 | Competitors | `jobs/competitors.ts` | every 10 minutes (quota-budgeted) |
 | Claude's Story Lab ideas | `jobs/storyideas.ts` | every 5 minutes, ≤ `STORYLAB_AI_DAILY` calls/day |
 | Keys and channel settings re-read | `db/keys.ts`, `db/channelsettings.ts` | every minute |
+
+Every job runs through `jobs/runner.ts`: a lease in `job_state` claimed by
+one UPDATE (so two copies of the board never run it twice), a heartbeat,
+abandoned-run recovery, a timeout, pause/resume, and a history row per run
+(`job_runs`) shown in the Automation Centre. The finance bills job replaces
+the old catch-up that ran on opening Finance pages.
 
 The schedule runs with the bot half; the rest with the board half. Jobs catch
 and log their own failures; a rejection nothing catches is logged by
@@ -225,7 +300,10 @@ npm run eval                # parser accuracy against evals/cases/ (uses the API
 ```
 
 Deploys go to Railway (`railway.json`): Nixpacks builds with `npm run build`,
-starts `npm start`, restarts on failure. Migrations run at start.
+starts `npm start`, restarts on failure. Railway deploys the branch on push
+and does **not** wait for CI. In production a start with pending migrations
+refuses to run (unless `MIGRATE_ON_START=true`); see DEPLOYMENT.md for the
+release order (backup → verify → migrate → deploy) and ROLLBACK_RUNBOOK.md.
 
 ## Rules to keep
 
@@ -242,6 +320,8 @@ starts `npm start`, restarts on failure. Migrations run at start.
    its route and Settings → Limits all use.
 6. **A new table that stores a channel name goes in `NAME_COLUMNS`.**
 7. **Writes that must happen together go in `inTransaction()`.**
-8. **Migrations only add**, and cope with existing rows.
+8. **Migrations only add**, and cope with existing rows. Never edit an applied one (its checksum is recorded).
+10. **Record who changed what**: writes worth undoing or explaining call `audit()`; never put secrets in it (`redact` blanks the obvious keys, but don't rely on it).
+11. **A new route gets a rule** in `ROUTE_RULES` if the default (production.view/edit) isn't right.
 9. **Background work logs its failures** — never `.catch(() => {})` on
    something someone would want to know failed.

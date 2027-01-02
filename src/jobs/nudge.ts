@@ -48,18 +48,14 @@ export async function unNudged(): Promise<LateRow[]> {
   return rows;
 }
 
-export async function markNudged(ids: number[]): Promise<void> {
-  if (!ids.length) return;
-  await pool.query(
-    `INSERT INTO nudges (record_id) SELECT unnest($1::bigint[])
-     ON CONFLICT (record_id) DO NOTHING`,
-    [ids],
-  );
-}
-
 /** Posts one message covering everything newly late. Returns how many. */
-export async function postNudge(channel: SendableChannels): Promise<number> {
-  const late = await unNudged();
+export async function postNudge(channel: SendableChannels, once: (key: string, send: () => Promise<void>) => Promise<"sent" | "already"> = async (_k, s) => { await s(); return "sent"; }): Promise<number> {
+  // S03-F13: claim first. Only the records this worker marks itself are announced, so two workers finding
+  // the same late work at once announce it once.
+  const found = await unNudged();
+  if (!found.length) return 0;
+  const claimed = new Set((await pool.query("INSERT INTO nudges (record_id) SELECT unnest($1::bigint[]) ON CONFLICT (record_id) DO NOTHING RETURNING record_id", [found.map((r) => r.id)])).rows.map((r) => Number(r.record_id)));
+  const late = found.filter((r) => claimed.has(Number(r.id)));
   if (!late.length) return 0;
 
   const embed = new EmbedBuilder()
@@ -81,7 +77,8 @@ export async function postNudge(channel: SendableChannels): Promise<number> {
         .join("\n\n"),
     );
 
-  await channel.send({ embeds: [embed] });
-  await markNudged(late.map((r) => r.id));
-  return late.length;
+  // If the send fails part-way the outcome is uncertain: the records stay marked (no repeat message) and the
+  // failure shows in the job's outbox for someone to check.
+  const r = await once(`nudge:${late.map((x) => x.id).join(",")}`, async () => { await channel.send({ embeds: [embed] }); });
+  return r === "sent" ? late.length : 0;
 }

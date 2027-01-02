@@ -2,6 +2,7 @@
  * Recurring: today's daily batches (Bits, Reading, Specular) and working
  * ahead on the days to come.
  */
+import { SCRIPT_OPEN } from "../csp.js";
 import { CATEGORIES, CHANNELS, isLongFormRecurring } from "../../catalog.js";
 import { PAUSE_ICON, type Shell, channelColour, channelPauseButton, colourOf, layout, pageHeader, rows } from "../page.js";
 import type { StoredRecord } from "../../db/records.js";
@@ -169,7 +170,7 @@ export function renderRecurring(
         }>←</a>
         <form method="get" action="/recurring" class="daypick">
           <input type="date" name="day" value="${ahead.date}" min="${firstAhead}" aria-label="Pick a day"
-            onchange="this.form.submit()">
+            data-autosubmit>
         </form>
         <a class="nav" href="/recurring?day=${shift(ahead.date, 1)}" aria-label="Next day">→</a>
         <form method="post" action="/recurring/ahead" class="quick">
@@ -199,7 +200,7 @@ export function renderRecurring(
             : ""
         }${
           missing < channelCount && !offDays.has(ahead.date)
-            ? `<form method="post" action="/recurring/close" class="openday" onsubmit="return confirm('Close ${esc(pretty(ahead.date)).replace(/'/g, "")}? Its batches nobody has started go, and leave My Day. It opens by itself that morning.')">
+            ? `<form method="post" action="/recurring/close" class="openday" data-confirm="Close ${esc(pretty(ahead.date))}? Its batches nobody has started go, and leave My Day. It opens by itself that morning.">
                  <input type="hidden" name="day" value="${ahead.date}">
                  <button class="clear secondary">Close this day</button>
                </form>`
@@ -225,7 +226,7 @@ export function renderRecurring(
       </div>
       ${rows(list, "Nothing open yet today.")}
     </div>
-    <script>
+    ${SCRIPT_OPEN}
     // Ticking a segment or clearing a channel saves in the background: the
     // segment fills at once, then the page's numbers refresh in place. No
     // reload, so no flash of the dark background between taps.

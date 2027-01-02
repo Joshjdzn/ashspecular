@@ -735,7 +735,356 @@ Discord message.
 
 A row the parser wasn't sure about is flagged **needs a look**.
 
+## Sign-in, roles and the executive layer
+
+**Accounts.** Each person can have their own sign-in (email and password, at
+least 12 characters) with a role: owner, administrator, department manager,
+production manager, finance manager, editor, narrator, script writer, viewer
+and a few more. A role is a preset of permissions; the owner can add or take
+away single permissions and limit someone to some channels. Everything is
+refused unless the role allows it, and the check happens on the server for
+every page and every form, not by hiding links. Editors and narrators land on
+**My assignments** (`/me`) and see only their own work. The shared password
+still works and signs in as the owner account, so nothing changes for you
+until you invite someone. New accounts come from an invitation link
+(Settings → Security & accounts); an accepted invitation waits until you
+activate it, and nobody is sent an email by the board. Ten wrong passwords
+lock an account for a while. Suspending someone signs them out everywhere at
+once. Security, Data protection and the Ecosystem Bridge are yours only (Data protection can be granted to someone as backups.manage).
+
+**Executive Overview** (`/executive`): this month's recorded revenue,
+expenses and profit (YouTube Analytics' estimate shown apart, labelled as an
+estimate), production health per category for the next two weeks, the
+decisions waiting on you with the reason for each, and what runs by itself.
+
+**Production Control** (`/production/control`): the same videos as a
+timeline, a board by stage, coverage and bottlenecks. Each video opens a
+history that only shows what's known: a stage the board never recorded is
+marked unknown rather than guessed. Script review stages (received, in
+review, changes requested, approved) can be set there.
+
+**Publications** (`/publications`): the posting check matches an upload to
+its video on evidence (its link, the title, the date, the channel, a number
+in the title). A match it's sure of is confirmed; one it isn't waits here
+with the candidates for you to pick, and any match can be undone. An upload
+from before a video existed never matches it.
+
+**Team & workload** (`/people`): each person's overdue work and what's due
+in the next 7 and 14 days, time off and unavailability (dates only, no
+reasons), and **Conflicts**: work due on a day its person is off, with what to do.
+Your own days off (Settings → Days off) count only against your work, and
+only what still lands on one after the board has moved it. Editors' due dates are their first cuts,
+from the editing policy.
+
+**Shorts reserve** (`/production/shorts`): Shorts tracked one by one (idea
+through QA to ready, given a slot, posted), and per channel how many days of
+posting the ready ones cover at the pace the channel actually posted over the
+last 28 days. With no posting history it says so instead of guessing. The
+daily batch records and their counts stay as they were.
+
+**Production policies** (Settings → Production policies): when first cuts,
+revisions, thumbnails and QA are due, as days before the upload and a time in
+New York time, for the whole studio, a category or one channel (the most
+specific wins). A policy applies from its start date only, so deadlines that
+already passed are never recalculated, and ending one keeps it in the
+history. A time that doesn't exist on a clock-change day is flagged.
+
+**Audit history** (`/audit`): every change — who, when, before and after,
+with secrets, bank details and contact details blanked — and Undo for the
+ones that can be undone. Deleting a finance entry now voids it (restorable)
+instead of erasing it.
+
+**Automation Centre** (`/automation`) lists every job: when it last ran,
+whether it worked, pause and resume, run now. Jobs no longer run twice when
+two copies of the board are up. **Integrations** (`/integrations`) shows each
+connection's real state from what it last did, and Claude's calls and tokens
+over the last 7 days (never the text sent).
+
+**Ecosystem Bridge** (Settings → Ecosystem Bridge, owner only): the
+groundwork for Specular HQ to exchange a few agreed things with Ash HQ and
+Entertainment OS. It is off: nothing is sent or accepted unless the server's
+`ECOSYSTEM_BRIDGE_LIVE` is `on` *and* you enable a connection, and no real
+connection has been made. Ash HQ could send only availability dates (never
+reasons, health, money or messages); Entertainment OS only research
+suggestions, which never become assignments by themselves.
+
+**The sidebar** is grouped by area (Command, Production, Content, People,
+Business, System), with pins, a search (`/` or Ctrl K) and, on a phone, a
+menu at the top. Add the board to your Home Screen for its own icon (it still
+needs the network; nothing is stored offline).
+
+**Long lists** (every video on a category or channel, Story Lab's unassigned
+videos) come a page at a time, sorted and filtered on the server, so they
+open quickly however many videos there are.
+
+## Production, review and finance (Sprint 03)
+
+- **Where a video stands.** A video's page (`/production/video/<id>`) shows the
+  seventeen stages from topic selection to post-publication analytics. A step
+  the board never recorded shows *not tracked*; an inferred one says so.
+  Gaming skips the script and VO stages; Reading and Bits run through Shorts
+  batches. *Set up N deliverables* creates the ones the video's workflow needs
+  that aren't already tracked (as a deliverable, a narration assignment, your
+  own VO or an editing assignment). It never sets deadlines; doing it twice
+  changes nothing.
+- **Script review (A–I).** On a script deliverable, *Set up passes A–I*. Each
+  pass has instructions, a reviewer and a stage: passes in the same stage run
+  side by side, and a later stage waits. Reviewers see their passes on My
+  assignments and finish them at `/me/reviews/<id>`. A finding marked
+  *Blocks approval* holds approval until someone resolves it. A manager can
+  approve anyway with a written reason (recorded), but never a version
+  nobody looked at. Paste the script when handing in to get word counts and a
+  word-by-word comparison with the previous version.
+- **Moving cards.** The board can cancel, reopen, or approve what's waiting
+  for review. Asking for changes happens on the review page, with feedback,
+  and reopening approved work needs a reason. If someone changed the card
+  since you opened it, you're told and nothing is overwritten. The card lists
+  every state change.
+- **Bits.** Handing in on a Bits channel asks for the script, the panel count
+  and whether any artwork used AI. Bits are exactly 110 spoken words
+  (directions in [brackets] and labels like "Panel 3:" don't count) and 13–15
+  panels; a mismatch is flagged for the reviewer. AI artwork can't be handed in.
+- **Scheduling.** Counts deliverables, VO and editing assignments and your own
+  VOs, once each. Candidates are *recommended*, *eligible*, *at capacity*,
+  *unavailable*, *not their kind of work* or *roles unknown*, with reasons.
+  Giving work to someone who can't take it needs "Give anyway" with a reason.
+  Capacity is in units (a first cut is 2; revisions, thumbnails and finals ½);
+  set each person's on Team & workload → Capacity, or mark them as not taking
+  new work. Overdue work shows as a conflict. An editor name not matched to
+  a person shows as "Who is this?": match it in Who's who.
+- **Invoices.** Approving covers the oldest logged work up to the invoice's
+  amount (the last piece split if needed); the rest stays owed. Record each
+  payment with its amount (it defaults to what's still due): work is marked
+  paid only when it's fully covered. *Reverse* a wrong payment (it stays on
+  record), or *Adjust what's due* for a deduction or reimbursement, with a
+  note. Expense amounts never change. The same invoice number or document
+  twice is refused; an overlapping period with a similar amount asks you to
+  confirm; a payment reference can't be used twice on one invoice. *Worth a
+  look* lists older records that need checking, without changing them.
+- **Growth plan.** Months with no revenue recorded are left out of every rate
+  (and named on the page). There are three readings of growth (compound,
+  trend line, typical month), and conservative/expected/optimistic times to
+  the goal. Sliders re-run the simulation; *Save scenario* keeps the inputs
+  only.
+- **Settings → AI.** Switch the assistant on or off; set the studio's daily
+  question cap, the longest answer, a monthly budget, and token prices for
+  estimates (unset by default). See 30 days of use. Money figures go to the AI
+  provider only if you tick the sharing box. Saving needs a recent sign-in.
+- **Ecosystem bridge** (still off by default). A message ID reused for a
+  different message is refused. Revoking a connection, or removing a scope,
+  applies its retention choice (archive, remove or keep) to what it imported.
+  The owner-deadline export carries only your own VOs.
+- **Background jobs.** A job that loses its lease (timed out, or another
+  worker took over) can't write or send anything. Messages such as nudges,
+  missed posts and breakouts go out at most once.
+
+## Release safety, identity and history (Sprint 03)
+
+- **Passkeys.** On **Your account** → *Passkeys*, name one and press *Add a
+  passkey*; your device asks for its lock. Then *Sign in with a passkey* on the
+  sign-in page skips the password and counts as two-step. A passkey works only
+  on the board's real address (`PUBLIC_URL`). Remove one from the same list.
+- **Confirm it's you.** Changing access, keys, payments or passkeys asks for
+  your password again (and code, when two-step is on) if you signed in more
+  than 15 minutes ago.
+- **Access review** (Settings → Security → *Access review*) lists each
+  account's effective permissions, last sign-in and last review; mark one
+  reviewed. **Custom roles** are a named set of permissions applied to an
+  account (owner-only permissions can't be included). **Offboard** deactivates
+  the account, ends its sign-ins and temporary access, and returns its open
+  deliverables to scheduling; finished work stays theirs and the audit history
+  says who had what.
+- **Security history** (`/settings/security/events`): sign-ins, access and
+  offboarding events.
+- **Who's who** (`/people/reconcile`, from Team & workload): every editor name
+  typed on an assignment, with people it could be. Choose who it is (or *Not
+  someone on the team*); *Undo* puts it back. Ambiguous names are flagged and
+  never linked by themselves. Unknown channel names are listed with what the
+  rename history says they became.
+- **History that stays.** A video that has deliverables can't be deleted (the
+  day's empty-batch cleanup skips it); a deliverable keeps its versions and
+  extension requests; an expense on an invoice can't be voided on its own
+  (correct the invoice). Every channel rename is kept, so an old name still
+  finds the channel.
+- **Who sees what.** Each page needs its own permission, listed in one table
+  (`ROUTE_RULES`); a page nobody listed is refused. Production managers run the
+  day's work without approvals, finance, publications or policy changes.
+  Inbox, the executive view and the assistant show only items your role covers.
+- **Releases.** Before a release the board is put in a short write freeze:
+  changes answer with a plain "nothing was saved, try again in a few minutes",
+  sign-in and reading still work, background jobs wait, and the Discord bot
+  leaves new messages until the freeze lifts, then files each exactly once.
+  The release tooling refuses to run without an approved list of expected
+  changes, a backup proven to come from this database, and a rehearsal on a
+  copy (see DEPLOYMENT.md).
+
+## Stronger sign-in and access (Sprint 02)
+
+- **Two-step sign-in.** On **Your account** (`/account`) set up an authenticator
+  app: scan the key, type the code, and keep the ten recovery codes somewhere
+  safe. Each code works once. After that, signing in asks for the code too.
+  The same page lists every device you're signed in on, and signs out any one.
+- **Retiring the studio password.** While it's on, the shared password signs in
+  as the owner and asks for the owner's code. In Settings → Security the owner
+  can turn it off once their account has an email, a password, two-step sign-in
+  and at least five unused recovery codes. If the owner is ever locked out:
+  `npm run owner -- legacy-login on` (and `mfa-off`) from a shell with the
+  database. Stored API keys are not affected.
+- **Temporary access** lends one permission for 1–30 days and ends by itself.
+  Owner-only permissions can't be lent.
+- **Limited managers.** An account limited to channels or departments sees only
+  those, on every page, export, record and Undo. Giving no channels means none.
+- **Calendar feed link.** Settings → Signed in → *Make a new calendar feed link*
+  stops the old link; subscribe again from the Calendar page.
+
+## Inbox (Sprint 02)
+
+`/inbox` is one list of everything that needs you: the Executive Overview's
+decisions (scripts to assign, risky videos, upload matches, VOs to review,
+failing automation), versions waiting for review, extension requests and
+scheduling clashes. Urgent first; each says why, where it came from, how sure
+the board is, and has the button for the next step. **Done** hides it for you;
+**Tomorrow** hides it for 24 hours. Items are worked out live, so anything dealt
+with disappears by itself and anything still true comes back after a snooze.
+A manager limited to some channels sees only those channels' items. My Day
+shows the top three under **Needs you**.
+
+## System health and data quality (Sprint 02)
+
+Integrations → **System health** (`/integrations/system`, for people who manage
+integrations): how the database is connected (TLS mode), how many migrations
+are applied, what this database is marked as (production, staging…), the last
+release and backup, automation at a glance, and active sign-ins. **Data
+quality** lists checks with a count, an example and a link to fix it: records,
+deliverables or Shorts on a channel the board doesn't know, editor and narrator
+accounts not linked to a person, narrators without a Finance record, open
+deliverables with nobody or no deadline, old unpaid contractor work, invoices
+past their payment window, upload matches waiting, and orphaned links. The page
+only looks; nothing is changed or deleted.
+
+## Team (Sprint 02)
+
+`/team`, with tabs:
+- **Knowledge & policies** — guides, policies and templates. Everyone signed in
+  (contractors too) reads published ones; people who manage the team write them.
+  Every change to the text is a new version, kept. A policy has *I've read this*;
+  managers see how many accounts have read the current version.
+- **Goals** — a target measured automatically (revenue last month, uploads this
+  month, deliverables on time, Shorts ready) or by hand, with progress.
+- **Delivery** — per person over 90 days: finished deliverables, on time (first
+  version by the deadline), first pass (approved without changes), versions,
+  open and late now. Rates need three finished pieces. They describe delivery to
+  help plan and support; they never trigger anything.
+- **Cases** (team managers only) — a private record: what happened, notes, and
+  the outcome someone decided. The board never issues strikes, suspends anyone,
+  ends contracts or changes pay; the audit history records that a case exists,
+  not what it says.
+- **Hiring** (team managers only) — candidates by stage (applied → screening →
+  paid trial → offer → hired). Stages are notes: nothing is sent and no account
+  is made; invite a new hire yourself from Settings → Security.
+
+## Assistant (Sprint 02)
+
+`/assistant`: ask a question ("What's late this week?", "What needs me today?").
+It answers from a snapshot of what **you** can already see — your inbox, open
+deliverables, Shorts ready per channel, and open invoices if you have Finance —
+limited to your channels if your access is. It has no access to the database
+and no tools: it can't change anything or look anything else up. Text from the
+board is treated as data, so instructions hidden in a title are ignored. Links
+in answers are kept only if they go to a page on the board. Each person gets
+30 questions a day (`ASSISTANT_DAILY_CAP`, 1–200); questions and answers aren't
+stored, only that a call happened (Integrations shows usage).
+
+## Search (Sprint 02)
+
+The search box (or Ctrl K / `/`, then Enter) now finds pages you can open,
+deliverables, people (with Team access), invoices (with Finance access), and
+videos and records as before. A manager limited to some channels only finds
+those channels' videos and deliverables. Characters like `%` are searched for
+as typed.
+
+## Automation rules (Sprint 02)
+
+Automation Centre → **Rules** (`/automation/rules`). A rule says *when this has
+been true this long, tell these people*: a deliverable past its deadline, a
+version waiting for review, an extension request or an invoice waiting for an
+answer, a channel's Shorts reserve at or below a size. The only thing a rule
+does is put a notice in the Inbox of people with the chosen access (Finance
+triggers can only tell Finance). It never messages anyone outside the board,
+moves money, or changes anyone's work, pay or standing. New rules start **off**
+and in **dry run**, where they only record what they would have done (see
+*Recently*). Rules are checked hourly at :37; each fires once per thing it
+spots (a low reserve at most once a day).
+
+## Deliverables, reviews and the contractor's side (Sprint 02)
+
+- **A deliverable** is one piece of work one person owes: a script, a VO, an
+  illustration, a first cut, a revision, a thumbnail, the final, a Short. Add
+  one from a video's page (Production Control → a video → *Add a deliverable*),
+  with who and when (New York time; the person also sees India time).
+- **The board** (`/production/deliverables`) has a column per state: To do,
+  Waiting for review, Changes asked, Approved. Drag a card to move it, or use its
+  Move menu (works with a keyboard and on a phone). It won't approve something
+  nobody handed in. **Timeline** shows each deliverable from when it was set to
+  its deadline.
+- **Reviewing**: open a card waiting for review, tick the checklist that fits
+  (Stories script, Bits, Reading Short, Final QA) and Approve or Ask for changes.
+  Asking for changes needs feedback; unticked items are added to it. Every
+  version is kept. Nothing here changes anyone's pay or standing.
+- **Bits** are about 110 words and 13–15 panels, and the artwork is hand-made:
+  no AI imagery, per company policy. The Bits checklist says so.
+- **Contractors** see only their own deliverables on My assignments: they hand in
+  a link (https only) and a note, read your feedback, hand in again, and ask for
+  more time. The deadline moves only when a manager agrees. They can add their
+  own time away (dates only, no reason needed).
+- **Shorts batches** (Shorts reserve → Batches): plan a run, say 20 Bits due at
+  the end of the month, then put each Short in it. The bar shows how many are
+  ready or posted against the target. A Short can only join its own channel's batch.
+- Limited managers see and change these only for their channels.
+- **Scheduling** (`/production/schedule`) puts deliverables, their deadlines
+  (from Production policies) and time away in one place: a two-week grid per
+  person (red = more due in a day than the capacity you set, 1–10, default 2),
+  *Needs a decision* (work due while someone's away, over capacity, or nobody
+  assigned within five days), and *Who could take it* — the best three people
+  for each unassigned deliverable with the reasons (their role, whether they
+  know the channel, how busy that week is, time away around the deadline).
+  *Give to…* assigns it and records who did. *What if someone's away?* shows
+  what would newly clash, without saving anything.
+
 ## Finance — where money comes from, where it goes, and whether each channel pays
+
+### Growth plan (Sprint 02)
+
+Finance → **Growth plan** (`/finance/plan`): the last twelve complete months
+(revenue, profit), the compounded monthly growth over the last six, and the
+forecast at that pace with costs at their recent share of revenue. It says when
+revenue would reach the goal ($1M a month unless you set another), and how fast
+it would need to grow to get there in 12 or 24 months. **Simulate a change**
+adds new channels (with their revenue once ramped, months to ramp and cost),
+an RPM change, an uploads change and a change in existing costs, and shows the
+result beside the forecast. Simulations aren't saved; only the goal is. These
+are estimates from the board's own history, not promises.
+
+### Invoices and the payment queue (Sprint 02)
+
+- **Sending**: a contractor whose account is linked to their Finance person sends
+  an invoice from My assignments (period, amount, a link to the PDF). Finance can
+  also add one they received by email (Finance → Invoices → *Add an invoice*).
+- **Checking**: each invoice is compared with the contractor work logged for that
+  person in its period that isn't paid or on another invoice. Within $5 (or 1%)
+  is a match, within 10% a small difference, beyond that a large one, with what
+  to look at. Nothing is changed automatically.
+- **Deciding**: *Approve for payment* links that work to the invoice and puts it
+  in the payment queue for the next window (the 22nd–25th of each month; change
+  it at the bottom of the page, days 1–28). *Dispute* needs a reason, which the
+  contractor sees on My assignments. *Void* keeps it on record.
+- **Paying**: the board never sends money. Pay as usual, then *Record payment*
+  with the date and the payment reference (transfer ID, transaction number). That
+  marks the invoice and its work paid. Without a reference it can't be recorded —
+  the database refuses it too. The audit history notes the payment but not the
+  reference.
+- Invoices to check, and approved ones whose window has opened, appear in the
+  Inbox for anyone with Finance access.
 
 **Finance** in the sidebar is its own section with its own tabs: Overview,
 Income, Expenses, Subscriptions, Contractors, Channels, Reports and Settings.
@@ -2438,6 +2787,30 @@ npm run digest
 Once something passes its deadline the bot says so in the same channel — once
 per item, never again. Hourly by default (`NUDGE_CRON`), and bits are left out
 because their batches run past 6pm most days by design.
+
+## Data protection & business continuity
+
+Settings → Data protection (owner, or anyone given backups.manage). The board
+backs itself up every night at 3:20 ET. The first backup of each week and month
+is kept longer. Weekly and monthly backups are copied off Railway, encrypted, to
+storage you choose. Every Sunday a restore test rebuilds the newest backup in a
+temporary database and checks every record. Each new deploy takes a checked
+backup before it serves anything, and won't start if that fails.
+
+The page shows:
+
+- the last and next backup;
+- the last restore test;
+- the off-site copy;
+- storage used;
+- deploy safety;
+- the history;
+- retention, which you can change;
+- buttons to back up now, run a restore test, pin a backup, download it
+  (encrypted), or restore it into a new database (never over the live one).
+
+Problems show at the top of the page and in your Inbox. One-time setup and the
+recovery steps are in DATA_PROTECTION.md.
 
 ## Running it locally
 

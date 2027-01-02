@@ -2,6 +2,7 @@
  * Settings: the menu, API keys, limits, the login password, channels (names,
  * colours, adding), time estimates, days off, and the sidebar and dashboard.
  */
+import { SCRIPT_OPEN } from "../csp.js";
 import { CATEGORIES, CHANNELS } from "../../catalog.js";
 import { DEFAULT_ESTIMATES, TYPE_BY_ID, type WorkType, batchType, channelEstimate, estimateOverrides, taskCategoryEstimate, typeEstimate } from "../work.js";
 import { RAIL_ITEMS, type Shell, daysOffStrip, fmtMin, layout, pageHeader } from "../page.js";
@@ -11,6 +12,7 @@ import { dayOf } from "../cadence.js";
 import { esc } from "../html.js";
 import { LEAD_BOUNDS } from "../targets.js";
 import { usDate } from "../../parse/derive.js";
+import { currentPrincipal } from "../../auth/permissions.js";
 
 /**
  * Settings: what the sidebar shows, what the dashboard shows, and the days
@@ -95,7 +97,7 @@ export function renderSettings(
     /** Undo for the uploads a frequency change just respaced. */
     channelUndo?: string;
     /** The login password: when it was last changed here, and how the last change went; `ended` after Sign out everywhere else. */
-    password?: { changedAt: Date | null; saved: boolean; error: string; ended?: boolean };
+    password?: { changedAt: Date | null; saved: boolean; error: string; ended?: boolean; feedRotated?: boolean };
     /** API keys and daily limits set here instead of on Railway. */
     keys?: KeysView;
     limits?: LimitsView;
@@ -172,6 +174,10 @@ function settingsMenu(data: { keys?: KeysView; limits?: LimitsView; password?: {
   const keysSet = data.keys ? data.keys.services.filter((s) => s.source !== "none").length : 0;
   const tile = (href: string, icon: string, label: string, sub: string) =>
     `<a class="setmenu-i" href="#${href}"><span class="ic" aria-hidden="true">${icon}</span><span><b>${esc(label)}</b><em>${esc(sub)}</em></span></a>`;
+  const link = (href: string, icon: string, label: string, sub: string) =>
+    `<a class="setmenu-i" href="${href}"><span class="ic" aria-hidden="true">${icon}</span><span><b>${esc(label)}</b><em>${esc(sub)}</em></span></a>`;
+  const p = currentPrincipal();
+  const owner = !p || p.permissions.has("security.manage");
   return `<nav class="setmenu" aria-label="Settings sections">
     ${data.keys ? tile("keys", "🔑", "Connections & API keys", `${keysSet} of ${data.keys.services.length} connected`) : ""}
     ${data.limits ? tile("limits", "💸", "Limits & spending", "Daily caps on Claude, YouTube and Tumblr") : ""}
@@ -181,6 +187,8 @@ function settingsMenu(data: { keys?: KeysView; limits?: LimitsView; password?: {
     ${tile("estimates", "⏱", "Time estimates", "How long each kind of work takes")}
     ${tile("daysoff", "🌴", "Days off", data.daysOff.length ? `${data.daysOff.length} set` : "None set")}
     ${tile("layout", "🧭", "Sidebar & dashboard", "What shows, and where")}
+    ${link("/settings/policies", "📐", "Production policies", "Deliverable deadlines and the Shorts reserve warning")}
+    ${owner ? `${link("/settings/security", "🛡", "Security & accounts", "Sign-in, people, roles and sessions")}${link("/settings/ecosystem", "🔗", "Ecosystem Bridge", "Ash HQ and Entertainment OS (off)")}${link("/settings/data", "🗄", "Data & recovery", "Backups, restores and preservation checks")}` : ""}
   </nav>`;
 }
 
@@ -262,7 +270,7 @@ function limitsSettings(l: LimitsView): string {
  * twice. Everyone else is signed out; DASHBOARD_PASSWORD_RESET on the server
  * goes back to DASHBOARD_PASSWORD if it's forgotten.
  */
-function passwordSettings(p: { changedAt: Date | null; saved: boolean; error: string; ended?: boolean }): string {
+function passwordSettings(p: { changedAt: Date | null; saved: boolean; error: string; ended?: boolean; feedRotated?: boolean }): string {
   return `<form class="panel setgroup settings pwset" id="password" method="post" action="/settings/password" style="margin-top:14px">
     <h2>Login password <span class="sub">— ${
       p.changedAt ? `last changed here ${esc(usDate(dayOf(p.changedAt)))}` : "still the one set on Railway (DASHBOARD_PASSWORD)"
@@ -286,6 +294,9 @@ function passwordSettings(p: { changedAt: Date | null; saved: boolean; error: st
     </div>
     <p class="hint">Lost a phone, or signed in on a computer that isn't yours? Sign out everywhere else ends every other sign-in and keeps this one. The password stays the same.</p>
     ${p.ended ? `<p class="saved" role="status">Every other sign-in has ended.</p>` : ""}
+    <form method="post" action="/settings/calendar-feed/rotate" data-confirm="Make a new calendar link? Every calendar subscribed with the old link stops updating until it's subscribed again from the Calendar page."><button class="linkbtn">Make a new calendar feed link</button></form>
+    <p class="hint">The calendar feed link works without signing in. If it was shared with someone who shouldn't have it, or someone who had it has left, make a new one.</p>
+    ${p.feedRotated ? `<p class="saved" role="status">New calendar link made. Subscribe again from the Calendar page.</p>` : ""}
   </section>`;
 }
 
@@ -371,7 +382,7 @@ function colourSettings(rows: ColourRow[], saved: string, error: string, newColo
           <input class="chname" name="n_${esc(r.id)}" value="${esc(r.name)}" required maxlength="60" spellcheck="false" autocomplete="off" aria-label="${esc(r.name)}'s name">
           <span class="src">${why(r)}${r.added ? ` · added here${r.daily && !r.units ? ` · ${r.daily} a day` : ""}` : ""}${
             r.previous?.length ? ` · <span title="A Discord message that uses an earlier name still finds it">was ${esc(r.previous.join(", "))}</span>` : ""
-          }${r.removable ? ` <button class="linkbtn" formaction="/settings/channels/remove" name="remove" value="${esc(r.id)}" formnovalidate onclick="return confirm('Take ${esc(r.name).replace(/'/g, "")} off the board?')">Take off</button>` : ""}</span>
+          }${r.removable ? ` <button class="linkbtn" formaction="/settings/channels/remove" name="remove" value="${esc(r.id)}" formnovalidate data-confirm="Take ${esc(r.name)} off the board?">Take off</button>` : ""}</span>
           ${categorySelect(r)}${everySelect(r)}${narrationSelect(r)}
         </div>`,
       )
@@ -404,7 +415,7 @@ function colourSettings(rows: ColourRow[], saved: string, error: string, newColo
       <label class="chunits" hidden>Uploads a day<input type="number" name="units" min="0" max="50" value="5" inputmode="numeric"></label>
       <button class="clear">Add channel</button>
     </div>
-    <script>
+    ${SCRIPT_OPEN}
     (function () {
       var cat = document.getElementById("chcat"), units = document.querySelector("#addchannel .chunits");
       function sync() { units.hidden = !(cat.value === "bits" || cat.value === "reading"); }

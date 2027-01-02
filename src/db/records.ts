@@ -1,4 +1,5 @@
 import type { CategoryId } from "../catalog.js";
+import { audit, auditSafely } from "./audit.js";
 import type { DerivedRecord } from "../parse/derive.js";
 import { ORG_TZ, SHORTS_DAY_STARTS_HOUR } from "../parse/derive.js";
 import type { Extraction } from "../parse/schema.js";
@@ -104,6 +105,12 @@ async function claimBoardAssignment(r: DerivedRecord, source: Source): Promise<n
  * corrects the row instead of adding a second one.
  */
 export async function saveRecord(record: DerivedRecord, source: Source): Promise<number> {
+  const id = await saveRecordInner(record, source);
+  await auditSafely({ action: "record.created", entityType: "record", entityId: id, after: { kind: record.kind, channel: record.channel, code: record.code, airDate: record.airDate, parsedBy: source.parsedBy } });
+  return id;
+}
+
+async function saveRecordInner(record: DerivedRecord, source: Source): Promise<number> {
   const claimed = await claimBoardAssignment(record, source);
   if (claimed !== null) return claimed;
   const { rows } = await pool.query<{ id: number }>(
@@ -180,6 +187,7 @@ export async function refile(id: number, r: DerivedRecord, parsedBy: string): Pr
  * air date.
  */
 export async function moveAir(id: number, airDate: string | null, calculatedVo: Date | null, db: Db = pool, shiftDays = 0): Promise<void> {
+  await audit({ action: "schedule.air.moved", entityType: "record", entityId: id, after: { airDate, shiftDays } }, db);
   // A video pushed `shiftDays` later (or earlier) takes its own deadlines with
   // it: a VO time from the post, the script due and any deadline move by the
   // same days at the same time of day (in ORG_TZ, so a clock change doesn't
@@ -271,6 +279,7 @@ export async function snapshotMoves(ids: number[]): Promise<MoveSnapshot[]> {
 
 /** Undo a move: every record back to its dates, in one transaction. */
 export async function restoreMoves(snaps: MoveSnapshot[]): Promise<void> {
+  await auditSafely({ action: "schedule.restored", entityType: "record", entityId: snaps.map((s) => s.id).join(",").slice(0, 120), after: { videos: snaps.length, airDates: snaps.slice(0, 20).map((s) => [s.id, s.airDate]) }, reason: "undo or put back" });
   await inTransaction(async (client) => {
     for (const s of snaps) {
       await client.query(
@@ -490,7 +499,8 @@ export async function batchesToDoOn(day: string): Promise<StoredRecord[]> {
 export async function closeBatchesOn(day: string): Promise<{ closed: number; kept: number }> {
   const { rowCount } = await pool.query(
     `DELETE FROM records r WHERE r.batch_no IS NOT NULL AND r.air_date = $1::date AND r.status = 'open' AND COALESCE(r.batch_done, 0) = 0
-       AND NOT EXISTS (SELECT 1 FROM time_entries e WHERE e.record_id = r.id)`,
+       AND NOT EXISTS (SELECT 1 FROM time_entries e WHERE e.record_id = r.id)
+       AND NOT EXISTS (SELECT 1 FROM deliverables d WHERE d.record_id = r.id)`,
     [day],
   );
   const kept = await pool.query(`UPDATE records SET work_day = NULL WHERE batch_no IS NOT NULL AND air_date = $1::date AND status = 'open' AND work_day IS NOT NULL`, [day]);
@@ -534,6 +544,7 @@ export async function listOffShifted(limit = 60): Promise<Array<{ record: Stored
  * page; resumed, its deadline comes back as it was.
  */
 export async function setPaused(id: number, on: boolean): Promise<void> {
+  await auditSafely({ action: on ? "record.paused" : "record.resumed", entityType: "record", entityId: id });
   await pool.query(
     `UPDATE records SET paused_at = CASE WHEN $2 THEN COALESCE(paused_at, now()) END, paused_by_channel = false, updated_at = now() WHERE id = $1`,
     [id, on],
@@ -622,6 +633,7 @@ export async function updateFiling(
 }
 
 export async function setStatus(id: number, status: Status): Promise<void> {
+  await auditSafely({ action: "record.status", entityType: "record", entityId: id, after: { status } });
   // A narrator's VO cleared or taken off stays the narrators' in the history,
   // even with nobody on it yet (vo_owner would otherwise read a finished
   // video with no row as Ash's).
@@ -1085,13 +1097,15 @@ export async function listBatchesOn(date: string): Promise<StoredRecord[]> {
  * full-text search — at this size it is instant, and it matches partial words
  * the way people actually type them ("deadp", "VIDEO-0").
  */
-export async function search(query: string, limit = 60): Promise<StoredRecord[]> {
-  const q = `%${query.trim()}%`;
+export async function search(query: string, limit = 60, channels: string[] | null = null): Promise<StoredRecord[]> {
+  // Wildcards typed in the search box are searched for, not used as wildcards.
+  const q = `%${query.trim().replace(/[\\%_]/g, (c) => `\\${c}`)}%`;
   const { rows } = await pool.query<Row>(
-    `${SELECT} WHERE title ILIKE $1 OR code ILIKE $1 OR channel ILIKE $1
-       OR brief ILIKE $1 OR note ILIKE $1 OR raw_content ILIKE $1
+    `${SELECT} WHERE (title ILIKE $1 OR code ILIKE $1 OR channel ILIKE $1
+       OR brief ILIKE $1 OR note ILIKE $1 OR raw_content ILIKE $1)
+       AND ($3::text[] IS NULL OR channel = ANY($3::text[]))
      ORDER BY (status = 'removed') ASC, (status = 'done') ASC, created_at DESC LIMIT $2`,
-    [q, limit],
+    [q, limit, channels],
   );
   return rows.map(hydrate);
 }

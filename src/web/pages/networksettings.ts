@@ -35,7 +35,7 @@ function divisionsPanel(v: NetworkSettingsView): string {
       <button class="clear sm">Save</button>
       <button class="linkbtn" formaction="/settings/network/divisions/${esc(d.id)}/move" name="dir" value="up"${i === 0 ? " disabled" : ""} aria-label="Move up">↑</button>
       <button class="linkbtn" formaction="/settings/network/divisions/${esc(d.id)}/move" name="dir" value="down"${i === v.divisions.length - 1 ? " disabled" : ""} aria-label="Move down">↓</button>
-      ${counts(d.id) ? "" : `<button class="linkbtn" formaction="/settings/network/divisions/${esc(d.id)}/delete" formnovalidate onclick="return confirm('Delete this division?')">Delete</button>`}
+      ${counts(d.id) ? "" : `<button class="linkbtn" formaction="/settings/network/divisions/${esc(d.id)}/delete" formnovalidate data-confirm="Delete this division?">Delete</button>`}
     </form>`).join("");
   return `<section class="panel setgroup" id="divisions" style="margin-top:14px">
     <h2>Divisions <span class="sub">— how Network Overview groups channels. Each channel is in one, so nothing is counted twice. They don't change the board's categories, which the bot and the daily batches use.</span></h2>
@@ -99,7 +99,7 @@ function rpmPanel(v: NetworkSettingsView): string {
       ? `<table class="nt-table"><thead><tr><th class="l">From</th><th>Long-form</th><th>Shorts</th><th>Blended</th><th class="l">Notes</th><th></th></tr></thead><tbody>${[...rows].reverse().map((r) => `<tr>
           <td class="l">${esc(usDate(r.from))}</td><td>${esc(money(r.long, r.currency))}</td><td>${esc(money(r.short, r.currency))}</td><td>${esc(money(r.blended, r.currency))}</td>
           <td class="l">${esc(r.notes)}</td>
-          <td><form method="post" action="/settings/network/rpm/${r.id}/delete"><button class="linkbtn" onclick="return confirm('Delete this RPM entry? Estimates from its date use the one before it.')">Delete</button></form></td></tr>`).join("")}</tbody></table>`
+          <td><form method="post" action="/settings/network/rpm/${r.id}/delete"><button class="linkbtn" data-confirm="Delete this RPM entry? Estimates from its date use the one before it.">Delete</button></form></td></tr>`).join("")}</tbody></table>`
       : "";
     return `<details class="nt-rpm" id="rpm-${esc(c.id)}"${now ? "" : " open"}><summary><b>${esc(c.name)}</b> <span>${summary}</span>${last ? `<small>changed ${esc(usDate(last.createdAt.toISOString().slice(0, 10)))}</small>` : ""}</summary>
       ${history}
@@ -151,7 +151,7 @@ function analyticsPanel(v: NetworkSettingsView): string {
   };
   const actions = (c: NetChannel | null, l: AnalyticsLink | undefined) => l
     ? `<form method="post" action="/settings/network/analytics/${esc(l.youtubeId)}/read" style="display:inline"><button class="linkbtn">Read again</button></form>
-       <form method="post" action="/settings/network/analytics/${esc(l.youtubeId)}/disconnect" style="display:inline"><button class="linkbtn" onclick="return confirm('Disconnect? Its Analytics figures leave the board.')">Disconnect</button></form>`
+       <form method="post" action="/settings/network/analytics/${esc(l.youtubeId)}/disconnect" style="display:inline"><button class="linkbtn" data-confirm="Disconnect? Its Analytics figures leave the board.">Disconnect</button></form>`
     : c ? `<form method="post" action="/settings/network/analytics/connect" style="display:inline"><input type="hidden" name="channel" value="${esc(c.id)}"><button class="clear sm">Connect</button></form>` : "";
   const row = (name: string, c: NetChannel | null, l: AnalyticsLink | undefined) =>
     `<tr><td class="l"><b>${esc(name)}</b> ${status(l)}</td><td class="nt-anact">${actions(c, l)}</td></tr>`;
@@ -163,7 +163,7 @@ function analyticsPanel(v: NetworkSettingsView): string {
     <table class="nt-table nt-antable"><thead><tr><th class="l">Channel</th><th></th></tr></thead><tbody>${rows}${loose}</tbody></table>
     <details class="nt-rpm"><summary><b>Google client</b> <span>${a.client.source === "settings" ? "set here" : "from Railway (GOOGLE_CLIENT_ID)"}</span></summary>
       ${steps}${clientForm(a.client.source !== "settings")}
-      ${a.client.source === "settings" ? `<form method="post" action="/settings/network/analytics/client"><input type="hidden" name="clear" value="1"><button class="linkbtn" onclick="return confirm('Remove the Google client? Connected channels stop updating until it is set again.')">Remove the client</button></form>` : ""}
+      ${a.client.source === "settings" ? `<form method="post" action="/settings/network/analytics/client"><input type="hidden" name="clear" value="1"><button class="linkbtn" data-confirm="Remove the Google client? Connected channels stop updating until it is set again.">Remove the client</button></form>` : ""}
     </details>
   </section>`;
 }
