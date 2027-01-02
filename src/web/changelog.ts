@@ -19,6 +19,16 @@ export interface Release {
 
 export const RELEASES: Release[] = [
   {
+    id: "2027-01-14-data-protection",
+    title: "Data protection: automatic, checked backups and a restore test every week",
+    changes: [
+      { text: "The board backs itself up every night, checks each backup reads back, and keeps daily, weekly and monthly copies. Nothing to do before a deploy.", href: "/settings/data" },
+      { text: "Weekly and monthly backups are copied off Railway, encrypted, once off-site storage is set up. Every Sunday the newest one is restored into a temporary database and every record compared.", href: "/settings/data" },
+      { text: "Each deploy takes a checked backup before it serves anything. If that fails, the deploy doesn't start and the previous one keeps running.", href: "/settings/data" },
+      { text: "Data protection is yours only (or anyone you give backups.manage): history, storage, retention, back up now, encrypted download, and restore into a new database. Problems show in your Inbox.", href: "/settings/data" },
+    ],
+  },
+  {
     id: "2027-01-12-sprint-03-production-finance",
     title: "Specular HQ: one lifecycle per video, pass-by-pass script review, and invoices that settle exactly",
     changes: [

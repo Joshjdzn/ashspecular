@@ -156,9 +156,15 @@ in your shell when running `npm run ops` / `keys` / `owner` / `migrate`:
 
 ## Backups: where they live
 
+The board now backs itself up: nightly, off-site weekly, a restore test every
+week, and a checked backup before every deploy starts. See DATA_PROTECTION.md
+for what runs, the one-time setup (encryption key, volume, off-site bucket) and
+recovery. What follows applies to backups taken by hand with `npm run ops`.
+
 - **Never** in the repository (the tools refuse a directory inside it) or in
-  a review archive, and never served by the board: Settings → Data & recovery
-  shows only the log of runs (when, label, verified or not), not files.
+  a review archive. Settings → Data protection shows the catalog and history,
+  never contents; its only download is the encrypted file, for backups.manage
+  holders, audited.
 - Keep at least the last pre-migration backup (`--pin`) and the newest
   verified one. `npm run ops -- prune --dir <dir> --keep-days 14 --keep-min 3`
   never removes either.

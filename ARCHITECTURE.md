@@ -46,6 +46,10 @@ src/
                       forbidden private fields), bridge.ts (connections, HMAC signing, inbound checks, exports)
   db/quality.ts       system health and data-quality checks (fixed SQL, read-only); routes/pages system.ts at /integrations/system
   ops/inventory.ts    the preservation inventory: row counts and fingerprints compared before/after a restore or release
+  ops/backup.ts       the backup core shared by the board and npm run ops: snapshot dump, AES-256-GCM, verify, restore (new database only), rehearse, prune
+  ops/protection.ts   data protection (DATA_PROTECTION.md): tiers and retention (pure), the catalog, nightly backup, off-site copy,
+                      restore test, pre-deploy backup, the guarded migration (AUTO_RELEASE), recovery copies, status and alerts;
+                      jobs/protection.ts schedules it; ops/s3.ts is the S3-compatible client (SigV4, no SDK); page at /settings/data
   catalog.ts          the categories and every channel — the source of truth for channels
   ai/assistant.ts     the assistant: a fixed, scoped, read-only snapshot, the prompt, local-only links, the daily cap (route in web/routes/assistant.ts)
   ai/claude.ts        the one Claude client (rebuilt when the key changes), askClaude(), modelFor(feature)
@@ -112,9 +116,10 @@ scripts/
   test-db.ts          the board on a real Postgres (npm run test:db): every migration, every page, the main actions
   test-db-sprint.ts   Sprint 01's database scenarios (release safety, reconciliation, identity, keys, jobs, permissions,
                       voiding, the bridge, people/Shorts/policies), run by test-db.ts; then test-db-s02.ts and test-db-s03.ts
-                      (Sprint 03: write freeze, route policies, scope, identity, history integrity, passkeys, reconciliation)
+                      (Sprint 03: write freeze, route policies, scope, identity, history integrity, passkeys, reconciliation;
+                      test-db-dp.ts: data protection against a local signature-checking S3 stand-in)
   isolation.ts        imported by the tests: no sockets or fetch outside localhost, and the database must be local and *_test
-  ops.ts              backup / verify / rehearse / gate / release / freeze / restore / inventory / check / prune / status (npm run ops)
+  ops.ts              backup / verify / rehearse / gate / release / freeze / restore / inventory / check / prune / status / since / protect (npm run ops)
   keys.ts             stored-credential status, key generation and rotation (npm run keys); owner.ts the owner account;
                       repair.ts checksum repairs for the migration history
   eval.ts             scores the parser against evals/cases/ (needs ANTHROPIC_API_KEY)

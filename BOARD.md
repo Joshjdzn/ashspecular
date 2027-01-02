@@ -750,7 +750,7 @@ until you invite someone. New accounts come from an invitation link
 (Settings → Security & accounts); an accepted invitation waits until you
 activate it, and nobody is sent an email by the board. Ten wrong passwords
 lock an account for a while. Suspending someone signs them out everywhere at
-once. Security, Data & recovery and the Ecosystem Bridge are yours only.
+once. Security, Data protection and the Ecosystem Bridge are yours only (Data protection can be granted to someone as backups.manage).
 
 **Executive Overview** (`/executive`): this month's recorded revenue,
 expenses and profit (YouTube Analytics' estimate shown apart, labelled as an
@@ -2787,6 +2787,30 @@ npm run digest
 Once something passes its deadline the bot says so in the same channel — once
 per item, never again. Hourly by default (`NUDGE_CRON`), and bits are left out
 because their batches run past 6pm most days by design.
+
+## Data protection & business continuity
+
+Settings → Data protection (owner, or anyone given backups.manage). The board
+backs itself up every night at 3:20 ET. The first backup of each week and month
+is kept longer. Weekly and monthly backups are copied off Railway, encrypted, to
+storage you choose. Every Sunday a restore test rebuilds the newest backup in a
+temporary database and checks every record. Each new deploy takes a checked
+backup before it serves anything, and won't start if that fails.
+
+The page shows:
+
+- the last and next backup;
+- the last restore test;
+- the off-site copy;
+- storage used;
+- deploy safety;
+- the history;
+- retention, which you can change;
+- buttons to back up now, run a restore test, pin a backup, download it
+  (encrypted), or restore it into a new database (never over the live one).
+
+Problems show at the top of the page and in your Inbox. One-time setup and the
+recovery steps are in DATA_PROTECTION.md.
 
 ## Running it locally
 
