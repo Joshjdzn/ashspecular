@@ -18,6 +18,7 @@ import { shell } from "../shell.js";
 // governed by their API key and the spending limits in Settings → Limits.
 const FEATURES: Array<{ id: string; label: string }> = [
   { id: "assistant", label: "Assistant (questions about the studio)" },
+  { id: "voice", label: "Voice Intelligence (organising spoken updates into proposals)" },
 ];
 const money = (c: number | null) => (c === null ? "—" : `$${(c / 100).toFixed(2)}`);
 

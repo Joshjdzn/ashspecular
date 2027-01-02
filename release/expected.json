@@ -1,9 +1,30 @@
 {
  "about": "Which approved-transformations file covers a guarded automatic migration (AUTO_RELEASE=on, src/ops/protection.ts): from the database's last applied migration to the code's last migration. A release with no entry here is refused. Add an entry, reviewed like code, for every new migration step.",
  "releases": [
-  { "from": "063_fresher_story_ideas.sql", "to": "098_data_protection.sql", "expect": "expected-phase00-to-sprint03.json" },
-  { "from": "073_ai_calls.sql", "to": "098_data_protection.sql", "expect": "expected-sprint01-to-sprint03.json" },
-  { "from": "084_team.sql", "to": "098_data_protection.sql", "expect": "expected-sprint02-to-sprint03.json" },
-  { "from": "097_ai_controls.sql", "to": "098_data_protection.sql", "expect": "expected-none.json" }
+  {
+   "from": "063_fresher_story_ideas.sql",
+   "to": "099_voice.sql",
+   "expect": "expected-phase00-to-sprint03.json"
+  },
+  {
+   "from": "073_ai_calls.sql",
+   "to": "099_voice.sql",
+   "expect": "expected-sprint01-to-sprint03.json"
+  },
+  {
+   "from": "084_team.sql",
+   "to": "099_voice.sql",
+   "expect": "expected-sprint02-to-sprint03.json"
+  },
+  {
+   "from": "097_ai_controls.sql",
+   "to": "099_voice.sql",
+   "expect": "expected-none.json"
+  },
+  {
+   "from": "098_data_protection.sql",
+   "to": "099_voice.sql",
+   "expect": "expected-none.json"
+  }
  ]
 }
