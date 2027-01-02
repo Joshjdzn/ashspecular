@@ -31,7 +31,8 @@
     "repair": "node --import tsx scripts/repair.ts",
     "ops": "node --import tsx scripts/ops.ts",
     "keys": "node --import tsx scripts/keys.ts",
-    "owner": "node --import tsx scripts/owner.ts"
+    "owner": "node --import tsx scripts/owner.ts",
+    "rehearse:production": "node --import tsx scripts/rehearse-production.ts"
   },
   "dependencies": {
     "@anthropic-ai/sdk": "^0.127.0",

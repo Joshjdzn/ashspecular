@@ -199,7 +199,9 @@ export async function evidenceProblems(meta: BackupMeta, dir: string): Promise<s
   return out;
 }
 
-export async function backup(url: string, dir: string, label: string, pin: boolean): Promise<BackupMeta> {
+/** opts.record false: write nothing to the source database (a read-only copy of production for a rehearsal). */
+export async function backup(url: string, dir: string, label: string, pin: boolean, opts: { record?: boolean } = {}): Promise<BackupMeta> {
+  const journal = opts.record === false ? async () => undefined : record;
   outsideRepo(dir);
   await mkdir(dir, { recursive: true, mode: 0o700 });
   const stamp = new Date().toISOString().replace(/[:.]/g, "-");
@@ -241,11 +243,11 @@ export async function backup(url: string, dir: string, label: string, pin: boole
   } catch (err) {
     await c.query("ROLLBACK").catch(() => undefined);
     await c.end().catch(() => undefined);
-    await record(url, { kind: "backup", ok: false, label, operator: operator(), finished_at: new Date(), detail: { error: String(err instanceof Error ? err.message : err).slice(0, 500) } });
+    await journal(url, { kind: "backup", ok: false, label, operator: operator(), finished_at: new Date(), detail: { error: String(err instanceof Error ? err.message : err).slice(0, 500) } });
     throw err;
   }
   await c.end();
-  await record(url, { kind: "backup", ok: true, label, file_name: meta.file, sha256: meta.sha256, bytes: meta.bytes, encrypted: meta.encrypted, key_id: meta.keyId, schema_last: meta.schemaLast, migrations: meta.migrations, app_commit: meta.appCommit, operator: operator(), finished_at: new Date(), detail: { tables: meta.tables, rows: meta.rows, pinned: pin } });
+  await journal(url, { kind: "backup", ok: true, label, file_name: meta.file, sha256: meta.sha256, bytes: meta.bytes, encrypted: meta.encrypted, key_id: meta.keyId, schema_last: meta.schemaLast, migrations: meta.migrations, app_commit: meta.appCommit, operator: operator(), finished_at: new Date(), detail: { tables: meta.tables, rows: meta.rows, pinned: pin } });
   return meta;
 }
 
