@@ -7,6 +7,7 @@ import type { Ctx } from "./test-db-sprint.js";
 export async function s03DbTests(ctx: Ctx): Promise<void> {
   await writeFreeze(ctx);
   await routePolicies(ctx);
+  await workforceScope(ctx);
 }
 
 /** S03-F02: the release write freeze — changes refused plainly, sign-in still works, jobs skip, the bot leaves messages for the catch-up. */
@@ -47,4 +48,45 @@ async function routePolicies({ t, routes }: Ctx): Promise<void> {
   t("every registered GET/POST route has an explicit authorization policy (a new route without one fails this test)", missing, []);
   t("an unknown route is denied, not given a default permission", [permissionFor("GET", "/no-such-route"), permissionFor("POST", "/production-ish")], ["deny", "deny"]);
   t("the policy table has no rule without a GET or POST policy", ROUTE_RULES.every((r) => r.get !== undefined || r.post !== undefined), true);
+}
+
+/** S03-F06: limited managers see only their people, windows and batches; each inbox item needs its module's permission; the /me entity check applies. */
+async function workforceScope({ t, pool, app, today, shiftDate }: Ctx): Promise<void> {
+  const acc = await import("../src/db/accounts.js");
+  const mk = async (email: string, role: string, channels: string[] | null, personId: number | null = null) => {
+    const { rows } = await pool.query("INSERT INTO accounts (email, display_name, role, status, channels, person_id) VALUES ($1, $1, $2, 'active', $3, $4) RETURNING id", [email, role, channels, personId]);
+    return `${acc.SESSION_COOKIE}=${await acc.createSession(Number(rows[0].id))}`;
+  };
+  const p = async (name: string, channels: string[]) => Number((await pool.query("INSERT INTO people (display_name, roles, channels) VALUES ($1, ARRAY['editor'], $2) RETURNING id", [name, channels])).rows[0].id);
+  const anime = await p("Scope Anime Editor", ["Specular Anime"]);
+  const manga = await p("Scope Manga Editor", ["Specular Manga"]);
+  await pool.query("INSERT INTO availability_windows (person_id, kind, starts_on, ends_on) VALUES ($1, 'time_off', $2, $3), ($4, 'time_off', $2, $3)", [anime, shiftDate(today, 1), shiftDate(today, 2), manga]);
+  // The Anime editor also has Manga work: the Anime manager sees them as busy, not what it is.
+  await pool.query("INSERT INTO deliverables (channel, kind, title, person_id, due_at) VALUES ('Specular Manga', 'first_cut', 'Secret Manga Cut', $1, now() + interval '2 days')", [anime]);
+  const am = await mk("am@scope3.example.com", "production_manager", ["Specular Anime"]);
+  const sched = await app.inject({ method: "GET", url: "/production/schedule", headers: { cookie: am } });
+  const board = await app.inject({ method: "GET", url: "/production/deliverables", headers: { cookie: am } });
+  t("a limited manager's scheduling and board list only their people, never the whole directory", [sched.body.includes("Scope Anime Editor"), sched.body.includes("Scope Manga Editor"), board.body.includes("Scope Manga Editor")], [true, false, false]);
+  t("…their people's work elsewhere counts as busy without saying what it is", [sched.body.includes("Secret Manga Cut"), sched.body.includes("Specular Manga")], [false, false]);
+  const { scheduleFacts, listBatches } = await import("../src/db/deliverables.js");
+  const facts = await scheduleFacts({ kind: "some", channels: new Set(["Specular Anime"]) }, today);
+  t("…and only their people's availability windows are loaded", [facts.windows.every((w) => w.personId === anime), facts.items.some((i) => i.title === "Work for another department" && i.personId === anime)], [true, true]);
+  await pool.query("INSERT INTO short_batches (channel, format, title, target, state) VALUES ('Specular Manga', 'bits', 'Manga Active Batch', 5, 'active')");
+  t("listBatches keeps its channel limit for active batches (the OR/AND precedence fix)", (await listBatches({ kind: "some", channels: new Set(["Specular Anime"]) })).some((b) => b.title === "Manga Active Batch"), false);
+  // /me/deliverables: a contractor limited to Anime can't open a Manga deliverable even if assigned (entity check applies before the broad /me rule).
+  const person = await p("Scope Contractor", []);
+  const d = Number((await pool.query("INSERT INTO deliverables (channel, kind, person_id) VALUES ('Specular Manga', 'thumbnail', $1) RETURNING id", [person])).rows[0].id);
+  const contractor = await mk("c@scope3.example.com", "editor", ["Specular Anime"], person);
+  t("the contractor-deliverable entity check isn't shadowed by the broad /me rule", (await app.inject({ method: "GET", url: `/me/deliverables/${d}`, headers: { cookie: contractor } })).statusCode, 403);
+  // Inbox: a publication review needs publications.review; a production manager no longer has it.
+  const rec = Number((await pool.query("INSERT INTO records (kind, category, channel, title, air_date, status, parsed_by, confidence, source_message_id, raw_content) VALUES ('assignment', 'stories', 'Specular Anime', 'Scope Pub Video', $1::date, 'open', 'test', 1, 'scope-pub', '') RETURNING id", [today])).rows[0].id);
+  await pool.query("INSERT INTO publication_matches (record_id, video_id, channel, status, confidence, evidence, source) VALUES ($1, 'synscope1', 'Specular Anime', 'review', 'ambiguous', '{}', 'test')", [rec]).catch(() => undefined);
+  const pmAll = await mk("pm@scope3.example.com", "production_manager", null);
+  const owner = await acc.ensureOwner();
+  const boss = `${acc.SESSION_COOKIE}=${await acc.createSession(owner.id)}`;
+  const inOwner = (await app.inject({ method: "GET", url: "/inbox", headers: { cookie: boss } })).body.includes("Check an upload match");
+  const inPm = (await app.inject({ method: "GET", url: "/inbox", headers: { cookie: pmAll } })).body.includes("Check an upload match");
+  t("an inbox item needs its module's permission: the owner sees the upload-match review, a production manager without publication sign-off doesn't", [inOwner, inPm], [true, false]);
+  const { visibleTo } = await import("../src/web/executive.js");
+  t("…the same filter applies to the Executive Overview and everything built on the inbox (assistant)", [visibleTo({ permissions: new Set(["production.view"]) })({ source: "Narration" }), visibleTo({ permissions: new Set(["narration.manage"]) })({ source: "Narration" })], [false, true]);
 }

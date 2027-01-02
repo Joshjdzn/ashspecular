@@ -15,7 +15,7 @@ import { channelScope, seesChannel } from "../../auth/scope.js";
 import { hasDatabase } from "../../config.js";
 import {
   createDeliverable, decideExtension, deliverableDetail, getDeliverable, listDeliverables, listTemplates, moveDeliverable,
-  pendingExtensions, requestExtension, reviewVersion, submitVersion, assignDeliverable, scheduleFacts, dailyCapacity, setDailyCapacity,
+  pendingExtensions, requestExtension, teamDirectory, reviewVersion, submitVersion, assignDeliverable, scheduleFacts, dailyCapacity, setDailyCapacity,
 } from "../../db/deliverables.js";
 import { capacityGrid, recommend, scenario, scheduleConflicts, type SWindow } from "../../production/schedule.js";
 import { renderSchedule, type ScheduleView } from "../pages/schedule.js";
@@ -32,10 +32,8 @@ import { renderPortalDeliverable } from "../pages/portal.js";
 import { renderVideoStages } from "../pages/productioncontrol.js";
 import { shell } from "../shell.js";
 
-async function directory(): Promise<Array<{ id: number; label: string }>> {
-  const { rows } = await pool.query("SELECT id, display_name FROM people WHERE status = 'active' ORDER BY display_name");
-  return rows.map((r) => ({ id: Number(r.id), label: String(r.display_name) }));
-}
+/** The people this request may see and assign (S03-F06): scoped for limited managers. */
+const directory = (request: FastifyRequest) => teamDirectory(channelScope(request.principal));
 
 const notFound = async (reply: FastifyReply) => reply.code(404).type("text/html").send(renderError(404));
 const who = (request: FastifyRequest) => request.principal?.label ?? "owner";
@@ -59,7 +57,7 @@ export function registerDeliverables(app: FastifyInstance): void {
       only: request.principal?.channels ?? null,
     };
     const [list, people, ext] = hasDatabase
-      ? await Promise.all([listDeliverables(scope, { channel: f.channel || undefined, kind: f.kind || undefined, personId: f.person ? Number(f.person) : undefined }), directory(), pendingExtensions(scope)])
+      ? await Promise.all([listDeliverables(scope, { channel: f.channel || undefined, kind: f.kind || undefined, personId: f.person ? Number(f.person) : undefined }), directory(request), pendingExtensions(scope)])
       : [[], [], []];
     return reply.type("text/html").send(renderDeliverables(await shell("deliverables"), list, f, people, ext.length, Boolean(request.principal?.permissions.has("production.edit")), formText(q.msg).slice(0, 200)));
   });
@@ -115,7 +113,7 @@ export function registerDeliverables(app: FastifyInstance): void {
     const id = formId(request.params.id);
     const r = id && hasDatabase ? await loadOne(id) : null;
     if (!r || (request.principal?.channels && !request.principal.channels.includes(r.channel ?? ""))) return notFound(reply);
-    const [review, list, people] = await Promise.all([scriptReview(r.id), listDeliverables(channelScope(request.principal), { recordId: r.id, includeDone: true }), directory()]);
+    const [review, list, people] = await Promise.all([scriptReview(r.id), listDeliverables(channelScope(request.principal), { recordId: r.id, includeDone: true }), directory(request)]);
     return reply.type("text/html").send(renderVideoStages(await shell("control"), r, review, formText(request.query.saved).slice(0, 120), videoDeliverables(r.id, list, people)));
   });
 
@@ -127,7 +125,7 @@ export function registerDeliverables(app: FastifyInstance): void {
     const kind = formText(b.kind) as DeliverableKind;
     if (!(DELIVERABLE_KINDS as readonly string[]).includes(kind)) return reply.redirect(`/production/video/${r.id}?saved=${encodeURIComponent("Choose a kind.")}#deliverables`);
     const personId = formId(b.person);
-    if (personId && !(await directory()).some((p) => p.id === personId)) return reply.redirect(`/production/video/${r.id}?saved=${encodeURIComponent("That person isn't on the team.")}#deliverables`);
+    if (personId && !(await directory(request)).some((p) => p.id === personId)) return reply.redirect(`/production/video/${r.id}?saved=${encodeURIComponent("That person isn't on the team.")}#deliverables`);
     const due = safeDate(b.due);
     const time = /^([01]\d|2[0-3]):[0-5]\d$/.test(b.time ?? "") ? String(b.time) : "18:00";
     await createDeliverable({ recordId: r.id, channel: r.channel, kind, title: formText(b.title).slice(0, 160), personId, dueAt: due ? instantIn(due, time, ORG_TZ) : null, by: who(request) });
@@ -169,7 +167,7 @@ export function registerDeliverables(app: FastifyInstance): void {
     const d = await managed(request, formId(request.params.id));
     if (!d) return notFound(reply);
     const personId = formId(request.body?.person);
-    if (personId && !(await directory()).some((p) => p.id === personId)) return reply.redirect(`/production/schedule?msg=${encodeURIComponent("That person isn't on the team.")}`);
+    if (personId && !(await directory(request)).some((p) => p.id === personId)) return reply.redirect(`/production/schedule?msg=${encodeURIComponent("That person isn't on the team.")}`);
     await assignDeliverable(d.id, personId, who(request));
     return reply.redirect(`/production/schedule?msg=${encodeURIComponent("Assigned.")}#suggest`);
   });

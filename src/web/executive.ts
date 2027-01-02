@@ -9,6 +9,7 @@
  * My Day answers "what do I do next"; this page describes the company.
  */
 import { CATEGORIES, CHANNELS } from "../catalog.js";
+import type { Permission } from "../auth/permissions.js";
 import { pool } from "../db/pool.js";
 import { loadFacts } from "../db/finance.js";
 import { narrationCounts } from "../db/narration.js";
@@ -53,6 +54,8 @@ export interface CategoryHealth {
 }
 
 export interface Decision {
+  /** The permission needed to see this item (derived from its source when not set): S03-F06. */
+  needs?: Permission;
   kind: "decision" | "info";
   tone: "late" | "warn" | "ok" | "block";
   title: string;
@@ -173,6 +176,14 @@ export async function categoryHealth(plan: ProductionPlan | null, today: string,
 }
 
 const rankOf = (h: string) => (h === "overdue" ? 0 : h === "now" ? 1 : h === "soon" ? 2 : 3);
+
+/** Which permission each decision's source needs: nobody sees an item from a module they can't open (S03-F06). */
+const NEEDS: Array<[RegExp, Permission]> = [
+  [/^Publication reconciliation/, "publications.review"], [/^Narration/, "narration.manage"], [/^Automation Centre/, "automation.manage"],
+  [/^Integrations/, "integrations.manage"], [/^Invoices/, "finance.view"], [/^(Deliverables|Scheduling|Production plan|Automation rules)/, "production.view"],
+];
+export const needsOf = (d: Pick<Decision, "needs" | "source">): Permission => d.needs ?? NEEDS.find(([r]) => r.test(d.source))?.[1] ?? "production.view";
+export const visibleTo = (p: { permissions: ReadonlySet<string> }) => (d: Pick<Decision, "needs" | "source">) => p.permissions.has(needsOf(d));
 
 /** Decisions from the production plan, reviews, narration and automation — each with why, source and next steps. */
 export async function decisions(plan: ProductionPlan | null, today: string): Promise<Decision[]> {

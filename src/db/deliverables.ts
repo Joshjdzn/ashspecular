@@ -169,7 +169,7 @@ export async function listBatches(scope: ChannelScope): Promise<ShortBatch[]> {
   const { rows } = await pool.query(
     `SELECT b.id, b.channel, b.format, b.title, b.target, to_char(b.due_date, 'YYYY-MM-DD') AS due, b.state,
             COALESCE((SELECT array_agg(s.state) FROM short_items s WHERE s.batch_id = b.id), '{}') AS states
-       FROM short_batches b WHERE b.state IN ('planned', 'active') OR b.updated_at > now() - interval '30 days'${scopeClause(scope, "b.channel", params)}
+       FROM short_batches b WHERE (b.state IN ('planned', 'active') OR b.updated_at > now() - interval '30 days')${scopeClause(scope, "b.channel", params)}
       ORDER BY b.due_date NULLS LAST, b.id`, params);
   return rows.map((r) => ({ id: Number(r.id), channel: String(r.channel), format: String(r.format), title: String(r.title), target: Number(r.target), dueDate: r.due, state: String(r.state), states: r.states as string[] }));
 }
@@ -217,17 +217,26 @@ export async function scheduleFacts(scope: ChannelScope, today: string): Promise
   items: Array<{ id: number; personId: number | null; kind: string; channel: string; due: string | null; state: string; title: string }>;
 }> {
   const params: unknown[] = [today];
-  const [p, w, d] = await Promise.all([
-    pool.query("SELECT id, display_name, roles, channels FROM people WHERE status = 'active' ORDER BY display_name"),
-    pool.query("SELECT person_id, to_char(starts_on, 'YYYY-MM-DD') AS s, to_char(ends_on, 'YYYY-MM-DD') AS e, kind, confidence FROM availability_windows WHERE person_id IS NOT NULL AND ends_on >= $1::date - 7", [today]),
+  const people = await teamDirectory(scope);
+  const ids = people.map((p) => p.id);
+  const [w, d, other] = await Promise.all([
+    // Only these people's windows, and never archived ones (S03-F06).
+    pool.query("SELECT person_id, to_char(starts_on, 'YYYY-MM-DD') AS s, to_char(ends_on, 'YYYY-MM-DD') AS e, kind, confidence FROM availability_windows WHERE person_id = ANY($2::bigint[]) AND archived_at IS NULL AND ends_on >= $1::date - 7", [today, ids]),
     pool.query(`SELECT d.id, d.person_id, d.kind, d.channel, to_char(d.due_at AT TIME ZONE 'America/New_York', 'YYYY-MM-DD') AS due, d.state, COALESCE(NULLIF(d.title, ''), r.title, d.kind) AS title
                   FROM deliverables d LEFT JOIN records r ON r.id = d.record_id
                  WHERE d.state IN ('open', 'changes', 'submitted') AND (d.due_at IS NULL OR d.due_at >= $1::date - 14)${scopeClause(scope, "d.channel", params)}`, params),
+    // A limited manager still needs to know their people are busy elsewhere: counted per day, with no titles or channels.
+    scope.kind === "all" ? Promise.resolve({ rows: [] as Array<Record<string, unknown>> }) : pool.query(
+      `SELECT person_id, to_char(due_at AT TIME ZONE 'America/New_York', 'YYYY-MM-DD') AS due, count(*)::int AS n FROM deliverables
+        WHERE state IN ('open', 'changes', 'submitted') AND person_id = ANY($2::bigint[]) AND due_at >= $1::date - 14 AND NOT (channel = ANY($3::text[]))
+        GROUP BY 1, 2`, [today, ids, [...scope.channels]]),
   ]);
+  let opaque = 0;
+  const elsewhere = other.rows.flatMap((r) => Array.from({ length: Number(r.n) }, () => ({ id: -(++opaque), personId: Number(r.person_id), kind: "other", channel: "", due: String(r.due), state: "open", title: "Work for another department" })));
   return {
-    people: p.rows.map((r) => ({ id: Number(r.id), label: String(r.display_name), roles: (r.roles as string[]) ?? [], channels: (r.channels as string[]) ?? [] })),
+    people,
     windows: w.rows.map((r) => ({ personId: Number(r.person_id), startsOn: String(r.s), endsOn: String(r.e), kind: String(r.kind), confidence: String(r.confidence) })),
-    items: d.rows.map((r) => ({ id: Number(r.id), personId: r.person_id === null ? null : Number(r.person_id), kind: String(r.kind), channel: String(r.channel), due: r.due ?? null, state: String(r.state), title: String(r.title) })),
+    items: [...d.rows.map((r) => ({ id: Number(r.id), personId: r.person_id === null ? null : Number(r.person_id), kind: String(r.kind), channel: String(r.channel), due: r.due ?? null, state: String(r.state), title: String(r.title) })), ...elsewhere],
   };
 }
 
@@ -238,4 +247,23 @@ export async function dailyCapacity(): Promise<number> {
 export async function setDailyCapacity(n: number): Promise<void> {
   await pool.query("INSERT INTO app_settings (key, value, secret) VALUES ('schedule.daily_capacity', $1, false) ON CONFLICT (key) DO UPDATE SET value = $1", [String(capacityOf(n))]);
   await audit({ action: "schedule.capacity.set", entityType: "setting", entityId: "schedule.daily_capacity", after: { value: capacityOf(n) } });
+}
+
+/**
+ * The people a manager may see (S03-F06): everyone for an unrestricted
+ * account; otherwise only people who work on the manager's channels (their
+ * people.channels) or have deliverables there. Never the whole directory.
+ */
+export async function teamDirectory(scope: ChannelScope): Promise<Array<{ id: number; label: string; roles: string[]; channels: string[] }>> {
+  if (scope.kind === "all") {
+    const { rows } = await pool.query("SELECT id, display_name, roles, channels FROM people WHERE status = 'active' ORDER BY display_name");
+    return rows.map((r) => ({ id: Number(r.id), label: String(r.display_name), roles: (r.roles as string[]) ?? [], channels: (r.channels as string[]) ?? [] }));
+  }
+  const ch = [...scope.channels];
+  const { rows } = await pool.query(
+    `SELECT id, display_name, roles, channels FROM people p WHERE status = 'active'
+        AND (p.channels && $1::text[] OR EXISTS (SELECT 1 FROM deliverables d WHERE d.person_id = p.id AND d.channel = ANY($1::text[])))
+      ORDER BY display_name`, [ch]);
+  // Only the channels they share with this manager: the rest of someone's work isn't this manager's business.
+  return rows.map((r) => ({ id: Number(r.id), label: String(r.display_name), roles: (r.roles as string[]) ?? [], channels: ((r.channels as string[]) ?? []).filter((c) => scope.channels.has(c)) }));
 }

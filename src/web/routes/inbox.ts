@@ -4,7 +4,7 @@ import type { Principal } from "../../auth/permissions.js";
 import { channelScope } from "../../auth/scope.js";
 import { hasDatabase } from "../../config.js";
 import { ORG_TZ, dateIn } from "../../parse/derive.js";
-import { decisions } from "../executive.js";
+import { decisions, visibleTo } from "../executive.js";
 import { deliverableItems, invoiceItems, keyed, ruleItems, setItemState, visible, type InboxItem } from "../inbox.js";
 import { formText } from "../http.js";
 import { renderInbox } from "../pages/inbox.js";
@@ -30,6 +30,8 @@ export async function inboxOf(p: Principal): Promise<{ shown: InboxItem[]; hidde
     items = await deliverableItems(scope, today);
   }
   items.push(...(await ruleItems(p.permissions, scope).catch((err) => (console.error("[inbox] rule notices failed:", err), []))));
+  // Each item only for people who can open its module (S03-F06).
+  items = items.filter(visibleTo(p));
   const seen = new Set<string>();
   items = items.filter((i) => (seen.has(i.key) ? false : (seen.add(i.key), true))).sort((a, b) => a.rank - b.rank);
   return visible(p.accountId, items);
