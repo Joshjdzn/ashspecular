@@ -5,7 +5,7 @@
  * it's audited like any other change.
  */
 import type { Candidate, DayLoad, ScheduleConflict, SPerson } from "../../production/schedule.js";
-import { CAPACITY_BOUNDS } from "../../production/schedule.js";
+import { CAPACITY_BOUNDS, itemHref } from "../../production/schedule.js";
 import { KIND_LABEL, type DeliverableKind } from "../../production/deliverables.js";
 import { usDate } from "../../parse/derive.js";
 import { esc } from "../html.js";
@@ -25,11 +25,12 @@ export interface ScheduleView {
 
 const md = (d: string) => usDate(d).replace(/\/\d{4}$/, "");
 const kind = (k: string) => KIND_LABEL[k as DeliverableKind] ?? k;
-const WHY = { away: "Away that day", over_capacity: "Over capacity", unassigned_soon: "Nobody assigned" } as const;
+const WHY = { away: "Away that day", over_capacity: "Over capacity", unassigned_soon: "Nobody assigned", unmatched: "Name not matched" } as const;
+const SOURCE: Record<string, string> = { vo: "VO assignment", edit: "Editing assignment", owner: "Your VO", elsewhere: "" };
 
 function conflictList(list: ScheduleConflict[], empty: string): string {
   return list.length
-    ? `<ul class="plain dlist">${list.map((c) => `<li><a href="/production/deliverables/${c.item.id}"><strong>${esc(c.item.title)}</strong></a> <span class="pill ${c.why === "away" ? "bad" : "warn"}">${WHY[c.why]}</span>
+    ? `<ul class="plain dlist">${list.map((c) => `<li><a href="${esc(itemHref(c.item))}"><strong>${esc(c.item.title)}</strong></a>${c.item.source && SOURCE[c.item.source] ? ` <span class="sub">${esc(SOURCE[c.item.source]!)}</span>` : ""}${c.why === "unmatched" ? ` <a class="sub" href="/people/reconcile">match it</a>` : ""} <span class="pill ${c.why === "away" ? "bad" : "warn"}">${WHY[c.why]}</span>
         <div class="sub">${esc(kind(c.item.kind))} · ${esc(c.item.channel)}${c.item.due ? ` · due ${esc(usDate(c.item.due))}` : ""}${c.person ? ` · ${esc(c.person.label)}` : ""} — ${esc(c.detail)}</div></li>`).join("")}</ul>`
     : `<div class="empty">${esc(empty)}</div>`;
 }

@@ -13,6 +13,7 @@ export async function s03DbTests(ctx: Ctx): Promise<void> {
   await passkeys(ctx);
   await reconciliation(ctx);
   await transitions(ctx);
+  await canonicalSchedule(ctx);
 }
 
 /** S03-F02: the release write freeze — changes refused plainly, sign-in still works, jobs skip, the bot leaves messages for the catch-up. */
@@ -286,4 +287,17 @@ async function transitions({ t, pool, app }: Ctx): Promise<void> {
   const v2 = (await dl.getDeliverable(id2))!.rowVersion;
   const race = await Promise.all([1, 2].map(() => dl.moveDeliverable(id2, "approved", "review", { by: "race", canApprove: true, expectedVersion: v2 })));
   t("two approvals at the same moment: one goes through, one is told it's stale; one transition recorded", [race.filter((r) => r.ok).length, (await dl.transitionsOf(id2)).filter((h) => h.action === "review").length], [1, 1]);
+}
+
+/** S03-F09: scheduling sees legacy VO and editing work and the owner's VOs, deduplicated against deliverables. */
+async function canonicalSchedule({ t, pool, today, shiftDate }: Ctx): Promise<void> {
+  const { scheduleFacts } = await import("../src/db/deliverables.js");
+  const rec = Number((await pool.query("INSERT INTO records (kind, category, channel, title, air_date, status, parsed_by, confidence, source_message_id, raw_content) VALUES ('assignment', 'stories', 'Specular Anime', 'Canonical video (synthetic)', $1::date, 'open', 'test', 1, 'canon-1', '') RETURNING id", [shiftDate(today, 6)])).rows[0].id);
+  await pool.query("INSERT INTO edit_assignments (record_id, editor) VALUES ($1, 'Canon Editor')", [rec]);
+  const before = (await scheduleFacts({ kind: "all" }, today)).items.filter((i) => i.recordId === rec);
+  await pool.query("INSERT INTO deliverables (channel, kind, record_id, due_at) VALUES ('Specular Anime', 'first_cut', $1, $2::date)", [rec, shiftDate(today, 5)]);
+  const after = (await scheduleFacts({ kind: "all" }, today)).items.filter((i) => i.recordId === rec);
+  t("an editing assignment shows in scheduling until the video gets a first-cut deliverable; then it's counted once", [before.map((i) => [i.source, i.holder]), after.map((i) => i.source)], [[["edit", "Canon Editor"]], ["deliverable"]]);
+  const limited = await scheduleFacts({ kind: "some", channels: new Set(["Specular Manga"]) } as never, today);
+  t("a manager limited to other channels doesn't see that work or the owner's row", [limited.items.some((i) => i.recordId === rec), limited.people.some((p) => p.id === 0)], [false, false]);
 }

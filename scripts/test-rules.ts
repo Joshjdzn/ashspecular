@@ -3896,6 +3896,26 @@ section("Identity reconciliation — suggestions, never merges (S03 §8)");
   t("accents are folded; an unrelated or empty name suggests nobody", [suggestMatches("Zoe Brandt", people).suggestions[0]?.personId, suggestMatches("Pat", people).suggestions, suggestMatches("  ", people).suggestions], [4, [], []]);
 }
 
+section("Scheduling facts — one list of work, each counted once (S03-F09)");
+{
+  const s = await import("../src/production/schedule.js");
+  const dels = [{ id: 7, personId: 3, kind: "voiceover", channel: "A", due: "2031-05-10", state: "open", title: "Ep 1", recordId: 100 }];
+  const legacy = [
+    { who: "narrator:9", recordId: 100, title: "Ep 1", channel: "A", due: "2031-05-10", what: "Voiceover" },
+    { who: "narrator:9", recordId: 101, title: "Ep 2", channel: "A", due: "2031-05-11", what: "Voiceover" },
+    { who: "narrator:9", recordId: 101, title: "Ep 2", channel: "A", due: "2031-05-11", what: "Voiceover" },
+    { who: "editor:Foxtrot", recordId: 102, title: "Ep 3", channel: "A", due: "2031-05-12", what: "First cut" },
+    { who: "owner", recordId: 103, title: "Ep 4", channel: "A", due: "2031-05-12", what: "Your voiceover" },
+  ];
+  const items = s.canonicalItems(dels, legacy, (w) => (w === "narrator:9" ? 3 : null));
+  t("a VO that has a deliverable counts once; a legacy VO joins; duplicates collapse", items.map((i) => [i.source, i.recordId, i.personId]), [["deliverable", 100, 3], ["vo", 101, 3], ["edit", 102, null], ["owner", 103, 0]]);
+  t("an unmatched editor name keeps its name, so the work doesn't look unassigned", items.find((i) => i.source === "edit")?.holder, "Foxtrot");
+  const people = [{ id: 0, label: "You (owner)", roles: [], channels: [] }, { id: 3, label: "Narr", roles: ["narrator"], channels: ["A"] }];
+  const conflicts = s.scheduleConflicts(people, items, [{ personId: 3, startsOn: "2031-05-11", endsOn: "2031-05-11", kind: "time_off", confidence: "confirmed" }], "2031-05-09", 2);
+  t("legacy work is checked against time away; an unmatched name asks who it is instead of 'nobody assigned'", conflicts.map((c) => [c.why, c.item.recordId]), [["away", 101], ["unmatched", 102]]);
+  t("the owner is never recommended for a deliverable; links go to the video for legacy work", [s.recommend({ id: 1, personId: null, kind: "voiceover", channel: "A", due: "2031-05-20", state: "open", title: "x" }, people, items, [], 2).map((c) => c.person.id), s.itemHref(items[1]!), s.itemHref(items[0]!)], [[3], "/production/video/101", "/production/deliverables/7"]);
+}
+
 console.log(
   `\n${pass} passed, ${fail} failed\n`,
 );

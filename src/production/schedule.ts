@@ -32,7 +32,51 @@ export const KIND_ROLES: Record<string, string[]> = {
 
 export interface SPerson { id: number; label: string; roles: string[]; channels: string[] }
 export interface SWindow { personId: number; startsOn: string; endsOn: string; kind: string; confidence: string }
-export interface SItem { id: number; personId: number | null; kind: string; channel: string; due: string | null; state: string; title: string }
+export interface SItem {
+  id: number; personId: number | null; kind: string; channel: string; due: string | null; state: string; title: string;
+  /** Where the fact came from (S03-F09). Deliverables are the default; legacy VO and editing work and the owner's own VOs count too. */
+  source?: "deliverable" | "vo" | "edit" | "owner" | "elsewhere";
+  /** The video it's for, when there is one (deduplication, links). */
+  recordId?: number | null;
+  /** A name typed on the board that isn't matched to a person yet (Who's who). The work has someone; the board just doesn't know who. */
+  holder?: string;
+}
+
+/** The owner's own row in the grid: their VOs count, but they're never recommended for deliverables. */
+export const OWNER_ID = 0;
+
+/** Where an item lives on the board. */
+export const itemHref = (i: SItem) => (i.source && i.source !== "deliverable" ? (i.recordId ? `/production/video/${i.recordId}` : "/production/schedule") : `/production/deliverables/${i.id}`);
+
+export interface LegacyWork { who: string; recordId: number; title: string; channel: string | null; due: string; what: string }
+
+/**
+ * One list of work for scheduling (S03-F09): deliverables, plus the older VO
+ * and editing assignments and the owner's own VOs, each counted once. Legacy
+ * work for a video that already has a deliverable of the same kind is the
+ * same work, so the deliverable wins. `personOf` resolves a legacy key
+ * ("narrator:<fin id>", "editor:<name>") to a person; an unmatched editor name
+ * keeps its name as `holder` instead of looking unassigned.
+ */
+export function canonicalItems(deliverables: SItem[], legacy: LegacyWork[], personOf: (who: string) => number | null): SItem[] {
+  const has = new Set(deliverables.filter((d) => d.recordId).map((d) => `${d.recordId}|${d.kind}`));
+  const out = [...deliverables.map((d) => ({ ...d, source: d.source ?? "deliverable" as const }))];
+  const seen = new Set<string>();
+  for (const w of legacy) {
+    const kind = w.what === "First cut" ? "first_cut" : "voiceover";
+    const key = `${w.recordId}|${kind}`;
+    if (has.has(key) || seen.has(key)) continue;
+    seen.add(key);
+    const source = w.who === "owner" ? "owner" : kind === "first_cut" ? "edit" : "vo";
+    const personId = w.who === "owner" ? OWNER_ID : personOf(w.who);
+    const base = source === "owner" ? 3e9 : source === "edit" ? 2e9 : 1e9;
+    out.push({
+      id: -(base + w.recordId), personId, kind, channel: w.channel ?? "", due: w.due, state: "open", title: w.title, source, recordId: w.recordId,
+      ...(personId === null && w.who.startsWith("editor:") ? { holder: w.who.slice(7) } : {}),
+    });
+  }
+  return out;
+}
 
 const open = (i: SItem) => i.state === "open" || i.state === "changes" || i.state === "submitted";
 
@@ -65,7 +109,7 @@ export function capacityGrid(people: SPerson[], items: SItem[], windows: SWindow
   });
 }
 
-export interface ScheduleConflict { item: SItem; person: SPerson | null; why: "away" | "over_capacity" | "unassigned_soon"; detail: string }
+export interface ScheduleConflict { item: SItem; person: SPerson | null; why: "away" | "over_capacity" | "unassigned_soon" | "unmatched"; detail: string }
 /**
  * What needs a decision: work due on a day its person is away, days with more
  * due than one person can do, and unassigned work due within `soonDays`.
@@ -77,7 +121,8 @@ export function scheduleConflicts(people: SPerson[], items: SItem[], windows: SW
   for (const i of items) {
     if (!open(i) || !i.due || i.due < today) continue;
     if (i.personId === null) {
-      if (i.due <= addDays(today, soonDays)) out.push({ item: i, person: null, why: "unassigned_soon", detail: "Nobody has this yet." });
+      if (i.holder) { if (i.due <= addDays(today, soonDays)) out.push({ item: i, person: null, why: "unmatched", detail: `Typed as “${i.holder}”, who isn't matched to a person yet, so their time away can't be checked.` }); }
+      else if (i.due <= addDays(today, soonDays)) out.push({ item: i, person: null, why: "unassigned_soon", detail: "Nobody has this yet." });
       continue;
     }
     const p = byId.get(i.personId) ?? null;
@@ -105,6 +150,7 @@ export function recommend(item: SItem, people: SPerson[], items: SItem[], window
   const roles = KIND_ROLES[item.kind] ?? [];
   const due = item.due;
   return people
+    .filter((p) => p.id !== OWNER_ID)
     .map((p) => {
       const reasons: string[] = [];
       let score = 0;

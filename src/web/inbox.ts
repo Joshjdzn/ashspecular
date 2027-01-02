@@ -49,9 +49,9 @@ export async function deliverableItems(scope: ChannelScope, today: string): Prom
   }
   for (const c of scheduleConflicts(facts.people, facts.items, facts.windows, today, capacity)) {
     out.push({ key: itemKey(["schedule", c.why, String(c.item.id), c.item.due ?? "", String(c.item.personId ?? "")]), channel: c.item.channel, area: "Scheduling", kind: "decision",
-      tone: c.why === "away" ? "late" : "warn", title: `${c.why === "away" ? "Due while away" : c.why === "over_capacity" ? "Too much in one day" : "Nobody assigned"}: ${c.item.title}`,
-      why: c.detail, source: "Scheduling (deliverables, time away, capacity)", deadline: c.item.due, confidence: "calculated",
-      impact: c.item.due ? `Due ${usDate(c.item.due)}.` : "", actions: [{ label: "See options", href: "/production/schedule#suggest" }], rank: c.why === "away" ? 3 : 6 });
+      tone: c.why === "away" ? "late" : "warn", title: `${c.why === "away" ? "Due while away" : c.why === "over_capacity" ? "Too much in one day" : c.why === "unmatched" ? "Who is this?" : "Nobody assigned"}: ${c.item.title}`,
+      why: c.detail, source: "Scheduling (deliverables, VO and editing assignments, time away, capacity)", deadline: c.item.due, confidence: "calculated",
+      impact: c.item.due ? `Due ${usDate(c.item.due)}.` : "", actions: [c.why === "unmatched" ? { label: "Match the name", href: "/people/reconcile" } : { label: "See options", href: "/production/schedule#suggest" }], rank: c.why === "away" ? 3 : 6 });
   }
   return out.filter((i) => seesChannel(scope, i.channel));
 }

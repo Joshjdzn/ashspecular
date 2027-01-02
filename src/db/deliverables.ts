@@ -6,7 +6,9 @@
 import type { ChannelScope } from "../auth/scope.js";
 import { scopeClause } from "../auth/scope.js";
 import { transitionProblem, type DeliverableKind, type DeliverableState, type TransitionAction, type TransitionContext } from "../production/deliverables.js";
-import { capacityOf } from "../production/schedule.js";
+import { canonicalItems, capacityOf, OWNER_ID, type SItem } from "../production/schedule.js";
+import { loadPeople, loadWork, ownerDaysOff } from "./people.js";
+import { shiftDate } from "../parse/derive.js";
 import { audit } from "./audit.js";
 import { inTransaction, pool, type Db } from "./pool.js";
 
@@ -255,15 +257,15 @@ export async function assignDeliverable(id: number, personId: number | null, by:
 export async function scheduleFacts(scope: ChannelScope, today: string): Promise<{
   people: Array<{ id: number; label: string; roles: string[]; channels: string[] }>;
   windows: Array<{ personId: number; startsOn: string; endsOn: string; kind: string; confidence: string }>;
-  items: Array<{ id: number; personId: number | null; kind: string; channel: string; due: string | null; state: string; title: string }>;
+  items: SItem[];
 }> {
   const params: unknown[] = [today];
   const people = await teamDirectory(scope);
   const ids = people.map((p) => p.id);
-  const [w, d, other] = await Promise.all([
+  const [w, d, other, legacy, dir] = await Promise.all([
     // Only these people's windows, and never archived ones (S03-F06).
     pool.query("SELECT person_id, to_char(starts_on, 'YYYY-MM-DD') AS s, to_char(ends_on, 'YYYY-MM-DD') AS e, kind, confidence FROM availability_windows WHERE person_id = ANY($2::bigint[]) AND archived_at IS NULL AND ends_on >= $1::date - 7", [today, ids]),
-    pool.query(`SELECT d.id, d.person_id, d.kind, d.channel, to_char(d.due_at AT TIME ZONE 'America/New_York', 'YYYY-MM-DD') AS due, d.state, COALESCE(NULLIF(d.title, ''), r.title, d.kind) AS title
+    pool.query(`SELECT d.id, d.person_id, d.kind, d.channel, d.record_id, to_char(d.due_at AT TIME ZONE 'America/New_York', 'YYYY-MM-DD') AS due, d.state, COALESCE(NULLIF(d.title, ''), r.title, d.kind) AS title
                   FROM deliverables d LEFT JOIN records r ON r.id = d.record_id
                  WHERE d.state IN ('open', 'changes', 'submitted') AND (d.due_at IS NULL OR d.due_at >= $1::date - 14)${scopeClause(scope, "d.channel", params)}`, params),
     // A limited manager still needs to know their people are busy elsewhere: counted per day, with no titles or channels.
@@ -271,13 +273,33 @@ export async function scheduleFacts(scope: ChannelScope, today: string): Promise
       `SELECT person_id, to_char(due_at AT TIME ZONE 'America/New_York', 'YYYY-MM-DD') AS due, count(*)::int AS n FROM deliverables
         WHERE state IN ('open', 'changes', 'submitted') AND person_id = ANY($2::bigint[]) AND due_at >= $1::date - 14 AND NOT (channel = ANY($3::text[]))
         GROUP BY 1, 2`, [today, ids, [...scope.channels]]),
+    // The older VO and editing assignments and the owner's VOs (S03-F09): the same work, whatever form it was recorded in.
+    loadWork(today),
+    loadPeople().then((p) => p.directory),
   ]);
+  // The owner's days off are their time away.
+  const ownerOff = scope.kind === "all" ? [...(await ownerDaysOff(shiftDate(today, -7)))].map((day) => ({ personId: OWNER_ID, startsOn: day, endsOn: day, kind: "time_off", confidence: "confirmed" })) : [];
+  const keyToPerson = new Map(dir.flatMap((p) => p.keys.map((k) => [k, p.id] as const)));
+  const inScope = (channel: string | null) => scope.kind === "all" || (channel !== null && scope.channels.has(channel));
   let opaque = 0;
-  const elsewhere = other.rows.flatMap((r) => Array.from({ length: Number(r.n) }, () => ({ id: -(++opaque), personId: Number(r.person_id), kind: "other", channel: "", due: String(r.due), state: "open", title: "Work for another department" })));
+  const elsewhere: SItem[] = other.rows.flatMap((r) => Array.from({ length: Number(r.n) }, () => ({ id: -(++opaque), personId: Number(r.person_id), kind: "other", channel: "", due: String(r.due), state: "open", title: "Work for another department", source: "elsewhere" as const })));
+  // Legacy work outside a limited manager's channels shows only as opaque load for their own people.
+  const legacyIn = legacy.filter((x) => inScope(x.channel) && (x.who !== "owner" || scope.kind === "all"));
+  for (const x of legacy) {
+    if (inScope(x.channel)) continue;
+    const pid = keyToPerson.get(x.who);
+    if (pid !== undefined && ids.includes(pid)) elsewhere.push({ id: -(++opaque), personId: pid, kind: "other", channel: "", due: x.due, state: "open", title: "Work for another department", source: "elsewhere" });
+  }
+  const items = canonicalItems(
+    d.rows.map((r) => ({ id: Number(r.id), personId: r.person_id === null ? null : Number(r.person_id), kind: String(r.kind), channel: String(r.channel), due: r.due ?? null, state: String(r.state), title: String(r.title), recordId: r.record_id === null ? null : Number(r.record_id) })),
+    legacyIn,
+    (who) => keyToPerson.get(who) ?? null,
+  );
+  const withOwner = scope.kind === "all" && items.some((i) => i.personId === OWNER_ID) ? [{ id: OWNER_ID, label: "You (owner)", roles: [], channels: [] }, ...people] : people;
   return {
-    people,
-    windows: w.rows.map((r) => ({ personId: Number(r.person_id), startsOn: String(r.s), endsOn: String(r.e), kind: String(r.kind), confidence: String(r.confidence) })),
-    items: [...d.rows.map((r) => ({ id: Number(r.id), personId: r.person_id === null ? null : Number(r.person_id), kind: String(r.kind), channel: String(r.channel), due: r.due ?? null, state: String(r.state), title: String(r.title) })), ...elsewhere],
+    people: withOwner,
+    windows: [...w.rows.map((r) => ({ personId: Number(r.person_id), startsOn: String(r.s), endsOn: String(r.e), kind: String(r.kind), confidence: String(r.confidence) })), ...ownerOff],
+    items: [...items, ...elsewhere],
   };
 }
 

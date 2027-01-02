@@ -154,7 +154,7 @@ export function registerDeliverables(app: FastifyInstance): void {
       today, capacity,
       grid: capacityGrid(facts.people, facts.items, facts.windows, today, to, capacity),
       conflicts: scheduleConflicts(facts.people, facts.items, facts.windows, today, capacity),
-      suggestions: facts.items.filter((i) => i.personId === null).sort((a, b) => (a.due ?? "9").localeCompare(b.due ?? "9")).slice(0, 12)
+      suggestions: facts.items.filter((i) => i.personId === null && !i.holder && i.id > 0).sort((a, b) => (a.due ?? "9").localeCompare(b.due ?? "9")).slice(0, 12)
         .map((i) => ({ id: i.id, title: i.title, kind: i.kind, channel: i.channel, due: i.due, candidates: recommend(i, facts.people, facts.items, facts.windows, capacity) })),
       people: facts.people,
       scenario: extra.length && person ? { personId: person.id, from: extra[0]!.startsOn, to: extra[0]!.endsOn, label: person.label, created: scenario(facts.people, facts.items, facts.windows, today, capacity, extra) } : null,
