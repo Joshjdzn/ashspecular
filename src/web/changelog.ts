@@ -19,6 +19,15 @@ export interface Release {
 
 export const RELEASES: Release[] = [
   {
+    id: "2027-01-17-hq4-phase-b",
+    title: "One list of what's holding production up",
+    changes: [
+      { text: "Production Control's Gaps view (it replaces Bottlenecks) lists each video or empty upload once, with every issue about it together — no script, no narrator, no editor, overdue or unassigned deliverables, work waiting for review, blocked or late stages — and what to do first.", href: "/production/control?view=bottlenecks" },
+      { text: "Each video's stages page now says what's holding it up: what can be worked on now, what's blocked, and how many steps were never recorded (those are never counted as late)." },
+      { text: "How long work takes: measured from handed-in deliverables (the typical time and the time four in five finish within), next to what the plan assumes. With fewer than five samples the assumption stands.", href: "/production/control?view=bottlenecks" },
+    ],
+  },
+  {
     id: "2027-01-16-hq4-phase-a",
     title: "System health shows what's really running",
     changes: [

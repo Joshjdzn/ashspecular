@@ -19,9 +19,9 @@ standing release procedure (CLAUDE.md) and is live before the next starts.
 |---|---|---|---|
 | Production | Video lifecycle (17 stages), deliverables, transitions with version checks | Done | One state table (`production/deliverables.ts`). Phase B: workflow templates per content type. |
 | Production | Script review passes A–I, blocking findings, word diff | Done | Keep as the authoritative review. |
-| Production | Scheduling: effort capacity, candidates with reasons, latest-safe dates | Done | Phase B: measured turnaround versus default assumptions, shown separately. |
-| Production | Gap detection (unassigned upload slots, missing VO or script) | Partial | Calendar gaps and Inbox items exist. Phase B: one consolidated gap list, one notice per underlying delay. |
-| Production | Dependency / critical-path view | Missing | Phase B. |
+| Production | Scheduling: effort capacity, candidates with reasons, latest-safe dates | Done | Phase B: measured turnaround beside the plan's assumptions (Gaps view). The plan itself still uses the settings; it doesn't switch to measured times on its own. |
+| Production | Gap detection (unassigned upload slots, missing VO or script) | Done | Phase B: Production Control → Gaps, one finding per video or upload (production/blockers.ts). |
+| Production | Dependency / critical-path view | Done | Phase B: "What's holding it up" on each video, from the lifecycle's dependencies; untracked steps are shown as unknown. |
 | Production | Shorts batches, Bits format checks | Done | Rules stay owner-configured. |
 | Calendar | Month/week/day views, days off, moving dates with Undo | Done | Phase C: draft planning (preview before applying), drag to move with the affected dependencies shown. |
 | Calendar | Old and new scheduling pages side by side | Duplicate | `/production/schedule` is authoritative. Phase C: retire what the calendar repeats. |
@@ -62,8 +62,8 @@ standing release procedure (CLAUDE.md) and is live before the next starts.
 
 | Phase | Scope | Status |
 |---|---|---|
-| A | Real Bridge data; System Health; this audit; the permanent quality standard | This release |
-| B | Production: workflow templates, a consolidated gap list, dependency and critical-path view, measured versus assumed turnaround | Next |
+| A | Real Bridge data; System Health; this audit; the permanent quality standard | Live |
+| B | Production: a consolidated gap list, "what's holding it up" per video, measured versus assumed turnaround (workflow templates already existed from Sprint 03) | This release |
 | C | Calendar draft planning and dragging with dependencies; workload versus capacity; retire duplicate scheduling views | — |
 | D | Finance anomaly scan; decision journal; policy effective dates; correcting disputed people records | — |
 | E | Executive command centre modules; assistant with deterministic services; search (recent records, saved searches, transcripts); normalised analytics comparisons | — |

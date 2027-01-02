@@ -758,10 +758,25 @@ estimate), production health per category for the next two weeks, the
 decisions waiting on you with the reason for each, and what runs by itself.
 
 **Production Control** (`/production/control`): the same videos as a
-timeline, a board by stage, coverage and bottlenecks. Each video opens a
+timeline, a board by stage, coverage and gaps. Each video opens a
 history that only shows what's known: a stage the board never recorded is
 marked unknown rather than guessed. Script review stages (received, in
-review, changes requested, approved) can be set there.
+review, changes requested, approved) can be set there. The video's page
+starts with **What's holding it up**: the steps that can be worked on now,
+anything blocked, and how many steps before upload were never recorded.
+
+**Gaps** (Production Control → Gaps): one line per video or empty upload,
+however many things point at it, worst first (critical, high, medium, low),
+with what to do. It brings together the production plan (empty uploads,
+videos with no script or narrator, videos waiting for an editor),
+deliverables that are overdue, unassigned close to their date or waiting two
+days or more for review, and stages marked blocked or past the date set on
+them. Empty uploads come from the studio-wide plan, so accounts limited to
+some channels see their videos' gaps without them. Below it, **How long work
+takes** measures each kind of deliverable over the last 180 days (set up to
+first hand-in, and hand-in to review) beside what the plan assumes (a
+narrator's turnaround; the editor's six-day window). Fewer than five samples
+and the measurement isn't used.
 
 **Publications** (`/publications`): the posting check matches an upload to
 its video on evidence (its link, the title, the date, the channel, a number

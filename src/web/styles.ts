@@ -3496,4 +3496,14 @@ fieldset legend { font-size: 12px; color: var(--ink3); padding: 0 4px; }
 @media (prefers-reduced-motion: reduce) {
   .vbtn-main, .vhero-ring, .vrec-live i, .vprop, .vspin { animation: none; }
 }
+
+/* HQ 4.0 Phase B: the gap list and "What's holding it up" */
+.sev.critical { background: #3A1D1D; color: #FFB4B4; } .sev.high { background: #3A2A14; color: #FFD29A; }
+.sev.medium { background: #3A3218; color: #F3D27A; } .sev.low { background: var(--raised); color: var(--ink2); }
+.gaplist .sev { font-size: 10.5px; font-weight: 800; text-transform: uppercase; letter-spacing: .06em; border-radius: 5px; padding: 1px 6px; margin-right: 4px; }
+.gaplist .t a { overflow-wrap: anywhere; }
+.heldup .bad { color: #FF9C94; }
+.heldup dl { display: grid; grid-template-columns: max-content minmax(0, 1fr); gap: 6px 14px; margin: 8px 0 0; }
+.heldup dt { color: var(--ink3); } .heldup dd { margin: 0; }
+@media (max-width: 560px) { .heldup dl { grid-template-columns: minmax(0, 1fr); } .heldup dd { margin-bottom: 6px; } }
 `;
