@@ -356,8 +356,38 @@ export async function buildExport(_peer: Peer, scope: string, conn: Connection |
   } else if (scope === "out:alerts") {
     const { rows } = await pool.query("SELECT count(*)::int AS n FROM publication_matches WHERE status = 'review'");
     payload = { publicationReviews: rows[0]?.n ?? 0 };
+  } else if (scope === "out:finance.summary") {
+    // Monthly totals only (the last six months, in cents): no line items, payees, invoices or bank details.
+    const { rows } = await pool.query(
+      `SELECT m, COALESCE(i.cents, 0)::bigint AS revenue, COALESCE(e.cents, 0)::bigint AS costs
+         FROM generate_series(date_trunc('month', $1::date) - interval '5 months', date_trunc('month', $1::date), interval '1 month') m
+         LEFT JOIN (SELECT date_trunc('month', period_start) AS mm, sum(amount_cents) AS cents FROM fin_income GROUP BY 1) i ON i.mm = m
+         LEFT JOIN (SELECT date_trunc('month', date) AS mm, sum(amount_cents) AS cents FROM fin_expenses GROUP BY 1) e ON e.mm = m
+        ORDER BY m`, [opts.today]);
+    payload = { currency: "USD", months: rows.map((r) => ({ month: (r.m as Date).toISOString().slice(0, 7), revenueCents: Number(r.revenue), costsCents: Number(r.costs), profitCents: Number(r.revenue) - Number(r.costs) })), note: "recorded totals; a month with nothing recorded shows 0" };
+  } else if (scope === "out:owner.commitments") {
+    // Counts only: the owner's own voiceovers due in the next 14 days, late ones, and open tasks.
+    const vo = await pool.query(
+      `SELECT count(*)::int AS due, count(*) FILTER (WHERE r.vo_due < now())::int AS late FROM records r
+        WHERE r.status = 'open' AND r.kind = 'assignment' AND r.batch_no IS NULL AND r.paused_at IS NULL AND r.vo_due IS NOT NULL
+          AND ${voOwnerSql("r")} IS DISTINCT FROM 'narrator' AND r.vo_due < now() + interval '14 days'`);
+    const tasks = await pool.query("SELECT count(*)::int AS open, count(*) FILTER (WHERE due < now())::int AS overdue FROM tasks WHERE status = 'open'").catch(() => ({ rows: [{ open: 0, overdue: 0 }] }));
+    payload = { voiceoversDue14d: vo.rows[0]?.due ?? 0, voiceoversLate: vo.rows[0]?.late ?? 0, openTasks: tasks.rows[0]?.open ?? 0, overdueTasks: tasks.rows[0]?.overdue ?? 0 };
+  } else if (scope === "out:milestones") {
+    // Uploads published per channel in the last 30 days and goals reached: public or already-shared facts only.
+    const ups = await pool.query("SELECT channel, count(*)::int AS n FROM uploads WHERE published_at > now() - interval '30 days' GROUP BY 1 ORDER BY 2 DESC LIMIT 30");
+    const goals = await pool.query("SELECT title FROM goals WHERE status = 'done' ORDER BY COALESCE(due_date, created_at::date) DESC LIMIT 10").catch(() => ({ rows: [] as Array<Record<string, unknown>> }));
+    payload = { uploads30d: ups.rows.map((r) => ({ channel: r.channel, uploads: r.n })), goalsReached: goals.rows.map((r) => ({ title: String(r.title).slice(0, 120) })) };
+  } else if (scope === "out:vacation.coverage") {
+    // The studio's upcoming days off (dates only) and whether production is covered before each: no reasons, no people.
+    const { rows } = await pool.query("SELECT to_char(day, 'YYYY-MM-DD') AS day FROM days_off WHERE day BETWEEN $1::date AND $1::date + 60 ORDER BY day", [opts.today]);
+    payload = { daysOff: rows.map((r) => r.day), note: "work due on a day off is moved to the working days before it by the board" };
+  } else if (scope === "out:coverage") {
+    // What Specular has already published: public YouTube titles and dates only.
+    const { rows } = await pool.query("SELECT channel, title, published_at FROM uploads WHERE published_at > now() - interval '180 days' ORDER BY published_at DESC LIMIT 300");
+    payload = { published: rows.map((r) => ({ channel: r.channel, title: String(r.title).slice(0, 200), publishedAt: (r.published_at as Date).toISOString() })) };
   } else {
-    payload = { note: "not yet produced: awaiting the common specification" };
+    return { ok: false, reason: "unknown scope" };
   }
   return { ok: true, envelope: { protocol: PROTOCOL, messageId: `out-${randomBytes(8).toString("hex")}`, kind: scope.replace(/^out:/, ""), occurredAt: new Date().toISOString(), sentAt: new Date().toISOString(), payload } };
 }
