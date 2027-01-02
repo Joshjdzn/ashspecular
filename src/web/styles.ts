@@ -3175,6 +3175,11 @@ a.kpi:hover { background: #1E1E23; }
 .acct > summary { cursor: pointer; display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
 .acctform { display: flex; flex-wrap: wrap; gap: 10px; align-items: flex-end; margin: 12px 0; }
 .acctform label { display: flex; flex-direction: column; gap: 4px; font-size: 12px; color: var(--ink3); }
+.rec-list .rec-item { padding: 12px 0; border-top: 1px solid var(--line); }
+.rec-list .rec-item:first-child { border-top: 0; }
+.rec-list .why { color: var(--ink3); font-size: 13px; margin-top: 4px; }
+.rec-form { margin: 8px 0 0; }
+.rec-form label, .rec-form select { max-width: 100%; }
 .acctform input, .acctform select { background: var(--card); color: var(--ink); border: 1px solid var(--line); border-radius: 10px; padding: 8px 10px; font: inherit; font-size: 14px; }
 .acctacts { display: flex; gap: 10px; flex-wrap: wrap; margin-top: 6px; }
 fieldset.chips { border: 0; padding: 0; margin: 0; display: flex; flex-wrap: wrap; gap: 6px; width: 100%; }

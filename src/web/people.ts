@@ -88,3 +88,27 @@ function nextDay(d: string): string {
   t.setUTCDate(t.getUTCDate() + 1);
   return t.toISOString().slice(0, 10);
 }
+
+/**
+ * Identity reconciliation (Sprint 03 §8): who a free-text name on the board
+ * (an editor typed on an assignment) might be. Suggestions only — a person
+ * decides every link; nothing merges by itself. "exact": the same name
+ * ignoring case, spacing and punctuation; "likely": one name's words all
+ * appear in the other's ("Sam" ↔ "Sam Rivera"). More than one candidate makes
+ * the name ambiguous, which the page says plainly.
+ */
+export interface MatchSuggestion { personId: number; label: string; strength: "exact" | "likely" }
+const words = (s: string) => s.toLowerCase().normalize("NFKD").replace(/[^\p{L}\p{N}]+/gu, " ").trim().split(" ").filter(Boolean);
+export function suggestMatches(alias: string, people: Array<{ id: number; label: string }>): { suggestions: MatchSuggestion[]; ambiguous: boolean } {
+  const a = words(alias);
+  if (!a.length) return { suggestions: [], ambiguous: false };
+  const out: MatchSuggestion[] = [];
+  for (const p of people) {
+    const b = words(p.label);
+    if (!b.length) continue;
+    if (a.join(" ") === b.join(" ")) out.push({ personId: p.id, label: p.label, strength: "exact" });
+    else if (a.every((w) => b.includes(w)) || b.every((w) => a.includes(w))) out.push({ personId: p.id, label: p.label, strength: "likely" });
+  }
+  out.sort((x, y) => (x.strength === y.strength ? x.label.localeCompare(y.label) : x.strength === "exact" ? -1 : 1));
+  return { suggestions: out, ambiguous: out.length > 1 };
+}

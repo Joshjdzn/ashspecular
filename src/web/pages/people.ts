@@ -9,7 +9,8 @@ import { esc } from "../html.js";
 import type { ShortBatch } from "../../db/deliverables.js";
 import { batchProgress } from "../../production/deliverables.js";
 import { layout, pageHeader, type Shell } from "../page.js";
-import type { Conflict, Load, Window } from "../people.js";
+import type { Conflict, Load, MatchSuggestion, Window } from "../people.js";
+import type { AliasRow } from "../../db/identity.js";
 import { SHORT_LABEL, SHORT_STATES, type ReserveRow } from "../shorts.js";
 
 const KIND_LABEL: Record<Window["kind"], string> = { time_off: "Time off", unavailable: "Unavailable", working_hours: "Working hours" };
@@ -42,7 +43,7 @@ export function renderPeople(s: Shell, v: PeopleView): string {
       <td>${esc(w.label)}</td><td>${esc(KIND_LABEL[w.kind])}${w.confidence === "tentative" ? ` <span class="pill soft">tentative</span>` : ""}</td><td>${esc(span(w.startsOn, w.endsOn))}</td>
       <td class="hide-phone">${w.source === "ash-hq" ? `<span class="pill soft" title="From Ash HQ through the Ecosystem Bridge: dates only">Ash HQ</span>` : esc(w.source)}</td>
       <td>${v.canManage ? `<form method="post" action="/people/availability/${w.id}/remove" data-confirm="Remove this window?"><button class="linkbtn" aria-label="Remove ${esc(w.label)}'s ${esc(KIND_LABEL[w.kind].toLowerCase())}, ${esc(span(w.startsOn, w.endsOn))}">Remove</button></form>` : ""}</td></tr>`).join("");
-  return layout("Team & workload", s, `${pageHeader("Team & workload")}
+  return layout("Team & workload", s, `${pageHeader("Team & workload", v.directory.length ? `<a class="clear secondary" href="/people/reconcile">Who's who</a>` : "")}
     ${flash(v.msg)}
     <p class="hint">Who has what due, and what lands on a day someone can't work. Due dates are first cuts for editors (from the editing policy) and voiceover due dates; reassigning is done from the video as before.</p>
     <section class="panel" aria-labelledby="wl-h"><h2 id="wl-h">Workload</h2>
@@ -156,5 +157,44 @@ export function renderPolicies(s: Shell, v: PoliciesView): string {
     <section class="panel"><h2>Preview</h2>
       <form method="get" action="/settings/policies" class="acctform"><label>Channel <select name="channel">${v.channels.map((c) => `<option${c === v.preview?.channel ? " selected" : ""}>${esc(c)}</option>`).join("")}</select></label><label>Upload day <input type="date" name="upload" value="${esc(v.preview?.upload ?? v.today)}"></label><button class="btn small ghost">Show deadlines</button></form>
       ${v.preview ? `<ul class="plain">${v.preview.deadlines.map((d) => `<li><b>${esc(d.label)}</b>: ${esc(d.et || "—")} <span class="sub">${esc(d.ist)}</span>${d.problem ? ` <span class="pill warn">${esc(d.problem)}</span>` : ""}</li>`).join("")}</ul>` : ""}
+    </section>`);
+}
+
+/** Identity reconciliation (/people/reconcile): names on the board → people, decided by a person. */
+export interface ReconcileView {
+  rows: Array<AliasRow & { suggestions: MatchSuggestion[]; ambiguous: boolean; personLabel: string | null }>;
+  people: Array<{ id: number; label: string }>;
+  channels: Array<{ name: string; rows: number; becomes: string | null }>;
+  canManage: boolean;
+  msg?: string;
+}
+export function renderReconcile(s: Shell, v: ReconcileView): string {
+  const open = v.rows.filter((r) => !r.decidedAt);
+  const decided = v.rows.filter((r) => r.decidedAt);
+  const choose = (r: ReconcileView["rows"][number]) => v.canManage ? `<form method="post" action="/people/reconcile/decide" class="acctform rec-form">
+      <input type="hidden" name="alias" value="${esc(r.alias)}">
+      <label>Who is ${esc(r.alias)}? <select name="person" required><option value="">Choose…</option>
+        ${r.suggestions.map((m) => `<option value="${m.personId}">${esc(m.label)} (${m.strength === "exact" ? "same name" : "similar name"})</option>`).join("")}
+        ${r.suggestions.length ? "<option disabled>──────</option>" : ""}
+        ${v.people.filter((p) => !r.suggestions.some((m) => m.personId === p.id)).map((p) => `<option value="${p.id}">${esc(p.label)}</option>`).join("")}
+        <option value="none">Not someone on the team</option></select></label>
+      <button class="btn small">Link</button></form>` : "";
+  const openRows = open.map((r) => `<li class="rec-item"><div class="t"><b>${esc(r.alias)}</b> <span class="sub">${r.uses} assignment${r.uses === 1 ? "" : "s"}</span></div>
+      <div class="why">${r.suggestions.length ? `${r.ambiguous ? `<span class="pill warn">more than one match</span> ` : "Could be "}${r.suggestions.map((m) => esc(m.label)).join(", ")}` : "No similar name on the team list."}</div>
+      ${choose(r)}</li>`).join("");
+  const decidedRows = decided.map((r) => `<tr><td>${esc(r.alias)}</td><td>${r.personId ? esc(r.personLabel ?? `Person ${r.personId}`) : "Not on the team"}</td>
+      <td class="sub">${esc(r.decidedBy ?? "")}${r.decidedAt ? ` · ${esc(usDate(r.decidedAt.toISOString().slice(0, 10)))}` : ""}</td>
+      <td>${v.canManage ? `<form method="post" action="/people/reconcile/reopen" class="inline"><input type="hidden" name="alias" value="${esc(r.alias)}"><button class="linkbtn">Undo</button></form>` : ""}</td></tr>`).join("");
+  const chan = v.channels.map((c) => `<tr><td>${esc(c.name)}</td><td>${c.rows}</td><td>${c.becomes ? `renamed to <b>${esc(c.becomes)}</b>` : `<span class="sub">not in the rename history</span>`}</td></tr>`).join("");
+  return layout("Who's who", s, `${pageHeader("Who's who", `<a class="clear secondary" href="/people">← Team & workload</a>`)}
+    ${v.msg ? `<p class="flash" role="status">${esc(v.msg)}</p>` : ""}
+    <section class="panel"><h2>Names to match <span class="count">${open.length}</span></h2>
+      <p class="hint">Editors are typed as free text on assignments. Link each name to the person it is, so their time off, workload and My assignments line up. Suggestions are only suggestions: nothing is linked until you choose, and you can undo it.</p>
+      ${open.length ? `<ul class="plain rec-list">${openRows}</ul>` : `<div class="empty">Every name on the board is matched.</div>`}
+    </section>
+    ${decided.length ? `<section class="panel"><h2>Decided</h2><div class="tablewrap"><table class="rows"><thead><tr><th>Name</th><th>Is</th><th>Decided by</th><th></th></tr></thead><tbody>${decidedRows}</tbody></table></div></section>` : ""}
+    <section class="panel"><h2>Channel names the board doesn't know</h2>
+      <p class="hint">Old or mistyped channel names still on videos or deliverables. A rename in Settings moves everything to the new name; anything left here needs a look in Settings → Channels.</p>
+      ${chan ? `<div class="tablewrap"><table class="rows"><thead><tr><th>Name</th><th>Rows</th><th>History</th></tr></thead><tbody>${chan}</tbody></table></div>` : `<div class="empty">Every channel name is one the board knows.</div>`}
     </section>`);
 }

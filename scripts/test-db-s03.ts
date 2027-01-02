@@ -11,6 +11,7 @@ export async function s03DbTests(ctx: Ctx): Promise<void> {
   await identity(ctx);
   await historyIntegrity(ctx);
   await passkeys(ctx);
+  await reconciliation(ctx);
 }
 
 /** S03-F02: the release write freeze — changes refused plainly, sign-in still works, jobs skip, the bot leaves messages for the catch-up. */
@@ -226,4 +227,29 @@ async function passkeys({ t, pool, app }: Ctx): Promise<void> {
   const mine = await app.inject({ method: "POST", url: `/account/passkeys/${key}/remove`, headers: { cookie: `${acc.SESSION_COOKIE}=${tok}` } });
   const live = async (k: number) => (await pool.query("SELECT revoked_at IS NULL AS live FROM account_passkeys WHERE id = $1", [k])).rows[0].live;
   t("adding or removing a passkey needs a recent sign-in; you can remove only your own, and removal is recorded", [stale.statusCode, addStale.statusCode, await live(theirs), mine.statusCode, await live(key), Number((await pool.query("SELECT count(*)::int AS n FROM audit_events WHERE action = 'account.passkey.removed' AND entity_id = $1", [String(id)])).rows[0].n)], [403, 403, true, 302, false, 1]);
+}
+
+/** §8 reconciliation: a name links to a person only when someone decides; ambiguous names stay open; undo puts it back. */
+async function reconciliation({ t, pool, app, today }: Ctx): Promise<void> {
+  const acc = await import("../src/db/accounts.js");
+  const owner = await acc.ensureOwner();
+  const cookie = `${acc.SESSION_COOKIE}=${await acc.createSession(owner.id)}`;
+  const form = { "content-type": "application/x-www-form-urlencoded", cookie };
+  const a = Number((await pool.query("INSERT INTO people (display_name) VALUES ('Rec Sam Rivera') RETURNING id")).rows[0].id);
+  await pool.query("INSERT INTO people (display_name) VALUES ('Rec Sam Okafor')");
+  const rec = Number((await pool.query("INSERT INTO records (kind, category, channel, title, air_date, status, parsed_by, confidence, source_message_id, raw_content) VALUES ('assignment', 'stories', 'Specular Anime', 'Rec video (synthetic)', $1::date, 'open', 'test', 1, 'rec-1', '') RETURNING id", [today])).rows[0].id);
+  await pool.query("INSERT INTO edit_assignments (record_id, editor) VALUES ($1, 'Rec Sam')", [rec]);
+  const page = await app.inject({ method: "GET", url: "/people/reconcile", headers: { cookie } });
+  const linked = async () => (await pool.query("SELECT person_id, decided_at IS NOT NULL AS decided FROM person_aliases WHERE alias = 'Rec Sam'")).rows[0] ?? null;
+  t("an ambiguous editor name is listed with both candidates and left unlinked until someone decides", [page.statusCode, page.body.includes("more than one match"), page.body.includes("Rec Sam Okafor"), await linked()], [200, true, true, null]);
+  await app.inject({ method: "POST", url: "/people/reconcile/decide", headers: form, payload: `alias=Rec+Sam&person=${a}` });
+  const after = await linked();
+  await app.inject({ method: "POST", url: "/people/reconcile/reopen", headers: form, payload: "alias=Rec+Sam" });
+  t("deciding links it (audited); Undo puts it back in the list", [after, await linked(), Number((await pool.query("SELECT count(*)::int AS n FROM audit_events WHERE action LIKE 'identity.alias.%' AND entity_id = 'editor:Rec Sam'")).rows[0].n)], [{ person_id: String(a), decided: true }, { person_id: null, decided: false }, 2]);
+  const bogus = await app.inject({ method: "POST", url: "/people/reconcile/decide", headers: form, payload: "alias=Rec+Sam&person=999999" });
+  t("a person who isn't on the team list is refused", [bogus.statusCode, String(bogus.headers.location).includes("isn"), (await linked())?.decided], [302, true, false]);
+  const scoped = Number((await pool.query("INSERT INTO accounts (email, display_name, role, status, channels) VALUES ('rec3@x.example.com', 'Rec Manager', 'department_manager', 'active', ARRAY['Specular Anime']) RETURNING id")).rows[0].id);
+  const sc = `${acc.SESSION_COOKIE}=${await acc.createSession(scoped)}`;
+  const mgr = await app.inject({ method: "GET", url: "/people/reconcile", headers: { cookie: sc } });
+  t("a channel-limited manager can't open the studio-wide list of names", mgr.statusCode, 403);
 }

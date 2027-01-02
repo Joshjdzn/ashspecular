@@ -10,8 +10,9 @@ import { addPolicy, addShort, addWindow, endPolicy, listShorts, loadPeople, load
 import { ORG_TZ, dateIn, shiftDate } from "../../parse/derive.js";
 import { editingDeadlines, deadlineFor, resolvePolicy, type PolicyRow } from "../../production/policy.js";
 import { formId, formText, safeDate } from "../http.js";
-import { findConflicts, workload } from "../people.js";
-import { renderPeople, renderPolicies, renderShorts } from "../pages/people.js";
+import { findConflicts, suggestMatches, workload } from "../people.js";
+import { activePeople, aliasRows, decideAlias, undecideAlias, unknownChannelNames } from "../../db/identity.js";
+import { renderPeople, renderPolicies, renderReconcile, renderShorts } from "../pages/people.js";
 import { shell } from "../shell.js";
 import { createBatch, listBatches, setBatchState, setShortBatch } from "../../db/deliverables.js";
 import { channelScope, seesChannel } from "../../auth/scope.js";
@@ -21,6 +22,35 @@ const channelNames = () => CHANNELS.map((c) => c.name);
 const to = (path: string, msg: string) => `${path}?msg=${encodeURIComponent(msg)}`;
 
 export function registerPeople(app: FastifyInstance): void {
+  // Who's who (§8): names typed on the board → people, linked only when someone decides. Studio-wide only (it lists every editor name).
+  app.get<{ Querystring: { msg?: string } }>("/people/reconcile", async (request, reply) => {
+    if (request.principal && request.principal.channels !== null) return reply.code(403).type("text/html").send("This page covers the whole studio.");
+    const s = await shell("people");
+    const [rows, people, channels] = hasDatabase ? await Promise.all([aliasRows(), activePeople(), unknownChannelNames()]) : [[], [], []];
+    const label = new Map(people.map((p) => [p.id, p.label]));
+    return reply.type("text/html").send(renderReconcile(s, {
+      rows: rows.map((r) => ({ ...r, ...suggestMatches(r.alias, people), personLabel: r.personId ? label.get(r.personId) ?? null : null })),
+      people, channels,
+      canManage: request.principal?.permissions.has("people.manage") ?? true,
+      msg: request.query.msg ? formText(request.query.msg).slice(0, 200) : undefined,
+    }));
+  });
+  app.post<{ Body: { alias?: string; person?: string } }>("/people/reconcile/decide", async (request, reply) => {
+    if (request.principal && request.principal.channels !== null) return reply.code(403).send();
+    const alias = formText(request.body?.alias).slice(0, 200);
+    const person = request.body?.person === "none" ? null : formId(request.body?.person);
+    if (!alias || (person === null && request.body?.person !== "none")) return reply.redirect(to("/people/reconcile", "Choose who it is, or \"Not someone on the team\"."));
+    if (person !== null && !(await activePeople()).some((p) => p.id === person)) return reply.redirect(to("/people/reconcile", "That person isn't on the team list."));
+    await decideAlias(alias, "editor", person, request.principal?.label ?? "board");
+    return reply.redirect(to("/people/reconcile", `${alias}: saved. Undo it under Decided if that's wrong.`));
+  });
+  app.post<{ Body: { alias?: string } }>("/people/reconcile/reopen", async (request, reply) => {
+    if (request.principal && request.principal.channels !== null) return reply.code(403).send();
+    const alias = formText(request.body?.alias).slice(0, 200);
+    if (alias) await undecideAlias(alias, "editor", request.principal?.label ?? "board");
+    return reply.redirect(to("/people/reconcile", `${alias}: back in the list to match.`));
+  });
+
   app.get<{ Querystring: { msg?: string } }>("/people", async (request, reply) => {
     const today = dateIn(ORG_TZ);
     const s = await shell("people");

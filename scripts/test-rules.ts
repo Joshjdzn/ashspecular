@@ -3880,6 +3880,15 @@ section("Release safety — test isolation, database TLS, proxies, audit redacti
   });
 }
 
+section("Identity reconciliation — suggestions, never merges (S03 §8)");
+{
+  const { suggestMatches } = await import("../src/web/people.js");
+  const people = [{ id: 1, label: "Sam Rivera" }, { id: 2, label: "Sam Okafor" }, { id: 3, label: "Jordan Lee" }, { id: 4, label: "Zoë Brandt" }];
+  t("the same name ignoring case and punctuation is an exact match, and only one", suggestMatches("jordan  lee.", people), { suggestions: [{ personId: 3, label: "Jordan Lee", strength: "exact" }], ambiguous: false });
+  t("a first name that fits two people is ambiguous: both shown, neither chosen", [suggestMatches("Sam", people).ambiguous, suggestMatches("Sam", people).suggestions.map((s) => s.personId)], [true, [2, 1]]);
+  t("accents are folded; an unrelated or empty name suggests nobody", [suggestMatches("Zoe Brandt", people).suggestions[0]?.personId, suggestMatches("Pat", people).suggestions, suggestMatches("  ", people).suggestions], [4, [], []]);
+}
+
 console.log(
   `\n${pass} passed, ${fail} failed\n`,
 );
