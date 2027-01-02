@@ -572,7 +572,7 @@ const pages = {
   }),
 };
 for (const [name, html] of Object.entries(pages)) {
-  const scripts = [...html.matchAll(/<script[^>]*>([\s\S]*?)<\/script\s*>/gi)].map((m) => m[1]!);
+  const scripts = [...html.matchAll(/<script[^>]*>([\s\S]*?)<\/script[^>]*>/gi)].map((m) => m[1]!);
   const broken = scripts.filter((src) => {
     try { new Function(src); return false; } catch { return true; }
   }).length;
@@ -666,7 +666,7 @@ t("every column has a grip to drag it by", (dashWith().match(/class="grip" dragg
 t("Unsorted and Channels show until switched off", [/data-part="unsorted">/.test(dashWith()), /class="group dashpart" data-part="channels">/.test(dashWith())], [true, true]);
 t("…and hide when they are", [/data-part="unsorted" hidden/.test(dashWith(undefined, undefined, ["unsorted", "channels"])), /data-part="channels" hidden/.test(dashWith(undefined, undefined, ["unsorted", "channels"]))], [true, true]);
 t("…with their boxes unticked to match", /data-part="channels">/.test(dashWith(undefined, undefined, ["channels"]).slice(dashWith(undefined, undefined, ["channels"]).indexOf('class="colparts"'))), true);
-t("the dashboard's column script compiles", [...dashWith().matchAll(/<script[^>]*>([\s\S]*?)<\/script\s*>/gi)].every((m) => { try { new Function(m[1]!); return true; } catch { return false; } }), true);
+t("the dashboard's column script compiles", [...dashWith().matchAll(/<script[^>]*>([\s\S]*?)<\/script[^>]*>/gi)].every((m) => { try { new Function(m[1]!); return true; } catch { return false; } }), true);
 t("nothing ticked shows no columns, and says how to pick", [visibleCols(dashWith([])).length, /class="empty nocols">/.test(dashWith([]))], [0, true]);
 
 section("Scripts — the scriptwriter's board, as data");
@@ -694,7 +694,7 @@ t("each script has × to remove it, behind a confirm; a removed one is hidden an
     page.match(/id="s-pending"[\s\S]*?class="n">(\d+)</)?.[1], page.includes("New script 6"), [...page.matchAll(/class="name">([^<]+)</g)].map((m) => m[1]), page.includes("waiting on brief"), page.includes("Not shown: 1 assigned to someone else"),
   ], ["6", true, ["Pending", "Other"], true, true]);
 }
-t("the Scripts tab's own scripts compile", [...board.matchAll(/<script[^>]*>([\s\S]*?)<\/script\s*>/gi)].every((m) => { try { new Function(m[1]!); return true; } catch { return false; } }), true);
+t("the Scripts tab's own scripts compile", [...board.matchAll(/<script[^>]*>([\s\S]*?)<\/script[^>]*>/gi)].every((m) => { try { new Function(m[1]!); return true; } catch { return false; } }), true);
 const cfg = config as { scriptsUrl: string; scriptsToken: string };
 cfg.scriptsUrl = "https://scripts.example"; cfg.scriptsToken = "";
 const locked = await fetchScriptReport((async () => new Response("Not found", { status: 404 })) as unknown as typeof fetch);
@@ -725,7 +725,7 @@ t("only= limits categories", buildIcs([feedVideo], [feedVideo], parseFeedOptions
 (config as { sessionSecret: string }).sessionSecret ||= "test-secret";
 t("the link's key is checked", [checkFeedKey(feedKey()), checkFeedKey("guess"), checkFeedKey(undefined)], [true, false, false]);
 const calWithFeed = renderCalendar(shellFix, "2026-09", "posting", [], [], [], "https://board.example/calendar.ics?key=abc");
-t("the subscribe panel's script compiles", [...calWithFeed.matchAll(/<script[^>]*>([\s\S]*?)<\/script\s*>/gi)].every((m) => { try { new Function(m[1]!); return true; } catch { return false; } }), true);
+t("the subscribe panel's script compiles", [...calWithFeed.matchAll(/<script[^>]*>([\s\S]*?)<\/script[^>]*>/gi)].every((m) => { try { new Function(m[1]!); return true; } catch { return false; } }), true);
 
 section("Uploads — reading YouTube without a key");
 t("a @handle", readChannelInput("@SpecularStudios"), { page: "https://www.youtube.com/@SpecularStudios" });
@@ -771,7 +771,7 @@ const upPage = renderUploads(shellFix, {
   cadence: [cadenceFor("Specular Studios", [at("2026-09-22")], nowET), cadenceFor("Specular FNAF", [], nowET)],
   range: 90, hasKey: false,
 }, nowET);
-t("the Uploads page's script compiles", [...upPage.matchAll(/<script[^>]*>([\s\S]*?)<\/script\s*>/gi)].every((m) => { try { new Function(m[1]!); return true; } catch { return false; } }), true);
+t("the Uploads page's script compiles", [...upPage.matchAll(/<script[^>]*>([\s\S]*?)<\/script[^>]*>/gi)].every((m) => { try { new Function(m[1]!); return true; } catch { return false; } }), true);
 t("a video title is escaped", upPage.includes("A <b>video</b>"), false);
 t("an unlinked channel asks for its link", upPage.includes("No link yet"), true);
 
@@ -993,7 +993,7 @@ const labPage = renderStoryLab(shellFix, {
   coverage: { heroes: [], worlds: [], done: new Set() }, formats: [],
 });
 t("the Story Lab page escapes what's typed into it", labPage.includes("What If <Gojo>"), false);
-t("the Story Lab page's scripts compile", [...labPage.matchAll(/<script[^>]*>([\s\S]*?)<\/script\s*>/gi)].every((m) => { try { new Function(m[1]!); return true; } catch { return false; } }), true);
+t("the Story Lab page's scripts compile", [...labPage.matchAll(/<script[^>]*>([\s\S]*?)<\/script[^>]*>/gi)].every((m) => { try { new Function(m[1]!); return true; } catch { return false; } }), true);
 
 // ── pause and no script ───────────────────────────────────────────────────
 section("Pause and no script");
@@ -1097,7 +1097,7 @@ const offDayView = renderDay(offShell, offDay, "deadlines", [{ date: offDay, lis
 t("the day view shows it too", /class="daycol[^"]* off"/.test(offDayView) && offDayView.includes("Day off — nothing can be due."), true);
 const offIcs = buildIcs([], [], parseFeedOptions({}), "https://board.example", new Date("2026-09-26T12:00:00Z"), ["2026-09-28"]);
 t("the Google Calendar feed carries days off as all-day events", offIcs.includes("DTSTART;VALUE=DATE:20260928") && offIcs.includes("SUMMARY:🌙 Day off"), true);
-t("the dashboard's scripts still compile", [...offDash.matchAll(/<script[^>]*>([\s\S]*?)<\/script\s*>/gi)].every((m) => { try { new Function(m[1]!); return true; } catch { return false; } }), true);
+t("the dashboard's scripts still compile", [...offDash.matchAll(/<script[^>]*>([\s\S]*?)<\/script[^>]*>/gi)].every((m) => { try { new Function(m[1]!); return true; } catch { return false; } }), true);
 
 // ── settings ──────────────────────────────────────────────────────────────
 section("Settings — hide anything on the sidebar");
@@ -1179,7 +1179,7 @@ t("every video is listed (70, one page of 100), with the count", [(chPage.match(
 t("…each with how it did against the usual", [chPage.includes('class="evrow up"'), chPage.includes("3.0×") || chPage.includes("3×")], [true, true]);
 t("outliers: the usual, the best, the weakest", [chPage.includes("Outliers"), chPage.includes("11K") || chPage.includes("12K"), chPage.includes("The spread")], [true, true, true]);
 t("the range tabs stay on the channel", chPage.includes('href="/uploads/channel/fnaf?range=30"'), true);
-t("the page's scripts compile", [...chPage.matchAll(/<script[^>]*>([\s\S]*?)<\/script\s*>/gi)].every((m) => { try { new Function(m[1]!); return true; } catch { return false; } }), true);
+t("the page's scripts compile", [...chPage.matchAll(/<script[^>]*>([\s\S]*?)<\/script[^>]*>/gi)].every((m) => { try { new Function(m[1]!); return true; } catch { return false; } }), true);
 const catPage = renderUploads(shellFix, {
   channels: [chName], links: [{ channel: chName, input: "@x", youtubeId: "UC0000000000000000000008", title: "Specular FNAF", error: null, checkedAt: new Date() }],
   uploads: chUps, cadence: [cadenceFor(chName, chUps.map((u) => u.publishedAt), new Date("2026-09-26T12:00:00Z"), 4)],
@@ -1264,7 +1264,7 @@ const labWithDice = renderStoryLab(shellFix, {
 });
 t("the Story Lab page has the dice, an Add, and what's been added", [labWithDice.includes('id="dice"'), labWithDice.includes('action="/story-lab/add"'), labWithDice.includes('action="/story-lab/remove"')], [true, true, true]);
 t("…escaped", labWithDice.includes("My <Hero> Academia"), false);
-t("…and its scripts compile", [...labWithDice.matchAll(/<script[^>]*>([\s\S]*?)<\/script\s*>/gi)].every((m) => { try { new Function(m[1]!); return true; } catch { return false; } }), true);
+t("…and its scripts compile", [...labWithDice.matchAll(/<script[^>]*>([\s\S]*?)<\/script[^>]*>/gi)].every((m) => { try { new Function(m[1]!); return true; } catch { return false; } }), true);
 
 // ── revisions ─────────────────────────────────────────────────────────────
 section("Revisions — their own card, their own deadline, their own place");
@@ -1301,7 +1301,7 @@ t("4 days: steps four days at a time", [four.includes('href="/4day/2026-10-02'),
 const picked = renderWeek(shellFix, "2026-09-27", "posting", days, [], [], ["comics", "nochannel"]);
 t("every calendar view has the channel dropdown", [pages.calendar, pages.day, pages.week, four].map((h) => h.includes('id="chanpick"')), [true, true, true, true]);
 t("…a hidden channel is unticked, the rest ticked", [/value="nochannel"(?! checked)/.test(picked), /value="nochannel" checked/.test(pages.week)], [true, true]);
-const fourScripts = [...four.matchAll(/<script[^>]*>([\s\S]*?)<\/script\s*>/gi)].map((m) => m[1]!);
+const fourScripts = [...four.matchAll(/<script[^>]*>([\s\S]*?)<\/script[^>]*>/gi)].map((m) => m[1]!);
 t("4 days: inline scripts compile", fourScripts.filter((src) => { try { new Function(src); return false; } catch { return true; } }).length, 0);
 
 section("Scripts — pasted or read from a Google Doc, and learned from");
@@ -1652,7 +1652,7 @@ const gCat = renderUploads(shellFix, {
 }, gNow);
 t("the Gaming tab: its pace and its series", [gCat.includes("each channel's own usual pace"), gCat.includes('id="series"'), (gCat.match(/class="srow[ "]/g) ?? []).length, gCat.includes("▼ Fading"), gCat.includes("▲ Growing"), gCat.includes("Resting")], [true, true, 3, true, true, true]);
 t("…each series links its channel's own page, and its episodes carry their numbers", [gCat.includes('href="/uploads/channel/minecraft"'), gCat.includes("Ep 7 · Minecraft Hardcore Ep 7")], [true, true]);
-t("…and its scripts compile", [...gCat.matchAll(/<script[^>]*>([\s\S]*?)<\/script\s*>/gi)].every((m) => { try { new Function(m[1]!); return true; } catch { return false; } }), true);
+t("…and its scripts compile", [...gCat.matchAll(/<script[^>]*>([\s\S]*?)<\/script[^>]*>/gi)].every((m) => { try { new Function(m[1]!); return true; } catch { return false; } }), true);
 const gCh = renderUploads(shellFix, {
   channels: [mc], links: [gLink], uploads: gUps, cadence: [cadenceFor(mc, gUps.map((u) => u.publishedAt), gNow, 3)],
   range: 90, hasKey: false, category: "gaming", focus: { channel: mc, all: gUps, series: gs.series, next: nu },
@@ -1672,7 +1672,7 @@ t("…and with no series yet says how one starts", [gNone.includes("No series ru
 setOwnPaces(new Map());
 
 section("Recurring: a tapped segment saves what was tapped");
-const recScript = [...renderRecurring(shellFix, { date: "2026-09-26", rows: [{ channel: "Specular DC", total: 5, done: 0, removed: 0 }] }, { date: "2026-09-27", rows: [] }, [], [], 90).matchAll(/<script[^>]*>([\s\S]*?)<\/script\s*>/gi)].map((m) => m[1]!).find((x) => x.includes("/recurring/progress"))!;
+const recScript = [...renderRecurring(shellFix, { date: "2026-09-26", rows: [{ channel: "Specular DC", total: 5, done: 0, removed: 0 }] }, { date: "2026-09-27", rows: [] }, [], [], 90).matchAll(/<script[^>]*>([\s\S]*?)<\/script[^>]*>/gi)].map((m) => m[1]!).find((x) => x.includes("/recurring/progress"))!;
 t("the count is read from the form before the segments step it back", recScript.indexOf("var body = new URLSearchParams(new FormData(form))") < recScript.indexOf("fill(form);"), true);
 const recPills = renderRecurring(shellFix, { date: "2026-09-26", rows: [{ channel: "Specular DC", total: 5, done: 2, removed: 0 }] }, { date: "2026-09-27", rows: [] }, [], [], 90);
 t("…and each segment asks for its own number (the last filled one steps back)", [...recPills.matchAll(/name="done" value="(\d)"/g)].map((m) => m[1]), ["1", "1", "3", "4", "5"]);
@@ -1701,7 +1701,7 @@ t("…each video can have its script linked right there, by its title", [(uaShut
 t("…titles are escaped", uaShut.includes("<FNAF>"), false);
 const uaMany = renderStoryLab(shellFix, { ...labBase, unassigned: { videos: uaVideos, count: 130, all: 130, channels: ["Specular FNAF", "Specular Studios"], channel: "Specular FNAF", page: 2, pages: 3, total: 200, open: true, linked: "", error: "" } });
 t("…paged on the server (F12): page 2 of 3 links both ways and keeps the channel", [uaMany.includes("Page 2 of 3"), uaMany.includes("uach=Specular+FNAF&amp;uapage=3#unassigned"), uaMany.includes('<option value="Specular FNAF" selected>')], [true, true, true]);
-t("…and its channel picker's script compiles", [...uaShut.matchAll(/<script[^>]*>([\s\S]*?)<\/script\s*>/gi)].every((m) => { try { new Function(m[1]!); return true; } catch { return false; } }), true);
+t("…and its channel picker's script compiles", [...uaShut.matchAll(/<script[^>]*>([\s\S]*?)<\/script[^>]*>/gi)].every((m) => { try { new Function(m[1]!); return true; } catch { return false; } }), true);
 const uaBack = renderStoryLab(shellFix, { ...labBase, unassigned: { videos: uaVideos.slice(1), count: 1, all: 1, channels: ["Specular FNAF", "Specular Studios"], channel: null, page: 1, pages: 1, total: 10, open: true, linked: "What If Gojo Was In FNAF?", error: "" } });
 t("after linking it comes back open, saying so", [uaBack.includes('id="unassigned" open'), uaBack.includes("Script linked to <b>What If Gojo Was In FNAF?</b>. It's that video's script now")], [true, true]);
 t("…and with nothing unassigned it says so", renderStoryLab(shellFix, { ...labBase, unassigned: { videos: [], count: 0, all: 0, channels: ["Specular FNAF", "Specular Studios"], channel: null, page: 1, pages: 1, total: 3, open: true, linked: "", error: "" } }).includes("Every Stories upload has its script"), true);
@@ -2177,7 +2177,7 @@ const vbox = voiceBox("expense", "/finance/expenses", [{
   ],
 }]);
 t("the voice box: mic, logged-but-check (amber), needs (red) with Fill in", [vbox.includes('data-mic'), vbox.includes('class="fvent unsure"'), vbox.includes("Check: category, channels"), vbox.includes('class="fvent missing"'), vbox.includes("/finance/expenses/new?voice=9:1"), vbox.includes("/finance/voice/9/0/ok")], [true, true, true, true, true, true]);
-t("…its scripts compile", [...vbox.matchAll(/<script[^>]*>([\s\S]*?)<\/script\s*>/gi)].every((m) => { try { new Function(m[1]!); return true; } catch { return false; } }), true);
+t("…its scripts compile", [...vbox.matchAll(/<script[^>]*>([\s\S]*?)<\/script[^>]*>/gi)].every((m) => { try { new Function(m[1]!); return true; } catch { return false; } }), true);
 t("a row that guessed is marked, one that didn't isn't", [checkMark(["category", "next_bill"]).includes("check category, next bill"), checkMark([])], [true, ""]);
 t("channel pills: several ticked", [(channelChips("channels", ["Specular Anime", "Specular FNAF"]).match(/checked/g) ?? []).length, channelChips("channels", ["Specular Anime", "Specular FNAF"]).includes(">Anime, FNAF<")], [2, true]);
 
@@ -2251,7 +2251,7 @@ t("a timer running past midnight counts toward both days", lg.map((x) => [x.day,
 t("…each stretch sits at its time of day, by kind", [lg[0]!.pieces[0]!.from, lg[1]!.pieces.map((p) => [p.from, p.type]), lg[1]!.byType], [1410, [[0, "vo"], [840, "revision"]], { vo: 45, revision: 20 }]);
 const tlPage = renderMyDay(shellFix, { now: wNow, today: wToday, required: [], ahead: [], done: [], loads, trackedToday: 0, running: null, focus: null, budget: null, asked: false, voLeft: { n: 0, minutes: 0 },
   log: { range: "week", days: logByDay([{ start: new Date("2026-09-27T14:00:00Z"), end: new Date("2026-09-27T15:10:00Z"), type: "vo", title: "Morning VO" }], logDays("week", "2026-09-27")), daysOff: [] } });
-t("My Day: the week's timeline, a block where the work happened, tabs for longer ranges", [tlPage.includes('id="logged"'), (tlPage.match(/class="tlb"/g) ?? []).length, tlPage.includes("Morning VO · 10:00 AM–11:10 AM · 1h 10m"), tlPage.includes('href="/my-day?log=year#logged"'), [...tlPage.matchAll(/<script[^>]*>([\s\S]*?)<\/script\s*>/gi)].every((m) => { try { new Function(m[1]!); return true; } catch { return false; } })], [true, 1, true, true, true]);
+t("My Day: the week's timeline, a block where the work happened, tabs for longer ranges", [tlPage.includes('id="logged"'), (tlPage.match(/class="tlb"/g) ?? []).length, tlPage.includes("Morning VO · 10:00 AM–11:10 AM · 1h 10m"), tlPage.includes('href="/my-day?log=year#logged"'), [...tlPage.matchAll(/<script[^>]*>([\s\S]*?)<\/script[^>]*>/gi)].every((m) => { try { new Function(m[1]!); return true; } catch { return false; } })], [true, 1, true, true, true]);
 
 section("Production plan: which upload needs a video first, and why");
 {
@@ -2538,7 +2538,7 @@ const feedPage = renderIdeaFeed(shellFix, {
   pulse: { scanned: 9, strong: 1, high: 1, waiting: 2, errors: 0, filtered: 2 },
   status: { tumblr: true, ai: true, lastRead: new Date(), feeds: 18, failing: 0, aiCapped: false, paused: "" },
 });
-t("the feed: tabs, the card, and scripts that parse", [feedPage.includes("High priority"), feedPage.includes('id="s-41"'), [...feedPage.matchAll(/<script[^>]*>([\s\S]*?)<\/script\s*>/gi)].every((m) => { try { new Function(m[1]!); return true; } catch { return false; } })], [true, true, true]);
+t("the feed: tabs, the card, and scripts that parse", [feedPage.includes("High priority"), feedPage.includes('id="s-41"'), [...feedPage.matchAll(/<script[^>]*>([\s\S]*?)<\/script[^>]*>/gi)].every((m) => { try { new Function(m[1]!); return true; } catch { return false; } })], [true, true, true]);
 
 section("Channels — added and renamed in Settings");
 const animeCh = CHANNELS.find((c) => c.id === "anime")!;
@@ -2574,7 +2574,7 @@ const setPage2 = renderSettings({ ...shellFix, active: "settings" }, {
 t("Settings: every name can be changed, an added one taken off, a channel added to any category", [
   setPage2.includes('name="n_anime" value="Specular Anime Stories"'), setPage2.includes("was Specular Anime"), setPage2.includes('formaction="/settings/channels/remove" name="remove" value="u_pets"'),
   setPage2.includes('action="/settings/channels/add"'), setPage2.includes('<option value="bits">Bits</option>'), setPage2.includes("There&#39;s already") || setPage2.includes("There's already a channel called Specular Comics."),
-  [...setPage2.matchAll(/<script[^>]*>([\s\S]*?)<\/script\s*>/gi)].every((m) => { try { new Function(m[1]!); return true; } catch { return false; } }),
+  [...setPage2.matchAll(/<script[^>]*>([\s\S]*?)<\/script[^>]*>/gi)].every((m) => { try { new Function(m[1]!); return true; } catch { return false; } }),
 ], [true, true, true, true, true, true, true]);
 
 section("Story Lab — each channel's focus");
@@ -2673,7 +2673,7 @@ const claudeLabPage = renderStoryLab(shellFix, {
 t("the page: each channel's focus (changeable), Claude's idea with its beats and the videos it builds on", [
   claudeLabPage.includes("📌 Anime &amp; manga characters · its name"), claudeLabPage.includes('action="/story-lab/focus"'), claudeLabPage.includes('<option value="franchise:jujutsu kaisen">Jujutsu Kaisen</option>'),
   claudeLabPage.includes("✨ Claude's idea"), claudeLabPage.includes("<li>Mahito</li>"), claudeLabPage.includes("builds on “Every Batman Villain, Ranked”"), claudeLabPage.includes("✨ 3 of Claude&#39;s ideas waiting") || claudeLabPage.includes("✨ 3 of Claude's ideas waiting"),
-  claudeLabPage.includes("4 of 30 calls today"), [...claudeLabPage.matchAll(/<script[^>]*>([\s\S]*?)<\/script\s*>/gi)].every((m) => { try { new Function(m[1]!); return true; } catch { return false; } }),
+  claudeLabPage.includes("4 of 30 calls today"), [...claudeLabPage.matchAll(/<script[^>]*>([\s\S]*?)<\/script[^>]*>/gi)].every((m) => { try { new Function(m[1]!); return true; } catch { return false; } }),
 ], [true, true, true, true, true, true, true, true, true]);
 
 section("Coverage: each video once");
