@@ -46,6 +46,9 @@ src/
                       forbidden private fields), bridge.ts (connections, HMAC signing, inbound checks, exports)
   db/quality.ts       system health and data-quality checks (fixed SQL, read-only); routes/pages system.ts at /integrations/system
   ops/inventory.ts    the preservation inventory: row counts and fingerprints compared before/after a restore or release
+  voice/              Voice Intelligence: analysis.ts (departments, kinds, certainty, the prompt, pure matching/risk/duplicate rules),
+                      context.ts (the directory Claude may see, scoped to the speaker), run.ts (the Claude call, caps, auto-filing),
+                      apply.ts (what approving each kind does, with permission checks and undo); db/voice.ts; routes/pages voice.ts
   ops/backup.ts       the backup core shared by the board and npm run ops: snapshot dump, AES-256-GCM, verify, restore (new database only), rehearse, prune
   ops/protection.ts   data protection (DATA_PROTECTION.md): tiers and retention (pure), the catalog, nightly backup, off-site copy,
                       restore test, pre-deploy backup, the guarded migration (AUTO_RELEASE), recovery copies, status and alerts;
@@ -117,7 +120,7 @@ scripts/
   test-db-sprint.ts   Sprint 01's database scenarios (release safety, reconciliation, identity, keys, jobs, permissions,
                       voiding, the bridge, people/Shorts/policies), run by test-db.ts; then test-db-s02.ts and test-db-s03.ts
                       (Sprint 03: write freeze, route policies, scope, identity, history integrity, passkeys, reconciliation;
-                      test-db-dp.ts: data protection against a local signature-checking S3 stand-in)
+                      test-db-dp.ts: data protection against a local signature-checking S3 stand-in; test-db-voice.ts: Voice)
   isolation.ts        imported by the tests: no sockets or fetch outside localhost, and the database must be local and *_test
   ops.ts              backup / verify / rehearse / gate / release / freeze / restore / inventory / check / prune / status / since / protect (npm run ops)
   rehearse-production.ts  the production rehearsal (npm run rehearse:production, under railway run): a read-only copy of

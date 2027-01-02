@@ -19,6 +19,16 @@ export interface Release {
 
 export const RELEASES: Release[] = [
   {
+    id: "2027-01-15-voice-intelligence",
+    title: "Voice: talk through your day and Specular organises it",
+    changes: [
+      { text: "The microphone button is on every page (or press M). Talk, pause, finish — your browser transcribes as you speak, and you can edit or type instead.", href: "/voice/record" },
+      { text: "Each recording is sorted into departments and turned into proposals: tasks, notes on the video it's about, decisions, follow-ups and drafts. Each says whether you said it as an instruction, a decision, an idea or an observation.", href: "/voice" },
+      { text: "Nothing happens until you approve it. Assignments, deadlines, schedules, money, people matters and policies become a task or a draft for you to decide on — never a change by themselves.", href: "/voice" },
+      { text: "Meeting recaps list decisions, action items and open questions; the daily recap pulls your day together with what needs attention and what's due.", href: "/voice/recap" },
+    ],
+  },
+  {
     id: "2027-01-14-data-protection",
     title: "Data protection: automatic, checked backups and a restore test every week",
     changes: [
