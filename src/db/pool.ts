@@ -1,4 +1,5 @@
 import pg from "pg";
+import { currentContext } from "../context.js";
 import { config } from "../config.js";
 import { onShutdown } from "../process.js";
 
@@ -57,6 +58,9 @@ export async function inTransaction<T>(work: (db: pg.PoolClient) => Promise<T>):
   const client = await pool.connect();
   try {
     await client.query("BEGIN");
+    // Inside a job: a worker that lost its lease writes nothing (S03-F13).
+    const fence = currentContext().fence;
+    if (fence) await fence(client);
     const result = await work(client);
     await client.query("COMMIT");
     return result;

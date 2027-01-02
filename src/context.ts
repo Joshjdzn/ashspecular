@@ -22,6 +22,12 @@ export interface ActingContext {
   source: string;
   /** The signed-in person's permissions (auth/permissions.ts Principal), for pages that adapt to them. */
   principal?: unknown;
+  /**
+   * Inside a background job: throws unless this run still holds the job's lease (S03-F13).
+   * db/pool.ts inTransaction() calls it with the transaction's client right after BEGIN, so every
+   * transactional write a stale worker attempts is refused and rolled back.
+   */
+  fence?: (db: { query: (sql: string, params?: unknown[]) => Promise<unknown> }) => Promise<void>;
 }
 
 const store = new AsyncLocalStorage<ActingContext>();
@@ -39,4 +45,9 @@ export function actingAs<T>(actor: Actor, source: string, work: () => T, correla
 /** For hooks that can't wrap the rest of the request in a callback. */
 export function enterContext(ctx: ActingContext): void {
   store.enterWith(ctx);
+}
+
+/** Run `work` with a job's lease fence in force for every transaction it opens (S03-F13). */
+export function withFence<T>(fence: NonNullable<ActingContext["fence"]>, work: () => T): T {
+  return store.run({ ...currentContext(), fence }, work);
 }

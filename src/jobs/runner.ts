@@ -31,7 +31,7 @@ import type pg from "pg";
 import { hostname } from "node:os";
 import { randomBytes } from "node:crypto";
 import cron from "node-cron";
-import { actingAs } from "../context.js";
+import { actingAs, withFence } from "../context.js";
 import { inTransaction, pool } from "../db/pool.js";
 import { ORG_TZ } from "../parse/derive.js";
 import { isShuttingDown, onShutdown } from "../process.js";
@@ -225,7 +225,8 @@ export async function runJob(name: string, work: JobWork, opts: { trigger?: RunT
     timer.unref();
   });
   const actor = { type: "automation" as const, id: null, label: `job:${name}` };
-  const task = actingAs(actor, `job:${name}`, () => work(ctx), `run-${runId}`);
+  // Every transaction the job opens checks the lease first (S03-F13): transactional fencing, not just at the start.
+  const task = actingAs(actor, `job:${name}`, () => withFence((db) => ctx.assertOwner(db as Pick<pg.PoolClient, "query">), () => work(ctx)), `run-${runId}`);
   const settled = task.then(() => undefined, () => undefined);
   running.set(name, settled);
   try {

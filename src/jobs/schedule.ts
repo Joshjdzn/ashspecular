@@ -71,12 +71,12 @@ function scheduleNudge(): void {
     return;
   }
 
-  scheduleJob("nudge", async ({ assertOwner }) => {
+  scheduleJob("nudge", async ({ assertOwner, sendOnce }) => {
     const { client } = await import("../bot/client.js");
     const channel = await client.channels.fetch(config.digestChannelId);
     if (!channel?.isSendable()) return "the digest channel isn't available";
     await assertOwner(); // a stale worker sends nothing; each record is flagged once (its own marker)
-    const n = await (await import("./nudge.js")).postNudge(channel);
+    const n = await (await import("./nudge.js")).postNudge(channel, sendOnce);
     return n ? `flagged ${n}` : "nothing new overdue";
   }, { cron: config.nudgeCron });
   console.log(`[nudge] ${config.nudgeCron} ${ORG_TZ}`);

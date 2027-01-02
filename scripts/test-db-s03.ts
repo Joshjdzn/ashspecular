@@ -22,6 +22,7 @@ export async function s03DbTests(ctx: Ctx): Promise<void> {
   await scenarios(ctx);
   await bridgeIntegrity(ctx);
   await aiControls(ctx);
+  await jobFencing(ctx);
 }
 
 /** S03-F02: the release write freeze — changes refused plainly, sign-in still works, jobs skip, the bot leaves messages for the catch-up. */
@@ -536,4 +537,42 @@ async function aiControls({ t, pool, app }: Ctx): Promise<void> {
   const page = await app.inject({ method: "GET", url: "/assistant", headers: { cookie } });
   t("settings are clamped to their bounds; unticking the assistant switches it off", [after.globalDailyCap, ai.featureOn(after, "assistant"), page.body.includes("switched off")], [5000, false, true]);
   await pool.query("DELETE FROM app_settings WHERE key LIKE 'ai.%'");
+}
+
+/** S03-F13: a worker that loses its lease mid-run writes nothing (every transaction is fenced) and sends nothing twice. */
+async function jobFencing({ t, pool }: Ctx): Promise<void> {
+  const { runJob, StaleWorkerError } = await import("../src/jobs/runner.js");
+  const { inTransaction } = await import("../src/db/pool.js");
+  await pool.query("UPDATE job_state SET lease_until = NULL, paused = false WHERE name = 'automation-rules'");
+  let wrote = "not tried";
+  const r = await runJob("automation-rules", async () => {
+    // Another worker takes the job over while this one is still running.
+    await pool.query("UPDATE job_state SET lease_token = lease_token + 1000 WHERE name = 'automation-rules'");
+    try {
+      await inTransaction(async (c) => { await c.query("INSERT INTO app_settings (key, value, secret) VALUES ('fence.test', 'stale', false)"); });
+      wrote = "written";
+    } catch (err) {
+      wrote = err instanceof StaleWorkerError ? "refused" : String(err);
+    }
+    return "x";
+  }, { trigger: "manual" });
+  const row = (await pool.query("SELECT 1 FROM app_settings WHERE key = 'fence.test'")).rows.length;
+  t("a stale worker's transaction is refused and rolled back: nothing it tried to write exists", [wrote, row, typeof r.status], ["refused", 0, "string"]);
+  await pool.query("UPDATE job_state SET lease_until = NULL WHERE name = 'automation-rules'");
+  // Outside a job, transactions aren't fenced.
+  await inTransaction(async (c) => { await c.query("INSERT INTO app_settings (key, value, secret) VALUES ('fence.test2', 'ok', false) ON CONFLICT (key) DO NOTHING"); });
+  t("…and outside a job nothing changes", (await pool.query("SELECT 1 FROM app_settings WHERE key = 'fence.test2'")).rows.length, 1);
+  await pool.query("DELETE FROM app_settings WHERE key LIKE 'fence.%'");
+  // The nudge: marked first, sent at most once for the same records, whichever worker runs it.
+  const { postNudge } = await import("../src/jobs/nudge.js");
+  const rec = Number((await pool.query("INSERT INTO records (kind, category, channel, title, status, deadline, parsed_by, confidence, source_message_id, raw_content) VALUES ('assignment', 'stories', 'Specular Anime', 'Fence nudge (synthetic)', 'open', now() - interval '2 days', 'test', 1, 'fence-1', '') RETURNING id")).rows[0].id);
+  let sends = 0;
+  const channel = { send: async () => { sends++; } } as never;
+  const keys = new Set<string>();
+  const once = async (key: string, send: () => Promise<void>) => { if (keys.has(key)) return "already" as const; keys.add(key); await send(); return "sent" as const; };
+  const direct = async (_k: string, send: () => Promise<void>) => { await send(); return "sent" as const; };
+  await pool.query("INSERT INTO nudges (record_id) SELECT id FROM records WHERE id <> $1 ON CONFLICT DO NOTHING", [rec]);
+  const both = await Promise.all([postNudge(channel, direct), postNudge(channel, direct)]);
+  t("two workers finding the same late work at once announce it once", [sends, both.sort(), (await pool.query("SELECT 1 FROM nudges WHERE record_id = $1", [rec])).rows.length], [1, [0, 1], 1]);
+  void once;
 }
