@@ -109,5 +109,44 @@ export async function integrationHealth(now = Date.now()): Promise<IntegrationHe
     state: config.publicUrl ? "configured" : "off", lastOk: null, detail: [config.publicUrl ? "subscribe from the Calendar page; the link's key can be changed with CALENDAR_FEED_KEY" : "PUBLIC_URL not set"], errors: [], quota: null,
     actions: [{ label: "Calendar", href: "/calendar" }],
   });
+
+  // The board itself: database, schema and the running release — measured now, not assumed.
+  const t0 = Date.now();
+  const dbOk = await pool.query("SELECT 1").then(() => true).catch(() => false);
+  const ms = Date.now() - t0;
+  const { migrationStatus, historyProblem } = await import("../db/migrate.js");
+  const schema = dbOk ? await migrationStatus().catch(() => null) : null;
+  const drift = schema ? historyProblem(schema) : "can't read the schema";
+  const { appCommit } = await import("../ops/backup.js");
+  const commit = appCommit();
+  out.push({
+    id: "database", label: "Database and release", direction: "the board's own Postgres",
+    state: !dbOk || drift || schema?.pending.length ? "failed" : "connected", lastOk: dbOk ? new Date(now) : null,
+    detail: [dbOk ? `answered in ${ms} ms` : "not answering", schema ? `${schema.applied.length} migrations applied${schema.pending.length ? `, ${schema.pending.length} pending` : ""}` : "", commit ? `running ${commit.slice(0, 7)}` : "commit not reported"].filter(Boolean),
+    errors: drift ? [drift] : [], quota: null, actions: [{ label: "Data protection", href: "/settings/data" }],
+  });
+
+  // Backups: the data-protection status (what actually ran), never "on" because it's configured.
+  const p = await import("../ops/protection.js");
+  const ps = await p.protectionStatus(new Date(now)).catch(() => null);
+  const alerts = ps ? p.protectionAlerts(ps, new Date(now)) : [];
+  out.push({
+    id: "backups", label: "Backups and restore tests", direction: "writes encrypted copies to the vault database and, once set up, Backblaze B2",
+    state: !ps ? "failed" : !ps.active ? "off" : !ps.lastBackup ? "configured" : alerts.some((a) => a.tone === "danger") ? "failed" : ageState(ps.lastBackup.at, 36 * HOUR, now),
+    lastOk: ps?.lastBackup?.at ?? null,
+    detail: ps ? [ps.lastRestoreTest ? `last restore test ${ps.lastRestoreTest.ok ? "passed" : "FAILED"}` : "no restore test yet", ps.external.configured ? (ps.external.last ? "off-site copy made" : "off-site set up, no copy yet") : "off-site storage not set up", ps.encrypted ? "encrypted" : "not encrypted"] : ["status unavailable"],
+    errors: alerts.filter((a) => a.tone === "danger").map((a) => a.title), quota: null, actions: [{ label: "Data protection", href: "/settings/data" }],
+  });
+
+  // The Ecosystem Bridge: off unless the owner turned it on and a peer is enabled; live exchange is reported only from real messages.
+  const live = process.env.ECOSYSTEM_BRIDGE_LIVE?.trim() === "on";
+  const [conns] = await q<{ active: number }>("SELECT count(*) FILTER (WHERE status = 'active')::int AS active FROM eco_connections");
+  const [msg] = await q<{ at: Date | null }>("SELECT max(received_at) AS at FROM eco_messages WHERE status = 'accepted'");
+  out.push({
+    id: "bridge", label: "Ecosystem Bridge (Ash HQ, Entertainment OS)", direction: "shares only the scopes you grant",
+    state: !live || !conns?.active ? "off" : ageState(msg?.at ?? null, 7 * 24 * HOUR, now), lastOk: msg?.at ?? null,
+    detail: [live ? "live exchange on" : "live exchange off (ECOSYSTEM_BRIDGE_LIVE)", `${conns?.active ?? 0} connection(s) enabled`, msg?.at ? "a peer's message was accepted" : "no message from a peer yet"], errors: [], quota: null,
+    actions: [{ label: "Ecosystem Bridge", href: "/settings/ecosystem" }],
+  });
   return out;
 }

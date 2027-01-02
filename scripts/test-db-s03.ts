@@ -27,6 +27,8 @@ export async function s03DbTests(ctx: Ctx): Promise<void> {
   await dataProtectionTests(ctx);
   const { voiceTests } = await import("./test-db-voice.js");
   await voiceTests(ctx);
+  const { hq4Tests } = await import("./test-db-hq4.js");
+  await hq4Tests(ctx);
 }
 
 /** S03-F02: the release write freeze — changes refused plainly, sign-in still works, jobs skip, the bot leaves messages for the catch-up. */
