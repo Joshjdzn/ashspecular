@@ -18,6 +18,11 @@ export async function voidEntry(entity: Entity, id: number, by: string, reason: 
     const table = TABLE[entity];
     const { rows } = await c.query(`SELECT to_jsonb(t) - 'data' AS row FROM ${table} t WHERE id = $1 FOR UPDATE`, [id]);
     if (!rows[0]) return null;
+    // Work on an invoice is settled through the invoice (correction, credit or void), never by deleting the expense under it (§8).
+    if (entity === "expense" && (await c.query("SELECT to_regclass('public.fin_invoice_expenses') AS t")).rows[0]?.t) {
+      const on = await c.query("SELECT invoice_id FROM fin_invoice_expenses WHERE expense_id = $1 LIMIT 1", [id]);
+      if (on.rows[0]) throw Object.assign(new Error(`This expense is on invoice ${on.rows[0].invoice_id}: correct it through the invoice instead.`), { statusCode: 409 });
+    }
     const children: Record<string, unknown> = {};
     if (entity === "expense") children.splits = (await c.query("SELECT channel, weight FROM fin_expense_splits WHERE expense_id = $1", [id])).rows;
     if (entity === "recurring") {

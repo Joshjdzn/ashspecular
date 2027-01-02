@@ -11,6 +11,7 @@
  * The YouTube channel's own title is left alone: it can differ from what the
  * board calls the channel.
  */
+import { currentContext } from "../context.js";
 import { inTransaction, pool } from "./pool.js";
 import {
   CATEGORIES, CATEGORY_IDS, CHANNELS, applyChannelSettings, categoryChoices, checkChannelName, isCatalogChannel, newChannelId, type CategoryId, type ChannelSetting,
@@ -172,6 +173,8 @@ export async function renameChannel(id: string, raw: string): Promise<{ ok: true
       } else {
         await client.query("UPDATE channel_settings SET name = $2, previous = $3, renamed_at = now(), updated_at = now() WHERE id = $1", [id, to, previous]);
       }
+      // Every rename kept against the channel's stable id (§8): old references still resolve, history is never rewritten away.
+      await client.query("INSERT INTO channel_name_history (channel_id, old_name, new_name, renamed_by) VALUES ($1, $2, $3, $4)", [id, from, to, currentContext().actor.label.slice(0, 120)]);
     });
   } catch (err) {
     const msg = err instanceof Error ? err.message : String(err);
@@ -295,4 +298,12 @@ export async function setChannelUnits(id: string, units: number, fromDay: string
       [ch.name, units, fromDay],
     );
   });
+}
+
+/** The channel a name refers to now, whatever name it had then (a rename or rebrand): the current name, or null. */
+export async function currentChannelName(name: string): Promise<string | null> {
+  if (CHANNELS.some((c) => c.name === name)) return name;
+  const { rows } = await pool.query("SELECT channel_id FROM channel_name_history WHERE lower(old_name) = lower($1) ORDER BY renamed_at DESC LIMIT 1", [name]);
+  const id = rows[0]?.channel_id;
+  return id ? CHANNELS.find((c) => c.id === id)?.name ?? null : null;
 }

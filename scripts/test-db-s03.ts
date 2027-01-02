@@ -9,6 +9,7 @@ export async function s03DbTests(ctx: Ctx): Promise<void> {
   await routePolicies(ctx);
   await workforceScope(ctx);
   await identity(ctx);
+  await historyIntegrity(ctx);
 }
 
 /** S03-F02: the release write freeze — changes refused plainly, sign-in still works, jobs skip, the bot leaves messages for the catch-up. */
@@ -161,4 +162,35 @@ async function identity({ t, pool, app }: Ctx): Promise<void> {
   const access = await app.inject({ method: "GET", url: "/settings/security/access", headers: { cookie: boss2 } });
   const events = await app.inject({ method: "GET", url: "/settings/security/events", headers: { cookie: boss2 } });
   t("access review records reviews and lists every account; the security history lists sign-in and access events", [review.statusCode, access.statusCode, access.body.includes("QA Three"), events.statusCode, events.body.includes("account.offboarded")], [302, 200, true, 200, true]);
+}
+
+/** §8: history is never erased by a cascade or a cleanup — renames keep every old name, finished work and invoiced pay can't vanish. */
+async function historyIntegrity({ t, pool, today }: Ctx): Promise<void> {
+  const { renameChannel, currentChannelName } = await import("../src/db/channelsettings.js");
+  const { CHANNELS } = await import("../src/catalog.js");
+  const ch = CHANNELS.find((c) => c.name === "Specular Anime")!;
+  await renameChannel(ch.id, "Specular Anime Stories");
+  const hist = (await pool.query("SELECT old_name, new_name FROM channel_name_history WHERE channel_id = $1 ORDER BY id DESC LIMIT 1", [ch.id])).rows[0];
+  t("a rename is kept against the channel's stable id, and the old name still finds the channel", [hist, await currentChannelName("specular anime"), await currentChannelName("Nobody Channel")], [{ old_name: "Specular Anime", new_name: "Specular Anime Stories" }, "Specular Anime Stories", null]);
+  await renameChannel(ch.id, "Specular Anime");
+
+  const rec = Number((await pool.query("INSERT INTO records (kind, category, channel, title, status, parsed_by, confidence, source_message_id, raw_content) VALUES ('assignment', 'stories', 'Specular Anime', 'History integrity (synthetic)', 'open', 'test', 1, 'hist-1', '') RETURNING id")).rows[0].id);
+  await pool.query("INSERT INTO deliverables (channel, kind, record_id, state) VALUES ('Specular Anime', 'first_cut', $1, 'approved')", [rec]);
+  const del = await pool.query("DELETE FROM records WHERE id = $1", [rec]).then(() => "deleted", (e: { code?: string }) => e.code);
+  t("a video with deliverables can't be deleted out from under them (the database refuses)", del, "23503");
+
+  const { closeBatchesOn } = await import("../src/db/records.js");
+  const day = "2031-03-04";
+  const batch = Number((await pool.query("INSERT INTO records (kind, category, channel, title, status, batch_no, air_date, parsed_by, confidence, source_message_id, raw_content) VALUES ('assignment', 'stories', 'Specular Anime', 'Batch with work (synthetic)', 'open', 1, $1::date, 'test', 1, 'hist-2', '') RETURNING id", [day])).rows[0].id);
+  await pool.query("INSERT INTO deliverables (channel, kind, record_id) VALUES ('Specular Anime', 'first_cut', $1)", [batch]);
+  await closeBatchesOn(day);
+  t("closing a day's empty batches keeps one that has deliverables", Number((await pool.query("SELECT count(*)::int AS n FROM records WHERE id = $1", [batch])).rows[0].n), 1);
+
+  const { voidEntry } = await import("../src/db/finvoid.js");
+  const person = Number((await pool.query("INSERT INTO fin_people (name) VALUES ('Invoice History (synthetic)') RETURNING id")).rows[0].id);
+  const exp = Number((await pool.query("INSERT INTO fin_expenses (date, amount_cents, payee, person_id, type, status) VALUES ($1, 5000, 'Invoice History', $2, 'contractor', 'unpaid') RETURNING id", [today, person])).rows[0].id);
+  const inv = Number((await pool.query("INSERT INTO fin_invoices (person_id, number, period_start, period_end, amount_cents, submitted_via, submitted_by) VALUES ($1, 'H-1', $2, $2, 5000, 'manual', 'test') RETURNING id", [person, today])).rows[0].id);
+  await pool.query("INSERT INTO fin_invoice_expenses (invoice_id, expense_id) VALUES ($1, $2)", [inv, exp]);
+  const refused = await voidEntry("expense", exp, "test").then(() => "voided", (e: Error & { statusCode?: number }) => [e.statusCode, e.message.includes("invoice")]);
+  t("an expense on an invoice can't be voided on its own: it's corrected through the invoice, and stays", [refused, Number((await pool.query("SELECT count(*)::int AS n FROM fin_expenses WHERE id = $1", [exp])).rows[0].n)], [[409, true], 1]);
 }

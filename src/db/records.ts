@@ -499,7 +499,8 @@ export async function batchesToDoOn(day: string): Promise<StoredRecord[]> {
 export async function closeBatchesOn(day: string): Promise<{ closed: number; kept: number }> {
   const { rowCount } = await pool.query(
     `DELETE FROM records r WHERE r.batch_no IS NOT NULL AND r.air_date = $1::date AND r.status = 'open' AND COALESCE(r.batch_done, 0) = 0
-       AND NOT EXISTS (SELECT 1 FROM time_entries e WHERE e.record_id = r.id)`,
+       AND NOT EXISTS (SELECT 1 FROM time_entries e WHERE e.record_id = r.id)
+       AND NOT EXISTS (SELECT 1 FROM deliverables d WHERE d.record_id = r.id)`,
     [day],
   );
   const kept = await pool.query(`UPDATE records SET work_day = NULL WHERE batch_no IS NOT NULL AND air_date = $1::date AND status = 'open' AND work_day IS NOT NULL`, [day]);
