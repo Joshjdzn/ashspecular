@@ -259,9 +259,11 @@ export interface Comparison {
 /**
  * The ops tooling's own journals: the backup writes its run row around the
  * snapshot (started before the inventory, finished after) and a release
- * records itself. Their rows may only grow; earlier rows aren't compared.
+ * records itself; the data-protection catalog and its events gain the new
+ * backup's entry after the snapshot. Their rows may only grow; earlier rows
+ * must stay exactly as they were.
  */
-export const OPS_JOURNALS = new Set(["backup_runs", "release_runs"]);
+export const OPS_JOURNALS = new Set(["backup_runs", "release_runs", "backup_catalog", "protection_events"]);
 
 export interface CompareOptions {
   /**

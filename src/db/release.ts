@@ -129,7 +129,17 @@ export async function ensureSchema(): Promise<void> {
     ? ((await pool.query("SELECT role FROM db_identity LIMIT 1")).rows[0]?.role ?? null)
     : null;
   const decision = startDecision(compareHistory(files, applied), process.env, { marked: marker });
-  if (decision.action === "refuse") throw new SchemaNotReadyError(decision.message);
+  if (decision.action === "refuse") {
+    // AUTO_RELEASE=on: a protected database is migrated by the guarded release (backup, rehearsal on a copy,
+    // exact checks before and after), or not at all — never by a plain start (ops/protection.ts).
+    const { autoReleaseEnabled, guardedRelease } = await import("../ops/protection.js");
+    if (decision.status.pending.length && !historyProblem(decision.status) && autoReleaseEnabled()) {
+      const applied = await guardedRelease();
+      console.log(`[release] guarded migration applied ${applied.length} change(s)`);
+      return;
+    }
+    throw new SchemaNotReadyError(decision.message);
+  }
   if (decision.action === "migrate") await migrate({ by: `start (${appEnv()})` });
   else console.log(`[release] ${decision.message}`);
 }

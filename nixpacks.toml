@@ -1,0 +1,5 @@
+# pg_dump and pg_restore for the board's own backups and restore tests
+# (src/ops/protection.ts). "..." keeps Nixpacks' detected packages (Node).
+# The client must be the server's major version or newer: 17 reads 13–17.
+[phases.setup]
+nixPkgs = ["...", "postgresql_17"]

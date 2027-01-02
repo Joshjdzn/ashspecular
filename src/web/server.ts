@@ -89,6 +89,7 @@ import { registerEcosystem } from "./routes/ecosystem.js";
 import { registerPeople } from "./routes/people.js";
 import { MANIFEST, icon } from "./icons.js";
 import { startNarrationJobs } from "../jobs/narration.js";
+import { startProtectionJobs } from "../jobs/protection.js";
 import { scheduleJob } from "../jobs/runner.js";
 import { dueBillsPreview, postDueBills } from "../db/finance.js";
 import { audit } from "../db/audit.js";
@@ -215,6 +216,8 @@ export async function startWeb(): Promise<void> {
     // Narrators' VOs given out on activated channels.
     startNarrationJobs();
     startDaysOffJobs();
+    // Data protection: the nightly backup and the weekly restore test (ops/protection.ts).
+    startProtectionJobs();
     // Recurring bills that have come due, posted by a job — never by opening a Finance page.
     scheduleJob("finance-bills", async ({ dryRun, assertOwner }) => {
       const today = dateIn(ORG_TZ);
