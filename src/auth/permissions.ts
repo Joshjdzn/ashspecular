@@ -6,11 +6,12 @@
  * `channels` (null = all) limits production access to some channels. The
  * owner has everything and can't be restricted.
  *
- * Every route is mapped to one permission by ROUTE_RULES (first match wins);
- * anything not matched needs "production.view" (GET) or "production.edit"
- * (POST) — so a route added later is closed to contractors until someone
- * decides otherwise (deny by default). Hidden links are never the control:
- * the check runs in the request hook, before the handler.
+ * Every route is mapped to one policy by ROUTE_RULES (first match wins):
+ * a permission, "self" (anyone signed in; the handler checks finer rights),
+ * or "public" (reachable signed out, each with its own check, written
+ * beside it). A route no rule names is DENIED (S03-F05), and a test fails
+ * the build for any registered route without an explicit rule. Hidden links
+ * are never the control: the check runs in the request hook, before the handler.
  */
 
 import { currentContext } from "../context.js";
@@ -25,10 +26,14 @@ export const PERMISSIONS = [
   "settings.manage", "security.manage", "audit.view", "automation.manage", "integrations.manage",
   "ecosystem.manage", "data.recovery", "calendar.feed",
   "assignments.own",
+  // Sprint 03: authority split out of production.edit / finance.edit / people.manage (S03-F05).
+  "production.assign", "review.approve", "invoices.verify", "finance.reconcile", "policies.manage", "cases.view",
 ] as const;
 export type Permission = (typeof PERMISSIONS)[number];
 
 const PRODUCTION: Permission[] = ["production.view", "production.edit", "production.schedule", "publications.review", "narration.manage", "uploads.view", "storylab.use", "ideas.use", "competitors.view", "tasks.use", "revisions.use", "scripts.use"];
+/** A general production manager: day-to-day production, not deadlines, approvals, publication sign-off or policies. */
+const PRODUCTION_DAILY: Permission[] = ["production.view", "production.edit", "production.assign", "narration.manage", "uploads.view", "storylab.use", "ideas.use", "competitors.view", "tasks.use", "revisions.use", "scripts.use"];
 const CONTRACTOR: Permission[] = ["assignments.own"];
 
 export interface RolePreset {
@@ -41,10 +46,10 @@ export interface RolePreset {
 
 export const ROLES: RolePreset[] = [
   { id: "owner", label: "Owner", permissions: [...PERMISSIONS] },
-  { id: "administrator", label: "Administrator", permissions: PERMISSIONS.filter((p) => !["ecosystem.manage", "data.recovery", "security.manage", "finance.edit"].includes(p)) },
-  { id: "department_manager", label: "Department manager", permissions: [...PRODUCTION, "people.view", "analytics.view", "audit.view"] },
-  { id: "production_manager", label: "Production manager", permissions: [...PRODUCTION, "people.view"] },
-  { id: "finance_manager", label: "Finance manager", permissions: ["finance.view", "finance.edit", "production.view", "uploads.view", "analytics.view", "people.view"] },
+  { id: "administrator", label: "Administrator", permissions: PERMISSIONS.filter((p) => !["ecosystem.manage", "data.recovery", "security.manage", "finance.edit", "finance.reconcile", "invoices.verify"].includes(p)) },
+  { id: "department_manager", label: "Department manager", permissions: [...PRODUCTION, "production.assign", "review.approve", "people.view", "analytics.view", "audit.view"] },
+  { id: "production_manager", label: "Production manager", permissions: [...PRODUCTION_DAILY, "people.view"] },
+  { id: "finance_manager", label: "Finance manager", permissions: ["finance.view", "finance.edit", "invoices.verify", "finance.reconcile", "production.view", "uploads.view", "analytics.view", "people.view"] },
   { id: "editor", label: "Editor", permissions: CONTRACTOR, contractor: true },
   { id: "writer", label: "Writer", permissions: CONTRACTOR, contractor: true },
   { id: "narrator", label: "Narrator", permissions: CONTRACTOR, contractor: true },
@@ -87,10 +92,11 @@ export const can = (p: Principal | null | undefined, perm: Permission) => Boolea
 export const canSeeChannel = (p: Principal, channel: string | null) => p.channels === null || (channel !== null && p.channels.includes(channel));
 
 type Method = "GET" | "POST";
+export type Policy = Permission | "self" | "public";
 interface Rule {
   test: RegExp;
-  get?: Permission;
-  post?: Permission;
+  get?: Policy;
+  post?: Policy;
 }
 
 /**
@@ -98,15 +104,51 @@ interface Rule {
  * string. Keep the owner-only areas first.
  */
 export const ROUTE_RULES: Rule[] = [
+  // ── public: reachable signed out, each with its own check ────────────────
+  // Health and the Home Screen manifest/icons: no data.
+  { test: /^\/(healthz|readyz|manifest\.webmanifest|icon-(192|512)\.png|apple-touch-icon\.png)$/, get: "public" },
+  // Signing in, and its second step (only usable with the signed challenge cookie).
+  { test: /^\/login(\/mfa)?$/, get: "public", post: "public" },
+  // Invitation and reset links: the token in the path is the check (hashed, single-use, expiring).
+  { test: /^\/(invite|reset)\/[^/]+$/, get: "public", post: "public" },
+  // The calendar feed: its own key in the link is the check (rotatable).
+  { test: /^\/calendar\.ics$/, get: "public" },
+  // The Ecosystem Bridge inbound endpoint: HMAC-signed, replay-protected, rate-limited, off unless enabled.
+  { test: /^\/bridge\/v1\/[^/]+\/inbound$/, post: "public" },
+
+  // ── owner areas ──────────────────────────────────────────────────────────
   { test: /^\/settings\/(security|accounts|sessions|invites|password|sign-out-everywhere)(\/|$)/, get: "security.manage", post: "security.manage" },
   { test: /^\/settings\/ecosystem(\/|$)/, get: "ecosystem.manage", post: "ecosystem.manage" },
   { test: /^\/settings\/data(\/|$)/, get: "data.recovery", post: "data.recovery" },
+  // Secrets: API keys and spending limits are integration management, not general settings.
+  { test: /^\/settings\/(keys|limits)$/, get: "integrations.manage", post: "integrations.manage" },
+  { test: /^\/settings\/policies(\/|$)/, get: "production.view", post: "policies.manage" },
   { test: /^\/settings(\/|$)/, get: "settings.manage", post: "settings.manage" },
   { test: /^\/audit(\/|$)/, get: "audit.view", post: "audit.view" },
   { test: /^\/automation(\/|$)/, get: "automation.manage", post: "automation.manage" },
   { test: /^\/integrations(\/|$)/, get: "integrations.manage", post: "integrations.manage" },
+
+  // ── finance ──────────────────────────────────────────────────────────────
+  { test: /^\/finance\/invoices\/\d+\/decide$/, post: "invoices.verify" },
+  { test: /^\/finance\/invoices\/(\d+\/paid|window)$/, post: "finance.reconcile" },
   { test: /^\/finance(\/|$)/, get: "finance.view", post: "finance.edit" },
+
+  // ── production ───────────────────────────────────────────────────────────
+  // Assigning work: scripts to upload slots, videos to editors, deliverables to people.
+  { test: /^\/(assign|assign-video\/\d+)$/, get: "production.assign", post: "production.assign" },
+  { test: /^\/production\/(deliverables\/\d+\/assign|video\/\d+\/deliverable)$/, post: "production.assign" },
+  // Reviews and approvals (the handler also checks the state machine and scope).
+  { test: /^\/production\/(deliverables\/\d+\/review|video\/\d+\/review)$/, post: "review.approve" },
+  // Deadlines and schedule: moving work, upload days, capacity, the owner's days off.
+  { test: /^\/(calendar\/reset|calendar\/even|channel\/[^/]+\/reset)/, get: "production.schedule", post: "production.schedule" },
+  { test: /^\/(r\/\d+\/(move|air)|moves\/undo|missed\/\d+\/undo|days-off(\/[^/]+)?|production\/(schedule\/capacity|margin)|production\/deliverables\/extensions\/\d+\/decide)$/, post: "production.schedule" },
   { test: /^\/executive(\/|$)/, get: "production.view", post: "production.edit" },
+  { test: /^\/production(\/|$)/, get: "production.view", post: "production.edit" },
+  { test: /^\/(titlecheck|queue|late|removed|paused|forgotten|search|whats-new|notifications\.json|calendar(\/[^/]+)?|day\/[^/]+|week(\/[^/]+)?|4day(\/[^/]+)?|channel\/[^/]+|category\/[^/]+|r\/\d+)$/, get: "production.view" },
+  { test: /^\/$/, get: "production.view" },
+  { test: /^\/(r\/\d+\/[a-z]+|channels\/[a-z]+|gaps\/dismiss)$/, post: "production.edit" },
+  // Ash's own workday: My Day, the VO Queue and recording, the timer, recurring batches.
+  { test: /^\/(my-day|vo|timer|recurring)(\/|$)/, get: "production.view", post: "production.edit" },
   { test: /^\/network(\/|$)/, get: "analytics.view", post: "settings.manage" },
   { test: /^\/people(\/|$)/, get: "people.view", post: "people.manage" },
   { test: /^\/publications(\/|$)/, get: "publications.review", post: "publications.review" },
@@ -118,9 +160,8 @@ export const ROUTE_RULES: Rule[] = [
   { test: /^\/tasks(\/|$)/, get: "tasks.use", post: "tasks.use" },
   { test: /^\/(revisions|reviews)(\/|$)/, get: "revisions.use", post: "revisions.use" },
   { test: /^\/scripts(\/|$)/, get: "scripts.use", post: "scripts.use" },
-  { test: /^\/(calendar\/reset|calendar\/even|channel\/[^/]+\/reset)/, get: "production.schedule", post: "production.schedule" },
   // Team: everyone signed in can read published policies; each tab and action checks its own permission (routes/team.ts).
-  { test: /^\/team(\/|$)/, get: "self" as Permission, post: "self" as Permission },
+  { test: /^\/team(\/|$)/, get: "self", post: "self" },
   // The assistant reads only what the asker can already see (ai/assistant.ts); asking spends a call, so it's a POST.
   { test: /^\/assistant$/, get: "production.view", post: "production.view" },
   // The inbox: marking your own items done or snoozed changes only your view.
@@ -128,19 +169,20 @@ export const ROUTE_RULES: Rule[] = [
   // A contractor's own workspace.
   { test: /^\/me(\/|$)/, get: "assignments.own", post: "assignments.own" },
   // Signing out and the personal account page: anyone signed in.
-  { test: /^\/(logout|account)(\/|$)/, get: "self" as Permission, post: "self" as Permission },
+  { test: /^\/(logout|account)(\/|$)/, get: "self", post: "self" },
 ];
 
-/** The permission a request needs ("self": anyone signed in). */
-export function permissionFor(method: string, path: string): Permission | "self" {
+/** The policy a request needs; "deny" when no rule names the route (S03-F05). */
+export function permissionFor(method: string, path: string): Policy | "deny" {
   const m: Method = method === "GET" || method === "HEAD" ? "GET" : "POST";
-  for (const r of ROUTE_RULES) if (r.test.test(path)) return (m === "GET" ? r.get : r.post) ?? "production.edit";
-  return m === "GET" ? "production.view" : "production.edit";
+  for (const r of ROUTE_RULES) if (r.test.test(path)) return (m === "GET" ? r.get : r.post) ?? "deny";
+  return "deny";
 }
 
 export function allowed(p: Principal, method: string, path: string): boolean {
   const need = permissionFor(method, path);
-  return need === "self" || p.permissions.has(need);
+  if (need === "deny") return false;
+  return need === "self" || need === "public" || p.permissions.has(need);
 }
 
 /** Where a person lands after signing in: their first permitted place. */

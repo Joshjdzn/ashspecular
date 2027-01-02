@@ -346,7 +346,9 @@ export async function buildApp(opts: { everyRoute?: boolean; onRoute?: (method: 
     }
     request.principal = who.principal;
     request.sessionId = who.sessionId;
-    if (!allowed(who.principal, request.method, path)) {
+    // No route matched: nothing to protect, so the not-found page answers (an unknown address is a 404, not a 403).
+    const matched = Boolean(request.routeOptions?.url);
+    if (matched && !allowed(who.principal, request.method, path)) {
       console.warn(`[auth] refused ${request.method} ${path} for account ${who.principal.accountId ?? "owner"} (${who.principal.role})`);
       if (wantsJson(request)) return reply.code(403).send({ ok: false, error: "You don't have access to this." });
       return reply.code(403).type("text/html").send(renderError(403, "You don't have access to this page. Ask the owner if you need it.", homeFor(who.principal)));

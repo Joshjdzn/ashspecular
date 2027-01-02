@@ -6,6 +6,7 @@ import type { Ctx } from "./test-db-sprint.js";
 
 export async function s03DbTests(ctx: Ctx): Promise<void> {
   await writeFreeze(ctx);
+  await routePolicies(ctx);
 }
 
 /** S03-F02: the release write freeze — changes refused plainly, sign-in still works, jobs skip, the bot leaves messages for the catch-up. */
@@ -36,4 +37,14 @@ async function writeFreeze({ t, pool, app }: Ctx): Promise<void> {
   await markSeen("1100000000000000009", "c1", "record");
   await markSeen("1100000000000000009", "c1", "record");
   t("a handled message is recorded once and recognised after", [await alreadySeen("1100000000000000009"), await alreadySeen("1100000000000000010"), Number((await pool.query("SELECT count(*)::int AS n FROM intake_seen WHERE message_id = '1100000000000000009'")).rows[0].n)], [true, false, 1]);
+}
+
+/** S03-F05 / scenario 43: every registered route has an explicit policy; nothing falls through to a default. */
+async function routePolicies({ t, routes }: Ctx): Promise<void> {
+  const { ROUTE_RULES, permissionFor } = await import("../src/auth/permissions.js");
+  const concrete = (u: string) => u.replace(/:(\w+)\?/g, "x").replace(/:(\w+)/g, (_, n: string) => (/id$/i.test(n) ? "1" : "x"));
+  const missing = routes.filter(([m]) => m === "GET" || m === "POST").filter(([m, u]) => permissionFor(m, concrete(u)) === "deny").map(([m, u]) => `${m} ${u}`);
+  t("every registered GET/POST route has an explicit authorization policy (a new route without one fails this test)", missing, []);
+  t("an unknown route is denied, not given a default permission", [permissionFor("GET", "/no-such-route"), permissionFor("POST", "/production-ish")], ["deny", "deny"]);
+  t("the policy table has no rule without a GET or POST policy", ROUTE_RULES.every((r) => r.get !== undefined || r.post !== undefined), true);
 }

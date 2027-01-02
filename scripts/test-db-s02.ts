@@ -60,7 +60,8 @@ async function authorizationMatrix({ t, pool, app, routes, fill, today, shiftDat
   const paths = [...new Set(routes.filter(([m, u]) => m === "GET" && !PUBLIC_GET.includes(u)).map(([, u]) => u))].sort();
   const policy = (p: (typeof cast)[number]["principal"], path: string) => {
     const need = permissionFor("GET", path);
-    if (need !== "self" && !p.permissions.has(need)) return false;
+    if (need === "deny") return false;
+    if (need !== "self" && need !== "public" && !p.permissions.has(need)) return false;
     if (p.channels !== null) {
       const route = scopedRoute("GET", path);
       if (!route) return false;

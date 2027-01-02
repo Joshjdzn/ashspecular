@@ -77,6 +77,8 @@ export function registerDeliverables(app: FastifyInstance): void {
     if (!d) return notFound(reply);
     const to = formText(request.body?.to) as DeliverableState;
     if (!(DELIVERABLE_STATES as readonly string[]).includes(to)) return reply.redirect(back(null, "That isn't a column on the board."));
+    // Approving from the board is an approval: it needs the approver's permission (S03-F05); the review form checks the rest.
+    if (to === "approved" && !request.principal?.permissions.has("review.approve")) return reply.code(403).type("text/html").send(renderError(403, "Approving needs review permission."));
     const problem = boardMoveProblem(d.state, to, d.versions);
     if (problem) return reply.redirect(`/production/deliverables?msg=${encodeURIComponent(problem)}`);
     await moveDeliverable(d.id, to, null, who(request));

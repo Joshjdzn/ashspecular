@@ -3,7 +3,7 @@
  * - Knowledge: published articles for everyone signed in ("everyone") or
  *   managers; writing needs people.manage.
  * - Goals: production.view to look, people.manage to set.
- * - Delivery metrics: people.view. Cases and hiring: people.manage only.
+ * - Delivery metrics: people.view. Cases: cases.view (S03-F05). Hiring: people.manage.
  * The route rule is "self" so contractors can read policies; each tab and
  * action checks its own permission here.
  */
@@ -20,7 +20,7 @@ import { shell } from "../shell.js";
 const can = (r: FastifyRequest, perm: string) => Boolean(r.principal?.permissions.has(perm as never));
 const unrestricted = (r: FastifyRequest) => r.principal?.channels === null;
 function tabsFor(r: FastifyRequest): TeamTab[] {
-  return ALL_TABS.filter((t) => t === "knowledge" || (t === "goals" && can(r, "production.view") && unrestricted(r)) || (t === "metrics" && can(r, "people.view") && unrestricted(r)) || ((t === "cases" || t === "hiring") && can(r, "people.manage") && unrestricted(r)));
+  return ALL_TABS.filter((t) => t === "knowledge" || (t === "goals" && can(r, "production.view") && unrestricted(r)) || (t === "metrics" && can(r, "people.view") && unrestricted(r)) || (t === "cases" && can(r, "cases.view") && unrestricted(r)) || (t === "hiring" && can(r, "people.manage") && unrestricted(r)));
 }
 const back = (reply: FastifyReply, tab: TeamTab, msg: string) => reply.redirect(`/team?tab=${tab}&msg=${encodeURIComponent(msg)}`);
 const forbid = (reply: FastifyReply) => reply.code(403).type("text/plain").send("You don't have access to this.");
@@ -97,7 +97,7 @@ export function registerTeam(app: FastifyInstance): void {
 
   // Cases (people.manage only)
   app.post<{ Body: Record<string, string | undefined> }>("/team/cases", async (request, reply) => {
-    if (!can(request, "people.manage") || !unrestricted(request)) return forbid(reply);
+    if (!can(request, "cases.view") || !unrestricted(request)) return forbid(reply);
     const b = request.body ?? {};
     const summary = formText(b.summary).slice(0, 4000);
     if (!summary || !(CASE_KINDS as readonly string[]).includes(b.kind ?? "")) return back(reply, "cases", "Say what happened.");
@@ -106,14 +106,14 @@ export function registerTeam(app: FastifyInstance): void {
     return back(reply, "cases", "Case opened.");
   });
   app.post<{ Params: { id: string }; Body: { note?: string } }>("/team/cases/:id/note", async (request, reply) => {
-    if (!can(request, "people.manage") || !unrestricted(request)) return forbid(reply);
+    if (!can(request, "cases.view") || !unrestricted(request)) return forbid(reply);
     const id = formId(request.params.id);
     const note = formText(request.body?.note).slice(0, 4000);
     if (id && note) await addCaseNote(id, note, request.principal?.label ?? "");
     return back(reply, "cases", "Note added.");
   });
   app.post<{ Params: { id: string }; Body: { outcome?: string; status?: string } }>("/team/cases/:id/close", async (request, reply) => {
-    if (!can(request, "people.manage") || !unrestricted(request)) return forbid(reply);
+    if (!can(request, "cases.view") || !unrestricted(request)) return forbid(reply);
     const id = formId(request.params.id);
     const outcome = formText(request.body?.outcome).slice(0, 1000);
     if (!id || !outcome) return back(reply, "cases", "Write the outcome first.");
