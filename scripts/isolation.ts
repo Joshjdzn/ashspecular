@@ -27,6 +27,11 @@ export function databaseProblem(url: string, env: NodeJS.ProcessEnv = process.en
   if (env.APP_ENV && ["production", "staging"].includes(env.APP_ENV.trim().toLowerCase())) return `APP_ENV=${env.APP_ENV} — tests never run in a protected environment.`;
   if (env.RAILWAY_ENVIRONMENT_NAME || env.RAILWAY_ENVIRONMENT || env.RAILWAY_PROJECT_ID) return "this looks like a Railway environment — tests run only on an isolated local database.";
   if (!url) return "DATABASE_URL isn't set.";
+  // libpq variables are read by pg too: a production PGHOST/PGPASSWORD inherited from the shell must not reach a test.
+  for (const k of ["PGHOST", "PGHOSTADDR"]) {
+    const v = env[k]?.trim().toLowerCase();
+    if (v && !["localhost", "127.0.0.1", "::1", "/var/run/postgresql", "/tmp"].includes(v) && !(env.TEST_DB_ALLOWED_HOSTS ?? "").toLowerCase().split(",").includes(v)) return `${k}=${v} is set to a non-local server: unset it before running tests.`;
+  }
   let host = "";
   let name = "";
   try {

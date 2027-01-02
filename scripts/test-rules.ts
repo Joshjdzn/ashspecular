@@ -3843,6 +3843,17 @@ section("Preservation — row by row (S03-F03)");
   t("only a named constraint may be redefined", [compareInventories(cons("t t_ck CHECK (a)"), cons("t t_ck CHECK (b)"), { changes: [{ table: "t", constraints: ["t_ck"], reason: "widened" }] }).problems, compareInventories(cons("t t_ck CHECK (a)"), cons("t t_ck CHECK (b)"), { changes: [{ table: "t", constraints: ["other"], reason: "x" }] }).problems.length], [[], 1]);
 }
 
+section("Target safety — markers over labels (S03-F04)");
+{
+  const { markerRefusal } = await import("../src/db/release.js");
+  const db = (role: string | null) => ({ query: async (sql: string) => ({ rows: sql.includes("to_regclass") ? [{ t: role === null ? null : "db_identity" }] : [{ role }] }) });
+  const env = { DATABASE_URL: "postgres://u@localhost/shop", APP_ENV: "local" };
+  t("a database marked production is refused even when APP_ENV says local; unmarked and rehearsal copies aren't", [Boolean(await markerRefusal("repair", env, db("production"))), Boolean(await markerRefusal("repair", env, db("staging"))), await markerRefusal("repair", env, db(null)), await markerRefusal("repair", env, db("rehearsal"))], [true, true, null, null]);
+  t("…unless CONFIRM_PRODUCTION names it", await markerRefusal("repair", { ...env, CONFIRM_PRODUCTION: "shop" }, db("production")), null);
+  const { databaseProblem } = await import("./isolation.js");
+  t("tests refuse an inherited non-local PGHOST", [Boolean(databaseProblem("postgres://u@localhost/x_test", { PGHOST: "prod.example.com" })), databaseProblem("postgres://u@localhost/x_test", { PGHOST: "localhost" })], [true, null]);
+}
+
 section("Release safety — test isolation, database TLS, proxies, audit redaction");
 {
   const { databaseProblem } = await import("./isolation.js");

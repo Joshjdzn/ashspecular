@@ -442,8 +442,9 @@ export async function gate(metaPath: string, target: string, expectPath: string 
  * check every existing row against the frozen state.
  */
 async function release(manifestPath: string, expectPath: string | undefined): Promise<number> {
-  const { assertSafeTarget } = await import("../src/db/release.js");
+  const { assertSafeTarget, assertUnmarkedOrConfirmed } = await import("../src/db/release.js");
   assertSafeTarget("release");
+  await assertUnmarkedOrConfirmed("release");
   if (!manifestPath) throw new Error("release needs --manifest <file> from `npm run ops -- gate`");
   const { expect, sha: expSha, transforms } = await loadExpected(expectPath);
   const raw = JSON.parse(await readFile(manifestPath, "utf8")) as PreservationManifest & { backupInventoryPath?: string; backupMetaPath?: string };
@@ -646,8 +647,9 @@ async function main(): Promise<number> {
           return 0;
         }
         if (pos !== "on" && pos !== "off") throw new Error("freeze on|off|status");
-        const { assertSafeTarget } = await import("../src/db/release.js");
+        const { assertSafeTarget, assertUnmarkedOrConfirmed } = await import("../src/db/release.js");
         assertSafeTarget(`freeze ${pos}`);
+        await assertUnmarkedOrConfirmed(`freeze ${pos}`);
         await setMaintenance(c, pos === "on", operator(), arg("reason") ?? "release");
         if ((await c.query("SELECT to_regclass('public.audit_events') AS t")).rows[0]?.t) await c.query("INSERT INTO audit_events (actor_type, actor_label, action, entity_type, entity_id, after) VALUES ('system', $1, $2, 'setting', 'maintenance', $3)", [`ops by ${operator()}`, pos === "on" ? "maintenance.on" : "maintenance.off", JSON.stringify({ reason: arg("reason") ?? "release" })]);
         console.log(pos === "on" ? "FROZEN: the board refuses changes, jobs skip, the bot waits. Check that running jobs have finished (npm run ops -- status), then take the backup." : "Lifted: changes, jobs and the bot resume; the bot catches up messages posted meanwhile.");

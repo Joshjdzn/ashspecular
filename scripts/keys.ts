@@ -19,7 +19,7 @@ import { actingAs } from "../src/context.js";
 import { audit } from "../src/db/audit.js";
 import { SEALED_LOCATIONS, dataKeys, formatOf, isCurrent, openValue, sealValue } from "../src/db/crypto.js";
 import { inTransaction, pool } from "../src/db/pool.js";
-import { assertSafeTarget } from "../src/db/release.js";
+import { assertSafeTarget, assertUnmarkedOrConfirmed } from "../src/db/release.js";
 
 export const SEALED = SEALED_LOCATIONS;
 
@@ -95,7 +95,7 @@ async function main(): Promise<number> {
     return s.unreadable.length ? 1 : 0;
   }
   if (cmd === "rotate") {
-    if (apply) assertSafeTarget("keys rotate");
+    if (apply) { assertSafeTarget("keys rotate"); await assertUnmarkedOrConfirmed("keys rotate"); }
     const r = await actingAs({ type: "system", id: null, label: `keys rotate by ${process.env.OPERATOR?.trim() || process.env.USER || "operator"}` }, "keys", () => rotate(apply));
     console.log(`${apply ? "Re-encrypted" : "Would re-encrypt"} ${r.changed} value(s); ${r.skipped} already under the current key.${apply ? " Keep DATA_ENCRYPTION_KEY_PREVIOUS set until every instance runs with the new key." : " Add --apply to do it."}`);
     return 0;

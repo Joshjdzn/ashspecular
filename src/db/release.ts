@@ -134,6 +134,33 @@ export async function ensureSchema(): Promise<void> {
   else console.log(`[release] ${decision.message}`);
 }
 
+/** The database's own marker (db_identity): trusted over environment labels (S03-F04). */
+export async function markedRole(db: { query: (sql: string) => Promise<{ rows: Array<Record<string, unknown>> }> } = pool): Promise<string | null> {
+  const t = (await db.query("SELECT to_regclass('public.db_identity') AS t")).rows[0]?.t;
+  return t ? (((await db.query("SELECT role FROM db_identity LIMIT 1")).rows[0]?.role as string | undefined) ?? null) : null;
+}
+
+/**
+ * A database marked production or staging is changed only with
+ * CONFIRM_PRODUCTION naming it — whatever APP_ENV or the host say, so a
+ * mislabelled environment can't reach it by accident.
+ */
+export async function markerRefusal(purpose: string, env: NodeJS.ProcessEnv = process.env, db?: { query: (sql: string) => Promise<{ rows: Array<Record<string, unknown>> }> }): Promise<string | null> {
+  const role = await markedRole(db ?? pool).catch(() => null);
+  if (role !== "production" && role !== "staging") return null;
+  const name = databaseName(env.DATABASE_URL ?? "");
+  if (env.CONFIRM_PRODUCTION?.trim() === name) return null;
+  return `${purpose}: this database is marked ${role} (db_identity). Set CONFIRM_PRODUCTION=${name} to confirm you mean it.`;
+}
+
+export async function assertUnmarkedOrConfirmed(purpose: string): Promise<void> {
+  const why = await markerRefusal(purpose);
+  if (why) {
+    console.error(`[release] ${why}`);
+    process.exit(2);
+  }
+}
+
 export class SchemaNotReadyError extends Error {
   override name = "SchemaNotReadyError";
 }

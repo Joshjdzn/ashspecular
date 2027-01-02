@@ -20,7 +20,7 @@ import { createPasswordReset, ensureOwner } from "../src/db/accounts.js";
 import { audit } from "../src/db/audit.js";
 import { disableMfa, setLegacyLogin } from "../src/db/mfa.js";
 import { pool } from "../src/db/pool.js";
-import { assertSafeTarget } from "../src/db/release.js";
+import { assertSafeTarget, assertUnmarkedOrConfirmed } from "../src/db/release.js";
 
 async function main(): Promise<number> {
   const [cmd] = process.argv.slice(2);
@@ -41,6 +41,7 @@ async function main(): Promise<number> {
     return cmd ? 1 : 0;
   }
   assertSafeTarget(`owner ${cmd}`);
+  await assertUnmarkedOrConfirmed(`owner ${cmd}`);
   return actingAs(operator, `owner:${cmd}`, async () => {
     const owner = await ensureOwner();
     if (cmd === "reset-link") {

@@ -12,7 +12,7 @@ import "../src/preflight.js";
 import { actingAs } from "../src/context.js";
 import { auditSafely } from "../src/db/audit.js";
 import { pool } from "../src/db/pool.js";
-import { assertSafeTarget } from "../src/db/release.js";
+import { assertSafeTarget, assertUnmarkedOrConfirmed } from "../src/db/release.js";
 import { restoreMoves } from "../src/db/records.js";
 import { repairCatchUpPushes } from "../src/jobs/postcheck.js";
 
@@ -47,7 +47,7 @@ async function main(): Promise<number> {
     console.error(`No repair called "${name}". Try: npm run repair -- list`);
     return 1;
   }
-  if (apply) assertSafeTarget(`repair ${name}`);
+  if (apply) { assertSafeTarget(`repair ${name}`); await assertUnmarkedOrConfirmed(`repair ${name}`); }
   const operator = process.env.OPERATOR?.trim() || process.env.USER || "operator";
   const lines = await actingAs({ type: "system", id: null, label: `repair by ${operator}` }, `repair:${name}`, async () => {
     const out = await repair.run(apply);

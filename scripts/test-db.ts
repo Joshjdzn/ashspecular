@@ -22,6 +22,15 @@ const { COOKIE_NAME, issueToken } = await import("../src/web/auth.js");
 const { saveRecord } = await import("../src/db/records.js");
 const { derive } = await import("../src/parse/derive.js");
 const { dateIn, ORG_TZ, shiftDate } = await import("../src/parse/derive.js");
+// S03-F04: a database marked production or staging is never a test database, whatever its name says.
+{
+  const { markedRole } = await import("../src/db/release.js");
+  const role = await markedRole(pool).catch(() => null);
+  if (role === "production" || role === "staging") {
+    console.error(`[isolation] refusing to run: this database is marked ${role}.`);
+    process.exit(1);
+  }
+}
 
 let pass = 0;
 let fail = 0;
