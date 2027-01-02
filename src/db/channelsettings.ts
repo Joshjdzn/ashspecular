@@ -24,6 +24,7 @@ import {
  */
 export const NAME_COLUMNS: ReadonlyArray<[table: string, column: string, unique: boolean]> = [
   ["records", "channel", false],
+  ["voice_proposals", "channel", false],
   ["uploads", "channel", false],
   ["youtube_channels", "channel", true],
   ["channel_colours", "channel", true],

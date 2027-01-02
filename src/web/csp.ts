@@ -34,6 +34,8 @@ export function policy(nonce: string, frames: string[] = []): string {
     "font-src 'self' https://fonts.gstatic.com data:",
     "img-src 'self' data: https:",
     "connect-src 'self'",
+    // A kept voice recording plays from the board itself.
+    "media-src 'self' blob:",
     `frame-src ${frames.length ? frames.join(" ") : "'none'"}`,
     "frame-ancestors 'self'",
     "base-uri 'none'",

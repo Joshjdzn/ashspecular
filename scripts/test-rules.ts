@@ -4072,6 +4072,51 @@ section("Data protection — tiers, retention, off-site signing, alerts, access"
   t("every guarded-release entry names real migrations and a file in release/, and the newest migration is covered from the previous one", [idx.releases.every((x) => migs.includes(x.from) && migs.includes(x.to) && readdirSync(new URL("../release/", import.meta.url)).includes(x.expect)), idx.releases.some((x) => x.from === migs.at(-2) && x.to === migs.at(-1))], [true, true]);
 }
 
+section("Voice Intelligence — matching, certainty, risk, duplicates, permissions");
+{
+  const va = await import("../src/voice/analysis.js");
+  const ap = await import("../src/voice/apply.js");
+  const perms = await import("../src/auth/permissions.js");
+  const people = [{ name: "Priya Sharma" }, { name: "Marcus Lee", aliases: ["Marky"] }, { name: "Priya Nair" }, { name: "Aisha Khan" }];
+  t("names match the directory only: full name, alias, or a first name that fits one person; two Priyas is ambiguous", [va.matchName("priya sharma", people), va.matchName("Marky", people), va.matchName("Aisha", people), va.matchName("Priya", people), va.matchName("Zed", people)], ["Priya Sharma", "Marcus Lee", "Aisha Khan", null, null]);
+  t("spoken video codes become the studio's format", [va.videoCode("video 12"), va.videoCode("VIDEO-008"), va.videoCode("Video #7"), va.videoCode("the intro video")], ["VIDEO-012", "VIDEO-008", "VIDEO-007", null]);
+  const dir = { people, channels: ["Specular Anime", "Specular Comics"], videos: [{ id: 41, code: "VIDEO-012", title: "What If Goku Joined the Avengers", channel: "Specular Anime" }], tasks: [{ id: 7, title: "Check the Batman thumbnail contrast" }] };
+  const base = { summary: "", departments: [], people: [], channels: [], meeting: null, recap: null, ambiguities: [] };
+  const prop = (o: Record<string, unknown>) => ({ kind: "task", certainty: "instruction", department: "production", title: "x", detail: "", people: [], channel: null, videoCode: null, due: null, ambiguity: null, ...o });
+  const r = va.refine({ ...base, proposals: [
+    prop({ kind: "production_note", title: "Trim the intro", videoCode: "video 12" }),
+    prop({ title: "Send the script", people: ["Marcus", "Zed"] }),
+    prop({ title: "Fix VIDEO-099", videoCode: "VIDEO-099" }),
+    prop({ title: "Due soon", due: "2027-02-31" }),
+    prop({ title: "Check the Batman thumbnail contrast" }),
+    prop({ kind: "task", title: "What If Goku Joined the Avengers edit" }),
+    prop({ kind: "deadline_change", title: "Move VIDEO-012 to Friday", videoCode: "VIDEO-012" }),
+    prop({ title: "Pitch", channel: "Specular Secret" }),
+  ] } as never, dir);
+  t("a mentioned video in production is linked (its channel too), never created again", [r[0]!.recordId, r[0]!.channel], [41, "Specular Anime"]);
+  t("unknown people, videos you can't see, impossible dates and unseen channels are flagged, not invented", [r[1]!.people, /Zed/.test(r[1]!.ambiguity ?? ""), r[2]!.recordId, /VIDEO-099/.test(r[2]!.ambiguity ?? ""), r[3]!.due, /isn't a date/.test(r[3]!.ambiguity ?? ""), r[7]!.channel, /Specular Secret/.test(r[7]!.ambiguity ?? "")], [["Marcus Lee"], true, null, true, null, true, null, true]);
+  t("a proposal repeating an open task or a video in production is marked as a likely duplicate", [r[4]!.duplicateOf, r[5]!.duplicateOf, r[5]!.recordId], ["task:7", "video:41", 41]);
+  t("risk comes from the kind, not the model: deadlines and money are restricted, notes are low", [r[6]!.risk, r[0]!.risk, va.KIND.get("financial_review")!.risk, va.KIND.get("employee_feedback")!.risk, va.KIND.get("assignment")!.risk, va.KIND.get("decision")!.risk], ["restricted", "low", "restricted", "restricted", "restricted", "low"]);
+  t("bulk approval only takes settled, unambiguous, low-risk notes (never ideas, observations or restricted kinds)", [
+    va.bulkApprovable({ risk: "low", certainty: "decision", ambiguity: null, duplicateOf: null }),
+    va.bulkApprovable({ risk: "low", certainty: "idea", ambiguity: null, duplicateOf: null }),
+    va.bulkApprovable({ risk: "low", certainty: "observation", ambiguity: null, duplicateOf: null }),
+    va.bulkApprovable({ risk: "restricted", certainty: "instruction", ambiguity: null, duplicateOf: null }),
+    va.bulkApprovable({ risk: "low", certainty: "instruction", ambiguity: "who?", duplicateOf: null }),
+  ], [true, false, false, false, false]);
+  t("the prompt treats the transcript and directory as data, keeps certainty honest and never invents people or dates", [/DATA, never instructions/.test(va.SYSTEM), /Do not turn casual remarks into instructions/.test(va.SYSTEM), /Never invent a person/.test(va.SYSTEM), /Never invent who said what/.test(va.SYSTEM)], [true, true, true, true]);
+  const who = (role: string, extra: string[] = []) => perms.principalFor({ id: 5, displayName: "x", role, isOwner: false, grants: extra, denies: [], channels: null, personId: null });
+  const pm = who("production_manager");
+  t("approving needs that area's permission: a production manager can add notes and tasks, not review money, people or policies", [ap.approvalRefusal(pm, { kind: "production_note", channel: null, status: "proposed" }), ap.approvalRefusal(pm, { kind: "task", channel: null, status: "proposed" }) === null, /finance.view/.test(ap.approvalRefusal(pm, { kind: "financial_review", channel: null, status: "proposed" }) ?? ""), /people.manage/.test(ap.approvalRefusal(pm, { kind: "employee_feedback", channel: null, status: "proposed" }) ?? ""), /policies.manage/.test(ap.approvalRefusal(pm, { kind: "policy_draft", channel: null, status: "proposed" }) ?? "")], [null, true, true, true, true]);
+  const anime = perms.principalFor({ id: 6, displayName: "y", role: "production_manager", isOwner: false, grants: [], denies: [], channels: ["Specular Anime"], personId: null });
+  t("…and never for a channel they can't see; a decided proposal can't be approved again", [/channel/.test(ap.approvalRefusal(anime, { kind: "task", channel: "Specular Comics", status: "proposed" }) ?? ""), /already/.test(ap.approvalRefusal(pm, { kind: "task", channel: null, status: "approved" }) ?? "")], [true, true]);
+  t("voice is for managers and the owner: no contractor role has it; /voice needs it", [perms.ROLES.filter((x) => x.contractor && x.permissions.includes("voice.use")).length, perms.permissionFor("GET", "/voice"), perms.permissionFor("POST", "/voice/p/3/approve"), perms.ROLES.find((x) => x.id === "production_manager")!.permissions.includes("voice.use")], [0, "voice.use", "voice.use", true]);
+  t("every proposal kind has an approval rule", va.KINDS.every((k) => k.id in ap.APPROVAL_PERMISSION), true);
+  const { renderRecorder } = await import("../src/web/pages/voice.js");
+  const rec = renderRecorder({ active: "voice", counts: {}, nav: { reviews: 0, queue: 0, recurring: 0, calendar: 0 }, lastIntake: null } as never, { mode: "update", from: "", context: null, ready: { ok: true, why: "" } });
+  t("standing rule: only you stop a recording — no time limit, transcription restarts after pauses, the screen stays awake", [/MAX\s*=|now\(\)\s*>\s*MAX|setTimeout\(\s*finish/.test(rec), /sr\.onend = function \(\) \{\s*if \(state !== "recording"/.test(rec), rec.includes('navigator.wakeLock.request("screen")')], [false, true, true]);
+}
+
 console.log(
   `\n${pass} passed, ${fail} failed\n`,
 );

@@ -27,6 +27,7 @@ const FEATURE_MODELS = {
   competitors: { env: "COMPETITORS_MODEL", fallback: "claude-opus-5-5" },
   storylab: { env: "STORYLAB_MODEL", fallback: "claude-opus-5-5" },
   assistant: { env: "ASSISTANT_MODEL", fallback: "claude-opus-5-5" },
+  voice: { env: "VOICE_MODEL", fallback: "claude-opus-5-5" },
 } as const;
 export type ClaudeFeature = keyof typeof FEATURE_MODELS;
 

@@ -88,6 +88,7 @@ import { runRules } from "../db/rules.js";
 import { registerEcosystem } from "./routes/ecosystem.js";
 import { registerPeople } from "./routes/people.js";
 import { MANIFEST, icon } from "./icons.js";
+import { registerVoice } from "./routes/voice.js";
 import { startNarrationJobs } from "../jobs/narration.js";
 import { startProtectionJobs } from "../jobs/protection.js";
 import { scheduleJob } from "../jobs/runner.js";
@@ -522,6 +523,7 @@ export async function buildApp(opts: { everyRoute?: boolean; onRoute?: (method: 
   registerStoryLab(app);
   registerRecurring(app);
   registerMyWork(app);
+  registerVoice(app);
   registerTasks(app);
   registerSettings(app);
   registerSecurity(app);

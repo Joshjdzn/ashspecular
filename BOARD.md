@@ -2788,6 +2788,55 @@ Once something passes its deadline the bot says so in the same channel — once
 per item, never again. Hourly by default (`NUDGE_CRON`), and bits are left out
 because their batches run past 6pm most days by design.
 
+## Voice
+
+The microphone button sits on every page (press **M** on a keyboard). Choose
+**Quick update**, **Meeting recap** or **Daily recap**, then talk. You can
+pause and resume. **Nothing stops a recording but you**: there's no time
+limit, transcription picks up again by itself after silences, and the screen
+stays awake while you record. A live waveform and timer show that it's recording, and the
+page title shows "● Recording". Your browser transcribes as you speak: Chrome
+uses Google's speech service, Safari uses Apple's. Where it can't transcribe,
+type or paste instead, and the audio can still be kept. The transcript is
+editable before and after you save. Keeping the audio is optional; kept audio
+is encrypted on the board.
+
+Recording from a video, channel or person page links the recording to it.
+
+After you save, Claude reads the transcript against what you can see on the
+board: channels, people, videos in production with their VIDEO codes, open
+tasks, procedures and earlier decisions. It produces:
+
+- a summary;
+- the departments involved;
+- who and what it recognised;
+- proposals, each marked as an instruction, a decision, an idea or an
+  observation.
+
+A video already in production is linked to its record, never created again.
+Names that fit nobody, or more than one person, are flagged rather than
+guessed.
+
+**Approving** a proposal:
+- a task, follow-up, research request or quality issue becomes a task;
+- a production note goes onto the video's notes (Undo puts them back);
+- decisions, ideas, strategy and project updates are kept in the voice log and
+  the recap;
+- SOP and policy changes become unpublished drafts;
+- assignments, deadline or schedule changes, money and employee feedback
+  become a "Review:" task for you. Nothing is assigned, moved, paid or sent by
+  itself.
+
+Each approval needs the permission for that area. **Approve low-risk notes**
+approves settled, unambiguous notes in one go. The owner can let those file
+themselves (off by default).
+
+**Recordings are private to whoever made them** (the owner sees all). Voice is
+part of the owner, administrator and manager roles, and no contractor role has
+it. Transcripts are searchable on **Voice**. **Daily recap** (and **This
+week**) gathers what you said, decisions, what's waiting for you, what needs
+attention and what's due in the next three days.
+
 ## Data protection & business continuity
 
 Settings → Data protection (owner, or anyone given backups.manage). The board

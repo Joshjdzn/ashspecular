@@ -85,6 +85,20 @@ you change where things live.
 Git: fetch and merge (never rebase) before pushing; commit in logical steps
 with messages that say what changed and why.
 
+## Voice capture (standing rule, from the owner)
+
+Across the whole board, a voice recording and its live transcription keep
+going until the person presses stop themselves:
+- no time limit and no automatic stop;
+- when the browser pauses speech recognition (silence, a network blip, its
+  own limits), it restarts while the recording is on;
+- the screen is kept awake while recording.
+
+Only a refusal (microphone or speech permission denied) stops transcription,
+and even then the audio keeps recording and the person can type. Never add a
+cut-off, idle timeout or maximum length to capture. If something must be
+capped (for example, stored audio size), save the rest and say so.
+
 ## Release and data protection policy (standing, from the owner)
 
 This is the permanent procedure for every change the owner asks for. It

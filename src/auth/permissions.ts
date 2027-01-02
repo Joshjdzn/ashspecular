@@ -30,6 +30,8 @@ export const PERMISSIONS = [
   "production.assign", "review.approve", "invoices.verify", "finance.reconcile", "policies.manage", "cases.view",
   // Data protection: backups, downloads, restore tests and recovery copies. The owner has it; anyone else only by an explicit grant (in no role preset).
   "backups.manage",
+  // Voice Intelligence: record spoken updates and review what they propose (each approval still needs that area's permission).
+  "voice.use",
 ] as const;
 export type Permission = (typeof PERMISSIONS)[number];
 
@@ -49,8 +51,8 @@ export interface RolePreset {
 export const ROLES: RolePreset[] = [
   { id: "owner", label: "Owner", permissions: [...PERMISSIONS] },
   { id: "administrator", label: "Administrator", permissions: PERMISSIONS.filter((p) => !["ecosystem.manage", "data.recovery", "security.manage", "finance.edit", "finance.reconcile", "invoices.verify", "backups.manage"].includes(p)) },
-  { id: "department_manager", label: "Department manager", permissions: [...PRODUCTION, "production.assign", "review.approve", "people.view", "analytics.view", "audit.view"] },
-  { id: "production_manager", label: "Production manager", permissions: [...PRODUCTION_DAILY, "people.view"] },
+  { id: "department_manager", label: "Department manager", permissions: [...PRODUCTION, "production.assign", "review.approve", "people.view", "analytics.view", "audit.view", "voice.use"] },
+  { id: "production_manager", label: "Production manager", permissions: [...PRODUCTION_DAILY, "people.view", "voice.use"] },
   { id: "finance_manager", label: "Finance manager", permissions: ["finance.view", "finance.edit", "invoices.verify", "finance.reconcile", "production.view", "uploads.view", "analytics.view", "people.view"] },
   { id: "editor", label: "Editor", permissions: CONTRACTOR, contractor: true },
   { id: "writer", label: "Writer", permissions: CONTRACTOR, contractor: true },
@@ -124,6 +126,8 @@ export const ROUTE_RULES: Rule[] = [
   { test: /^\/settings\/(security|accounts|sessions|invites|password|sign-out-everywhere)(\/|$)/, get: "security.manage", post: "security.manage" },
   { test: /^\/settings\/ecosystem(\/|$)/, get: "ecosystem.manage", post: "ecosystem.manage" },
   { test: /^\/settings\/data(\/|$)/, get: "backups.manage", post: "backups.manage" },
+  // Voice Intelligence: each recording is its author's (the owner sees all); handlers check that, and each approval checks its own permission.
+  { test: /^\/voice(\/|$)/, get: "voice.use", post: "voice.use" },
   // Secrets: API keys and spending limits are integration management, not general settings.
   { test: /^\/settings\/(keys|limits|ai)$/, get: "integrations.manage", post: "integrations.manage" },
   { test: /^\/settings\/policies(\/|$)/, get: "production.view", post: "policies.manage" },

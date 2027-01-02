@@ -77,6 +77,10 @@ export interface Shell {
   railHide?: string[];
 }
 
+const VOICE_MIC = `<svg viewBox="0 0 24 24" aria-hidden="true"><rect x="9" y="3" width="6" height="11" rx="3" fill="currentColor"/><path d="M5.5 11a6.5 6.5 0 0 0 13 0M12 17.5V21M8.5 21h7" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></svg>`;
+/** The floating microphone on every page (for voice.use): a link, so it works without script; M opens it. */
+const MIC_BUTTON = `<a class="vfab" id="vfab" href="/voice/record" aria-label="Record a voice update (M)" title="Record a voice update (M)">${VOICE_MIC}</a>${SCRIPT_OPEN}(function(){var a=document.getElementById("vfab");if(!a)return;if(document.getElementById("vrec")){a.hidden=true;return;}a.href="/voice/record?from="+encodeURIComponent(location.pathname+location.search);document.addEventListener("keydown",function(e){var t=e.target&&e.target.tagName;if((e.key==="m"||e.key==="M")&&t!=="INPUT"&&t!=="TEXTAREA"&&t!=="SELECT"&&!e.metaKey&&!e.ctrlKey&&!e.altKey&&!(e.target&&e.target.isContentEditable)){location.href=a.href}})})();</script>`;
+
 export function layout(title: string, shell: Shell | null, body: string): string {
   return `<!doctype html>
 <html lang="en"><head>
@@ -96,7 +100,7 @@ export function layout(title: string, shell: Shell | null, body: string): string
 ${SCRIPT_OPEN}try{if(localStorage.getItem("rail")==="closed")document.documentElement.classList.add("rail-closed")}catch(e){}</script>
 </head><body>${
     shell
-      ? `<div class="shell">${sidebar(shell)}<main>${body}</main></div>`
+      ? `<div class="shell">${sidebar(shell)}<main>${body}</main></div>${currentPrincipal()?.permissions.has("voice.use") ? MIC_BUTTON : ""}`
       : `<main style="max-width:none">${body}</main>`
   }${SCRIPT_OPEN}
   // The sidebar button: remembered per browser. "[" does the same.
@@ -201,6 +205,7 @@ export const NAV: Array<{ id: string; label: string; items: NavItem[] }> = [
     { key: "executive", label: "Executive Overview", href: "/executive", perm: "production.view" },
     { key: "inbox", label: "Inbox", href: "/inbox", perm: "production.view" },
     { key: "assistant", label: "Assistant", href: "/assistant", perm: "production.view" },
+    { key: "voice", label: "Voice", href: "/voice", perm: "voice.use" },
     { key: "myday", label: "My Day", href: "/my-day", perm: "production.view" },
     { key: "dashboard", label: "Dashboard", href: "/", perm: "production.view" },
     { key: "me", label: "My assignments", href: "/me", perm: "assignments.own" },
