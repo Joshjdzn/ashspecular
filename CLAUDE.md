@@ -84,3 +84,73 @@ you change where things live.
 
 Git: fetch and merge (never rebase) before pushing; commit in logical steps
 with messages that say what changed and why.
+
+## Release and data protection policy (standing, from the owner)
+
+This is the permanent procedure for every change the owner asks for. It
+doesn't depend on any conversation: follow it from this file.
+
+**Standing authorization.** When the owner explicitly requests an update,
+deploy it without asking again, provided every mandatory gate below passes.
+Involve the owner only for:
+- a genuine security risk;
+- possible data loss;
+- new spending;
+- an irreversible operation;
+- something that needs their personal sign-in.
+
+**Never** overwrite or restore the live production database without their
+explicit authorization. Recovery always goes into a new database
+(DATA_PROTECTION.md → Recovery).
+
+**How an update ships**
+1. Implement the change on a `claude/` branch, following the rules above.
+2. Run the mandatory gates; all must pass. CI runs them on every push:
+   - `npm audit --omit=dev --audit-level=high`;
+   - `npm run typecheck`;
+   - `npm run test:rules` (0 failed);
+   - `npm run build`;
+   - `npm run test:db` (0 failed).
+   Never skip, weaken or quarantine a test to get green.
+3. A migration-bearing change must:
+   - be additive;
+   - add its step to `release/expected.json` (from production's current last
+     migration to the new last one), listing any approved row
+     transformations, usually none;
+   - pass the rules test that checks the index.
+4. Deploy: merge the reviewed branch into `claude/sharp-goldberg-8n2fxx`
+   (Railway deploys it), with a merge commit and never a force-push. That
+   deploy protects itself, and it can't be bypassed (src/db/release.ts,
+   src/ops/protection.ts):
+   - a production start never applies migrations except through the guarded
+     migration;
+   - the guarded migration drains every other writer, takes a pinned,
+     checked, encrypted backup, restores it into a temporary database,
+     migrates that copy and checks it row by row, checks the live database
+     still equals the backup, migrates, checks again, and lets writers back
+     in;
+   - any failure before the migration leaves production unchanged, the new
+     deploy doesn't start, and Railway keeps the old one;
+   - every new commit takes a checked pre-deploy backup before it serves
+     anything.
+5. Check after the deploy: GitHub's deployment status for the commit (Railway
+   reports it) must be `success`, which means `/readyz` passed (database up,
+   schema matching the code). If it fails, investigate and fix on a branch,
+   then redeploy; never force anything past a failed gate.
+6. Tell the owner the update is live, in a sentence or two: what changed,
+   and whether the backup and the checks passed.
+
+**Automatic data protection, which runs without any session.** The board's
+jobs run it (DATA_PROTECTION.md):
+- nightly encrypted backups (daily, weekly, monthly), each checked and kept
+  in the vault database;
+- weekly encrypted off-site copies to Backblaze B2, once `BACKUP_S3_*` is set;
+- a weekly restore test into a temporary database;
+- retention that never removes a pinned or the only verified copy;
+- alerts in the owner's Inbox.
+
+Railway's native Postgres backups are turned on in Railway by the owner.
+
+Credentials never go in chat or in the repository. Railway and Backblaze
+settings are changed by the owner in those services, or by a session given
+access through its secure credential settings.

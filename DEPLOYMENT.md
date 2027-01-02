@@ -4,6 +4,16 @@ How a release reaches production without losing or changing anything that's
 already there. Read this before pushing anything that adds a migration.
 Rolling back is in [ROLLBACK_RUNBOOK.md](ROLLBACK_RUNBOOK.md).
 
+
+> **Standing policy (CLAUDE.md → "Release and data protection policy").**
+> Requested updates deploy by merging into `claude/sharp-goldberg-8n2fxx`
+> once CI's gates pass. A deploy with pending migrations migrates production
+> itself, through the guarded migration (AUTO_RELEASE, on by default in
+> production). It drains other writers, takes a pinned and checked backup,
+> rehearses on a temporary copy, checks exactly before and after, and stops
+> with nothing changed on any failure. The manual gate and release steps
+> below stay available as the fallback (`AUTO_RELEASE=off`).
+
 ## What Railway does, and doesn't
 
 - Railway deploys the configured branch **as soon as it's pushed**. It does

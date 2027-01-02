@@ -1,5 +1,9 @@
 # Data protection and business continuity
 
+> **Standing policy:** every update the owner requests ships through the
+> gates in CLAUDE.md → "Release and data protection policy", and deploys
+> itself only when they all pass. Nothing here needs a person to remember it.
+
 Specular HQ backs itself up, checks its backups, copies them off Railway,
 proves they restore, and protects every deploy and migration. You don't need
 to take a backup by hand before a routine deploy. This page covers what runs,
@@ -72,9 +76,17 @@ deploy stops, and Railway keeps the previous deploy. If the check after the
 migration finds a problem, the board **stays frozen**, the deploy stops, and
 the owner decides. The pinned backup from step 4 is the way back.
 
-`AUTO_RELEASE` is **off by default.** Production currently runs Phase 00 code,
-which doesn't know the freeze, so the first Sprint 03 release must use the
-manual steps in DEPLOYMENT.md. After that, `AUTO_RELEASE=on` can take over.
+The guarded migration is **on by default in production and staging**
+(`AUTO_RELEASE=off` turns it off there). An older deployment that doesn't
+know the freeze (Phase 00) is handled at the database level. For the
+duration of the migration, new sessions from any other process are read
+only, and existing ones are ended. This process's own connections are named
+uniquely and opt out. Writes are allowed again right after the check, and at
+the next start if a release ever stopped part-way. In a test with a second
+process writing every 200 ms:
+- 24 writes were refused during a window of about 5 seconds;
+- all 287 accepted writes were kept;
+- the migration ended "preserved".
 
 ## Retention
 
@@ -102,16 +114,17 @@ follow their own counts and keep the newest verified copy.
 You need these things. The board can't do them for you, because they're
 settings in Railway or with a storage provider.
 
-1. **`BACKUP_ENCRYPTION_KEY`** in Railway: 32 bytes as 64 hex characters
-   (`openssl rand -hex 32`). **Keep a copy in a password manager outside
-   Railway.** Without it, no backup can be opened, and nothing is copied
-   off-site.
-2. **A volume for the board's service**, mounted at `/data`. Railway sets
-   `RAILWAY_VOLUME_MOUNT_PATH`, and backups go to `<volume>/backups`.
-   Without a volume, local backups sit on temporary disk that every redeploy
-   wipes. The page warns about this, and the off-site copy is then the only
-   lasting one. Railway bills volumes by size; a few GB covers this database
-   many times over.
+1. **Encryption needs nothing.** Without `BACKUP_ENCRYPTION_KEY`, backups are
+   encrypted with a key derived from `DATA_ENCRYPTION_KEY`, or else
+   `SESSION_SECRET`, both already in Railway. **Keep that secret in a
+   password manager outside Railway too**: it opens the backups. Setting
+   `BACKUP_ENCRYPTION_KEY` (`openssl rand -hex 32`) gives backups a key of
+   their own.
+2. **Persistence needs nothing either.** Every checked backup is also kept in
+   `specular_backup_vault`, a separate database on the same Postgres server,
+   in 8 MB parts with checksums. It survives redeploys, and restore tests,
+   recovery copies and off-site uploads use it when the container's disk has
+   been wiped. An optional volume at `/data` adds a file copy.
 3. **Off-site storage** (`BACKUP_S3_*`): any S3-compatible bucket.
    Cloudflare R2 and Backblaze B2 both have free allowances that cover a
    database this size. Create a bucket for Specular HQ only, and a key limited

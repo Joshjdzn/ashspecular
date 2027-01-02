@@ -31,6 +31,8 @@ jobs:
           node-version: 22
           cache: npm
       - run: npm ci
+      # Release gate: no known high or critical vulnerability in what ships.
+      - run: npm audit --omit=dev --audit-level=high
       - run: npm run typecheck
       - run: npm run test:rules
       - run: npm run build
