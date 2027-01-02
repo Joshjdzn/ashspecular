@@ -3202,7 +3202,9 @@ a.kpi:hover { background: #1E1E23; }
 .acct { background: var(--sunk); border-radius: 14px; padding: 10px 14px; margin-bottom: 8px; }
 .acct > summary { cursor: pointer; display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
 .acctform { display: flex; flex-wrap: wrap; gap: 10px; align-items: flex-end; margin: 12px 0; }
-.acctform label { display: flex; flex-direction: column; gap: 4px; font-size: 12px; color: var(--ink3); }
+.acctform label { display: flex; flex-direction: column; gap: 4px; font-size: 12px; color: var(--ink3); max-width: 100%; min-width: 0; }
+/* A long option (a person's name and a note) mustn't widen the page on a phone (Sprint 03). */
+.acctform select { max-width: 100%; }
 .rec-list .rec-item { padding: 12px 0; border-top: 1px solid var(--line); }
 .rec-list .rec-item:first-child { border-top: 0; }
 .rec-list .why { color: var(--ink3); font-size: 13px; margin-top: 4px; }
