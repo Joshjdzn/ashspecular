@@ -20,6 +20,7 @@ export async function s03DbTests(ctx: Ctx): Promise<void> {
   await generation(ctx);
   await settlement(ctx);
   await scenarios(ctx);
+  await bridgeIntegrity(ctx);
 }
 
 /** S03-F02: the release write freeze — changes refused plainly, sign-in still works, jobs skip, the bot leaves messages for the catch-up. */
@@ -462,4 +463,48 @@ async function scenarios({ t, pool, app }: Ctx): Promise<void> {
   const row = (await pool.query("SELECT inputs FROM fin_scenarios WHERE name = 'Five channels'")).rows[0];
   const page = await app.inject({ method: "GET", url: "/finance/plan", headers: { cookie } });
   t("a saved scenario keeps its bounded inputs, changes no records, and is listed on the plan", [r.statusCode, row?.inputs?.newChannels, row?.inputs?.months, Number((await pool.query("SELECT count(*)::int AS n FROM fin_income")).rows[0].n) === before, page.body.includes("Five channels")], [302, 5, 36, true, true]);
+}
+
+/** S03-F15: an accepted message can't be overwritten or reused for another payload; removing a scope applies the retention policy; the rate limit is in the database. */
+async function bridgeIntegrity({ t, pool, app }: Ctx): Promise<void> {
+  const bridge = await import("../src/ecosystem/bridge.js");
+  const { PROTOCOL } = await import("../src/ecosystem/contracts.js");
+  const { randomBytes } = await import("node:crypto");
+  await bridge.listConnections();
+  bridge.resetRateWindows();
+  const before = process.env.ECOSYSTEM_BRIDGE_LIVE;
+  process.env.ECOSYSTEM_BRIDGE_LIVE = "on";
+  try {
+    await bridge.setConnection("ash-hq", { status: "active", scopes: ["in:availability"] }, "test");
+    const { keyId, secret } = await bridge.rotateCredential("ash-hq", "test");
+    const path = "/bridge/v1/ash-hq/inbound";
+    const send = (body: string) => {
+      const ts = String(Math.floor(Date.now() / 1000)), nonce = randomBytes(12).toString("hex");
+      return app.inject({ method: "POST", url: path, headers: { "content-type": "application/json", "x-bridge-key": keyId, "x-bridge-timestamp": ts, "x-bridge-nonce": nonce, "x-bridge-signature": bridge.sign(secret, "POST", path, ts, nonce, body) }, payload: body });
+    };
+    const id = `s03-${randomBytes(5).toString("hex")}`;
+    const env = (payload: unknown, revision = 1) => JSON.stringify({ protocol: PROTOCOL, messageId: id, kind: "availability.window", occurredAt: new Date().toISOString(), sentAt: new Date().toISOString(), revision, payload });
+    const win = { externalId: "f15-1", kind: "time_off", startsOn: "2031-06-01", endsOn: "2031-06-03", confidence: "confirmed" };
+    const ok = await send(env(win));
+    const retry = await send(env(win));
+    const malformed = await send(env({ externalId: "f15-1", kind: "time_off" }));
+    const conflict = await send(env({ ...win, endsOn: "2031-06-30" }, 2));
+    const status = (await pool.query("SELECT status FROM eco_messages WHERE message_id = $1", [id])).rows[0].status;
+    const ends = (await pool.query("SELECT ends_on::text AS e FROM availability_windows WHERE external_id = 'f15-1' AND source = 'ash-hq'")).rows[0]?.e;
+    t("accepted, then: the same message is a harmless duplicate, a malformed one with the same ID or a different payload is refused, and the accepted outcome stays", [ok.statusCode, retry.json().duplicate, malformed.statusCode, conflict.statusCode, status, ends], [200, true, 409, 409, "accepted", "2031-06-03"]);
+    await bridge.setConnection("ash-hq", { scopes: [] }, "test");
+    const archived = (await pool.query("SELECT archived_at IS NOT NULL AS a FROM availability_windows WHERE external_id = 'f15-1' AND source = 'ash-hq'")).rows[0]?.a;
+    t("taking away the availability scope archives what it imported (the default retention)", archived, true);
+    // The rate limit counts in the database: rows received this minute count, whichever process took them.
+    await bridge.setConnection("ash-hq", { scopes: ["in:availability"] }, "test");
+    const connId = Number((await pool.query("SELECT id FROM eco_connections WHERE peer = 'ash-hq'")).rows[0].id);
+    await pool.query("INSERT INTO eco_messages (connection_id, direction, message_id, kind, status) SELECT $1, 'in', 'bulk-' || g, 'availability.window', 'accepted' FROM generate_series(1, $2) g", [connId, bridge.MAX_MESSAGES_PER_MINUTE]);
+    bridge.resetRateWindows();
+    const limited = await send(JSON.stringify({ protocol: PROTOCOL, messageId: `s03-${randomBytes(5).toString("hex")}`, kind: "availability.window", occurredAt: new Date().toISOString(), sentAt: new Date().toISOString(), revision: 9, payload: { ...win, externalId: "f15-2" } }));
+    t("a sender over the limit is refused even when this process has seen none of its messages", limited.statusCode, 429);
+    await pool.query("DELETE FROM eco_messages WHERE message_id LIKE 'bulk-%'");
+  } finally {
+    if (before === undefined) delete process.env.ECOSYSTEM_BRIDGE_LIVE; else process.env.ECOSYSTEM_BRIDGE_LIVE = before;
+    bridge.resetRateWindows();
+  }
 }

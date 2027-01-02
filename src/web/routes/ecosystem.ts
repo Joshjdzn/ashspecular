@@ -6,7 +6,7 @@
  */
 import type { FastifyInstance } from "fastify";
 import { hasDatabase } from "../../config.js";
-import { bridgeLive, buildExport, getConnection, handleInbound, listConnections, recentMessages, rotateCredential, setConnection, type Connection } from "../../ecosystem/bridge.js";
+import { bridgeLive, buildExport, getConnection, handleInbound, listConnections, recentMessages, rotateCredential, setConnection, setRetention, type Connection } from "../../ecosystem/bridge.js";
 import { PEERS, PROTOCOL, SCOPES, type Peer } from "../../ecosystem/contracts.js";
 import { pool } from "../../db/pool.js";
 import { ORG_TZ, dateIn, renderIn } from "../../parse/derive.js";
@@ -38,6 +38,7 @@ export function registerEcosystem(app: FastifyInstance): void {
       <div class="acctacts">
         ${c.status !== "active" ? `<form method="post" action="/settings/ecosystem/${esc(c.peer)}/status" data-confirm="Enable this connection? It only exchanges data once ECOSYSTEM_BRIDGE_LIVE is on and the other application is configured."><input type="hidden" name="status" value="active"><button class="btn small">Enable</button></form>` : `<form method="post" action="/settings/ecosystem/${esc(c.peer)}/status"><input type="hidden" name="status" value="paused"><button class="linkbtn">Pause</button></form>`}
         ${c.status !== "disabled" ? `<form method="post" action="/settings/ecosystem/${esc(c.peer)}/status"><input type="hidden" name="status" value="disabled"><button class="linkbtn">Disable</button></form>` : ""}
+        <form method="post" action="/settings/ecosystem/${esc(c.peer)}/retention" class="acctform"><label>When disconnected or a scope is removed, what it imported is <select name="mode">${(["archive", "remove", "keep"] as const).map((m) => `<option value="${m}"${c.retention === m ? " selected" : ""}>${m === "archive" ? "archived (kept, not used)" : m === "remove" ? "removed" : "kept as it is"}</option>`).join("")}</select></label><button class="clear secondary">Save</button></form>
         <form method="post" action="/settings/ecosystem/${esc(c.peer)}/rotate" data-confirm="Issue a new credential? The old one stops working at once."><button class="linkbtn">${c.keyId ? "Rotate credential" : "Issue credential"}</button></form>
         ${c.status !== "revoked" ? `<form method="post" action="/settings/ecosystem/${esc(c.peer)}/status" data-confirm="Disconnect and revoke? Its credential is deleted. Data it already sent stays (availability can be removed below)."><input type="hidden" name="status" value="revoked"><button class="linkbtn">Disconnect</button></form>` : ""}
         <a class="linkbtn" href="/settings/ecosystem/${esc(c.peer)}/preview">Preview what would be shared</a>
@@ -68,6 +69,14 @@ export function registerEcosystem(app: FastifyInstance): void {
     await listConnections();
     const problem = await setConnection(peer, { scopes, baseUrl: baseUrl || null }, request.principal?.label ?? "owner");
     return reply.redirect(back(problem ? `Not saved: ${problem}.` : "Saved.", peer));
+  });
+  app.post<{ Params: { peer: string }; Body: { mode?: string } }>("/settings/ecosystem/:peer/retention", async (request, reply) => {
+    const peer = request.params.peer;
+    const mode = formText(request.body?.mode);
+    if (!isPeer(peer) || !["keep", "archive", "remove"].includes(mode)) return reply.redirect(back("Unknown connection or choice."));
+    await listConnections();
+    await setRetention(peer, mode as "keep", request.principal?.label ?? "owner");
+    return reply.redirect(back("Saved: applies the next time it's disconnected or a scope is removed.", peer));
   });
   app.post<{ Params: { peer: string } }>("/settings/ecosystem/:peer/rotate", async (request, reply) => {
     const peer = request.params.peer;

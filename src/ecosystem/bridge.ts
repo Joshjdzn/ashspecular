@@ -16,6 +16,7 @@ import type pg from "pg";
 import { createHash, createHmac, randomBytes, timingSafeEqual } from "node:crypto";
 import { isIP } from "node:net";
 import { audit } from "../db/audit.js";
+import { voOwnerSql } from "../db/records.js";
 import { openValue, sealValue } from "../db/crypto.js";
 import { inTransaction, pool } from "../db/pool.js";
 import { Envelope, INBOUND, PROTOCOL, SCOPES, forbiddenFields, type Peer } from "./contracts.js";
@@ -37,12 +38,13 @@ export interface Connection {
   protocolVersion: string;
   lastSyncAt: Date | null;
   lastError: string | null;
+  retention: "keep" | "archive" | "remove";
 }
 
 const toConn = (r: Record<string, unknown>): Connection => ({
   id: Number(r.id), peer: r.peer as Peer, label: String(r.label ?? ""), status: r.status as Connection["status"], scopes: (r.scopes as string[]) ?? [],
   baseUrl: (r.base_url as string) ?? null, keyId: (r.key_id as string) ?? null, credentialVersion: Number(r.credential_version), protocolVersion: String(r.protocol_version),
-  lastSyncAt: (r.last_sync_at as Date) ?? null, lastError: (r.last_error as string) ?? null,
+  lastSyncAt: (r.last_sync_at as Date) ?? null, lastError: (r.last_error as string) ?? null, retention: ((r.retention as string) ?? "archive") as Connection["retention"],
 });
 
 /** Every known peer, with its connection (created disabled on first view). */
@@ -95,6 +97,9 @@ export async function setConnection(peer: Peer, change: { status?: Connection["s
   await inTransaction(async (c) => {
     const { rows } = await c.query("SELECT status, scopes, base_url FROM eco_connections WHERE peer = $1 FOR UPDATE", [peer]);
     const before = rows[0];
+    // S03-F15: revoking, or taking away an inbound scope, applies the connection's retention policy to what it imported.
+    const lost = new Set<string>(change.status === "revoked" ? ((before?.scopes as string[]) ?? []) : ((before?.scopes as string[]) ?? []).filter((s) => change.scopes && !change.scopes.includes(s)));
+    if (before && lost.size) await retain(c, peer, lost, by);
     await c.query(
       `UPDATE eco_connections SET status = COALESCE($2, status), scopes = COALESCE($3, scopes), base_url = CASE WHEN $5 THEN $4 ELSE base_url END,
               secret_sealed = CASE WHEN $2 = 'revoked' THEN NULL ELSE secret_sealed END, key_id = CASE WHEN $2 = 'revoked' THEN NULL ELSE key_id END, updated_at = now() WHERE peer = $1`,
@@ -179,6 +184,9 @@ export async function handleInbound(peer: string, headers: Record<string, string
       // Revoked, paused or re-keyed while this request was in flight: refused, nothing written.
       if (!live || live.status !== "active" || live.key_id !== keyId) return reject(403, "the connection changed while this message was in flight");
       const scopes = (live.scopes as string[]) ?? [];
+      // S03-F15: the rate limit counts in the database, so several board processes share it.
+      const recent = await c.query("SELECT count(*)::int AS n FROM eco_messages WHERE connection_id = $1 AND direction = 'in' AND received_at > now() - interval '1 minute'", [conn.id]);
+      if (Number(recent.rows[0].n) >= MAX_MESSAGES_PER_MINUTE) return reject(429, "rate limit: too many messages this minute");
       await c.query("DELETE FROM eco_nonces WHERE seen_at < now() - make_interval(mins => $1)", [NONCE_TTL_MIN]);
       const fresh = await c.query("INSERT INTO eco_nonces (connection_id, nonce) VALUES ($1, $2) ON CONFLICT DO NOTHING RETURNING nonce", [conn.id, nonce]);
       if (!fresh.rows.length) return outcome(c, conn, null, "rejected", "replayed request", 409);
@@ -191,6 +199,16 @@ export async function handleInbound(peer: string, headers: Record<string, string
       const env = Envelope.safeParse(json);
       if (!env.success) return outcome(c, conn, null, "rejected", `invalid envelope: ${env.error.issues[0]?.path.join(".") ?? ""} ${env.error.issues[0]?.message ?? "schema"}`.trim(), 400);
       const m = env.data;
+      // S03-F15: a message ID already accepted is either the same message again (harmless) or a conflict (refused, never overwriting).
+      const sha = createHash("sha256").update(JSON.stringify({ kind: m.kind, revision: m.revision, payload: m.payload })).digest("hex");
+      const earlier = await c.query("SELECT status, payload_sha FROM eco_messages WHERE connection_id = $1 AND direction = 'in' AND message_id = $2", [conn.id, m.messageId]);
+      if (earlier.rows[0]?.status === "accepted") {
+        if (earlier.rows[0].payload_sha && earlier.rows[0].payload_sha !== sha) {
+          await audit({ action: "ecosystem.inbound.conflict", entityType: "eco_connection", entityId: conn.peer, after: { messageId: m.messageId }, reason: "message ID reused with a different payload", result: "refused", actor: { type: "integration", id: null, label: conn.peer } }, c);
+          return reject(409, "this message ID was already used for a different message");
+        }
+        return { status: 200, body: { ok: true, duplicate: true } };
+      }
       const spec = INBOUND[m.kind];
       if (!spec) return outcome(c, conn, m, "rejected", `unsupported kind ${m.kind}`, 422);
       if (!scopes.includes(spec.scope)) return outcome(c, conn, m, "rejected", `scope ${spec.scope} not granted`, 403);
@@ -198,9 +216,6 @@ export async function handleInbound(peer: string, headers: Record<string, string
       if (bad.length) return outcome(c, conn, m, "rejected", `private fields refused: ${bad.slice(0, 5).join(", ")}`, 422);
       const payload = spec.schema.safeParse(m.payload);
       if (!payload.success) return outcome(c, conn, m, "rejected", `invalid payload: ${payload.error.issues[0]?.path.join(".") ?? ""} ${payload.error.issues[0]?.message ?? ""}`, 422);
-      // The same message again (a retry): harmless, nothing applied twice.
-      const dup = await c.query("SELECT 1 FROM eco_messages WHERE connection_id = $1 AND direction = 'in' AND message_id = $2 AND status = 'accepted'", [conn.id, m.messageId]);
-      if (dup.rows.length) return { status: 200, body: { ok: true, duplicate: true } };
       const data = payload.data as { externalId: string; deleted?: true };
       // The record's version: only a higher revision applies; a tombstone stays dead against older ones.
       const seen = await c.query("SELECT revision, deleted FROM eco_records WHERE connection_id = $1 AND kind = $2 AND external_id = $3 FOR UPDATE", [conn.id, m.kind, data.externalId]);
@@ -215,7 +230,7 @@ export async function handleInbound(peer: string, headers: Record<string, string
         [conn.id, m.kind, data.externalId, m.revision, Boolean(data.deleted), m.messageId, m.occurredAt],
       );
       await c.query("UPDATE eco_connections SET last_sync_at = now(), last_error = NULL, cursor_in = $2 WHERE id = $1", [conn.id, m.messageId]);
-      return outcome(c, conn, m, "accepted", null, 200);
+      return outcome(c, conn, m, "accepted", null, 200, sha);
     });
   } catch (err) {
     console.error("[bridge] inbound message failed:", err);
@@ -224,12 +239,14 @@ export async function handleInbound(peer: string, headers: Record<string, string
 }
 
 /** Record an authenticated message's outcome (in the caller's transaction) and audit it. */
-async function outcome(c: Pick<pg.PoolClient, "query">, conn: Connection, m: { messageId: string; kind: string; occurredAt: string; revision?: number } | null, status: "accepted" | "rejected" | "stale", reason: string | null, http: number): Promise<InboundResult> {
+async function outcome(c: Pick<pg.PoolClient, "query">, conn: Connection, m: { messageId: string; kind: string; occurredAt: string; revision?: number } | null, status: "accepted" | "rejected" | "stale", reason: string | null, http: number, sha: string | null = null): Promise<InboundResult> {
   const messageId = m?.messageId ?? `unparsed-${randomBytes(6).toString("hex")}`;
+  // An accepted outcome is never overwritten by a later request with the same ID (S03-F15).
   await c.query(
-    `INSERT INTO eco_messages (connection_id, direction, message_id, kind, status, reason, occurred_at, revision) VALUES ($1, 'in', $2, $3, $4, $5, $6, $7)
-     ON CONFLICT (connection_id, direction, message_id) DO UPDATE SET status = EXCLUDED.status, reason = EXCLUDED.reason`,
-    [conn.id, messageId, m?.kind ?? "unknown", status, reason, m?.occurredAt ?? null, m?.revision ?? null],
+    `INSERT INTO eco_messages (connection_id, direction, message_id, kind, status, reason, occurred_at, revision, payload_sha) VALUES ($1, 'in', $2, $3, $4, $5, $6, $7, $8)
+     ON CONFLICT (connection_id, direction, message_id) DO UPDATE SET status = EXCLUDED.status, reason = EXCLUDED.reason, payload_sha = EXCLUDED.payload_sha
+       WHERE eco_messages.status <> 'accepted'`,
+    [conn.id, messageId, m?.kind ?? "unknown", status, reason, m?.occurredAt ?? null, m?.revision ?? null, sha],
   );
   if (status === "rejected") await c.query("UPDATE eco_connections SET last_error = $2 WHERE id = $1", [conn.id, reason]);
   await audit({ action: `ecosystem.inbound.${status}`, entityType: "eco_connection", entityId: conn.peer, after: { kind: m?.kind ?? null, messageId: m?.messageId ?? null, revision: m?.revision ?? null }, reason, result: status === "rejected" ? "refused" : "ok", actor: { type: "integration", id: null, label: conn.peer } }, c);
@@ -274,18 +291,35 @@ async function apply(c: Pick<pg.PoolClient, "query">, conn: Connection, kind: st
  * touched — only rows this connection imported.
  */
 export async function cleanupImported(peer: Peer, mode: "keep" | "archive" | "remove", by: string): Promise<{ windows: number; suggestions: number }> {
-  return inTransaction(async (c) => {
-    const { rows } = await c.query("SELECT id FROM eco_connections WHERE peer = $1 FOR UPDATE", [peer]);
-    const id = rows[0]?.id;
-    if (!id || mode === "keep") return { windows: 0, suggestions: 0 };
-    const w = mode === "archive"
-      ? await c.query("UPDATE availability_windows SET archived_at = COALESCE(archived_at, now()) WHERE connection_id = $1 AND source = 'ash-hq' AND archived_at IS NULL", [id])
-      : await c.query("DELETE FROM availability_windows WHERE connection_id = $1 AND source = 'ash-hq'", [id]);
-    const s = mode === "archive"
-      ? await c.query("UPDATE eco_suggestions SET archived_at = COALESCE(archived_at, now()) WHERE connection_id = $1 AND status = 'new' AND archived_at IS NULL", [id])
-      : await c.query("DELETE FROM eco_suggestions WHERE connection_id = $1 AND status = 'new'", [id]);
-    await audit({ action: `ecosystem.imported.${mode}`, entityType: "eco_connection", entityId: peer, after: { windows: w.rowCount ?? 0, suggestions: s.rowCount ?? 0, by } }, c);
-    return { windows: w.rowCount ?? 0, suggestions: s.rowCount ?? 0 };
+  return inTransaction(async (c) => retainIn(c, peer, mode, new Set(["in:availability", "in:research"]), by));
+}
+
+/** Apply the connection's own retention policy to the data imported under `scopes` (in the caller's transaction). */
+async function retain(c: Pick<pg.PoolClient, "query">, peer: string, scopes: Set<string>, by: string): Promise<void> {
+  const { rows } = await c.query("SELECT retention FROM eco_connections WHERE peer = $1", [peer]);
+  await retainIn(c, peer, (rows[0]?.retention ?? "archive") as "keep" | "archive" | "remove", scopes, by);
+}
+
+async function retainIn(c: Pick<pg.PoolClient, "query">, peer: string, mode: "keep" | "archive" | "remove", scopes: Set<string>, by: string): Promise<{ windows: number; suggestions: number }> {
+  const { rows } = await c.query("SELECT id FROM eco_connections WHERE peer = $1 FOR UPDATE", [peer]);
+  const id = rows[0]?.id;
+  if (!id || mode === "keep") return { windows: 0, suggestions: 0 };
+  const none = { rowCount: 0 };
+  const w = !scopes.has("in:availability") ? none : mode === "archive"
+    ? await c.query("UPDATE availability_windows SET archived_at = COALESCE(archived_at, now()) WHERE connection_id = $1 AND source = 'ash-hq' AND archived_at IS NULL", [id])
+    : await c.query("DELETE FROM availability_windows WHERE connection_id = $1 AND source = 'ash-hq'", [id]);
+  const s = !scopes.has("in:research") ? none : mode === "archive"
+    ? await c.query("UPDATE eco_suggestions SET archived_at = COALESCE(archived_at, now()) WHERE connection_id = $1 AND status = 'new' AND archived_at IS NULL", [id])
+    : await c.query("DELETE FROM eco_suggestions WHERE connection_id = $1 AND status = 'new'", [id]);
+  await audit({ action: `ecosystem.imported.${mode}`, entityType: "eco_connection", entityId: peer, after: { windows: w.rowCount ?? 0, suggestions: s.rowCount ?? 0, scopes: [...scopes], by } }, c);
+  return { windows: w.rowCount ?? 0, suggestions: s.rowCount ?? 0 };
+}
+
+/** The connection's retention policy for imported data (owner setting). */
+export async function setRetention(peer: Peer, mode: "keep" | "archive" | "remove", by: string): Promise<void> {
+  await inTransaction(async (c) => {
+    await c.query("UPDATE eco_connections SET retention = $2, updated_at = now() WHERE peer = $1", [peer, mode]);
+    await audit({ action: "ecosystem.retention.set", entityType: "eco_connection", entityId: peer, after: { mode, by } }, c);
   });
 }
 
@@ -295,13 +329,15 @@ export async function buildExport(_peer: Peer, scope: string, conn: Connection |
   if (!conn.scopes.includes(scope)) return { ok: false, reason: "scope not granted" };
   let payload: Record<string, unknown> = {};
   if (scope === "out:owner.deadlines") {
+    // S03 §38: only the owner's own commitments (the VOs they record themselves), by their due day — not every upload in the studio.
     const { rows } = await pool.query(
-      `SELECT to_char(air_date, 'YYYY-MM-DD') AS day, channel, count(*)::int AS videos, bool_or(uploaded_at IS NULL AND air_date < $1::date) AS late
-         FROM records WHERE air_date BETWEEN $1::date AND $1::date + 14 AND status IN ('open', 'done') AND kind = 'assignment'
+      `SELECT to_char((r.vo_due AT TIME ZONE 'America/New_York')::date, 'YYYY-MM-DD') AS day, r.channel, count(*)::int AS videos, bool_or(r.vo_due < now()) AS late
+         FROM records r WHERE r.status = 'open' AND r.kind = 'assignment' AND r.batch_no IS NULL AND r.paused_at IS NULL AND r.vo_due IS NOT NULL
+          AND ${voOwnerSql("r")} IS DISTINCT FROM 'narrator' AND (r.vo_due AT TIME ZONE 'America/New_York')::date BETWEEN $1::date AND $1::date + 14
         GROUP BY 1, 2 ORDER BY 1`,
       [opts.today],
     );
-    payload = { days: rows.map((r) => ({ day: r.day, channel: r.channel, videos: r.videos, late: Boolean(r.late) })), titles: "withheld (unreleased)" };
+    payload = { days: rows.map((r) => ({ day: r.day, channel: r.channel, voiceovers: r.videos, late: Boolean(r.late) })), what: "the owner's own voiceovers due", titles: "withheld (unreleased)" };
   } else if (scope === "out:vo.workload") {
     const { rows } = await pool.query(`SELECT a.narrator_id AS person, count(*) FILTER (WHERE a.state IN ('assigned', 'recording', 'revisions'))::int AS open, count(*) FILTER (WHERE a.state = 'submitted')::int AS to_review FROM vo_assignments a WHERE a.narrator_id IS NOT NULL GROUP BY 1`);
     payload = { narrators: rows.map((r) => ({ ref: `person:${r.person}`, open: r.open, toReview: r.to_review })) };
