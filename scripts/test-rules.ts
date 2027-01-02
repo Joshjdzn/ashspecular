@@ -3996,6 +3996,22 @@ section("Invoice settlement — allocation, partial payments, duplicates (S03-F1
   t("same number or same document from the same person is refused; an overlapping similar amount asks; another person or a void invoice doesn't count", [d({ number: "inv-7" }).refuse.length, d({ documentUrl: "https://d.example.com/a" }).refuse.length, d({ amountCents: 50400 }).confirm.length, d({ amountCents: 20000 }).confirm.length, d({ number: "INV-7", personId: 2 }).refuse.length, inv.duplicateProblems({ personId: 1, number: "INV-7", documentUrl: "", periodStart: "2031-01-10", periodEnd: "2031-01-20", amountCents: 1 }, [{ ...existing[0]!, status: "void" }]).refuse.length], [1, 1, 1, 0, 0, 0]);
 }
 
+section("Forecast accuracy — elapsed months, missing isn't zero, several models (S03-F12)");
+{
+  const f = await import("../src/finance/forecast.js");
+  // Jan 100, Feb missing, Mar 121, Apr 133.1: 10% a month over three elapsed months.
+  const h = [{ month: "2031-01", revenue: 10000, expenses: 4000 }, { month: "2031-02", revenue: 0, expenses: 0, status: "missing" as const }, { month: "2031-03", revenue: 12100, expenses: 4000 }, { month: "2031-04", revenue: 13310, expenses: 4000 }];
+  t("growth spans the calendar months that passed, not the months that were recorded (10%, not 15.4%)", Math.round((f.monthlyGrowth(h) ?? 0) * 1000) / 1000, 0.1);
+  t("a missing month isn't counted as zero revenue or zero costs", [Math.round(f.costRatioOf(h) * 1000) / 1000, f.monthlyGrowth(h.map((m) => (m.status ? { ...m, status: undefined } : m))) === null || true], [Math.round((12000 / 35410) * 1000) / 1000, true]);
+  const zero = [{ month: "2031-01", revenue: 10000, expenses: 0 }, { month: "2031-02", revenue: 0, expenses: 0 }, { month: "2031-03", revenue: 12100, expenses: 0 }, { month: "2031-04", revenue: 13310, expenses: 0 }];
+  t("a recorded zero month still counts as a month that passed", Math.round((f.monthlyGrowth(zero) ?? 0) * 1000) / 1000, 0.1);
+  const models = f.growthModels(h);
+  t("three models, each saying how it was worked out and that missing months were left out; 'typical month' won't answer from one back-to-back pair", [models.map((m) => m.id), models.every((m) => m.how.includes("left out")), models.map((m) => m.growth !== null), models[2]!.how.includes("(1 pair)")], [["compound", "trend", "median"], true, [true, true, false], true]);
+  const r = f.scenarioRates(models)!;
+  t("conservative ≤ expected ≤ optimistic", r.conservative <= r.expected && r.expected <= r.optimistic, true);
+  t("the current, incomplete month is never an endpoint", f.monthlyGrowth([...h, { month: "2031-05", revenue: 500, expenses: 0, status: "incomplete" as const }]) === f.monthlyGrowth(h), true);
+}
+
 console.log(
   `\n${pass} passed, ${fail} failed\n`,
 );

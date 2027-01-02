@@ -19,6 +19,7 @@ export async function s03DbTests(ctx: Ctx): Promise<void> {
   await scriptReview(ctx);
   await generation(ctx);
   await settlement(ctx);
+  await scenarios(ctx);
 }
 
 /** S03-F02: the release write freeze — changes refused plainly, sign-in still works, jobs skip, the bot leaves messages for the catch-up. */
@@ -449,4 +450,16 @@ async function settlement({ t, pool, app, today, shiftDate }: Ctx): Promise<void
   t("the rest paid: everything settled; reversing the last payment reopens the invoice and the $400 of work, keeping both entries", [paidAll, (await pool.query("SELECT status FROM fin_invoices WHERE id = $1", [inv2])).rows[0].status, await owed(), Number((await pool.query("SELECT count(*)::int AS n FROM fin_payments WHERE invoice_id = $1", [inv2])).rows[0].n)], [["paid", 0], "approved", 40000, 3]);
   const disputed = await app.inject({ method: "POST", url: `/finance/invoices/${inv2}/decide`, headers: form, payload: "to=disputed&reason=check" });
   t("an invoice with payments can't be disputed until they're reversed", decodeURIComponent(String(disputed.headers.location)).includes("reverse them first"), true);
+}
+
+/** S03-F12: named scenarios keep only the simulation's inputs; the plan shows its models. */
+async function scenarios({ t, pool, app }: Ctx): Promise<void> {
+  const acc = await import("../src/db/accounts.js");
+  const owner = await acc.ensureOwner();
+  const cookie = `${acc.SESSION_COOKIE}=${await acc.createSession(owner.id)}`;
+  const before = Number((await pool.query("SELECT count(*)::int AS n FROM fin_income")).rows[0].n);
+  const r = await app.inject({ method: "POST", url: "/finance/plan/scenarios", headers: { cookie, "content-type": "application/x-www-form-urlencoded" }, payload: "name=Five+channels&newChannels=5&revenuePerNewChannel=200000&months=999" });
+  const row = (await pool.query("SELECT inputs FROM fin_scenarios WHERE name = 'Five channels'")).rows[0];
+  const page = await app.inject({ method: "GET", url: "/finance/plan", headers: { cookie } });
+  t("a saved scenario keeps its bounded inputs, changes no records, and is listed on the plan", [r.statusCode, row?.inputs?.newChannels, row?.inputs?.months, Number((await pool.query("SELECT count(*)::int AS n FROM fin_income")).rows[0].n) === before, page.body.includes("Five channels")], [302, 5, 36, true, true]);
 }

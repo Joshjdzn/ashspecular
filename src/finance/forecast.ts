@@ -16,21 +16,80 @@ export const goalOf = (v: unknown) => {
   return Number.isFinite(n) && n >= GOAL_BOUNDS.minCents && n <= GOAL_BOUNDS.maxCents ? n : GOAL_BOUNDS.fallbackCents;
 };
 
-export interface MonthTotal { month: string; revenue: number; expenses: number }
+/**
+ * One month's totals, in cents. `status` (Sprint 03 S03-F12) says what kind of
+ * number it is:
+ * - complete: a finished month with revenue recorded (it can really be zero);
+ * - missing: a finished month with no revenue recorded at all — unknown, not zero;
+ * - incomplete: the current month, still being reported;
+ * - estimated: filled in from a model, never from the books.
+ * Older callers that don't set it are treated as complete.
+ */
+export interface MonthTotal { month: string; revenue: number; expenses: number; status?: "complete" | "missing" | "incomplete" | "estimated" }
+
+const complete = (m: MonthTotal) => (m.status ?? "complete") === "complete";
+const monthIndex = (ym: string) => Number(ym.slice(0, 4)) * 12 + Number(ym.slice(5, 7)) - 1;
 
 /**
- * Compound monthly growth over the last `window` complete months (from the
- * first to the last of them). Null when there isn't enough history or the
- * start is zero — a rate from nothing means nothing.
+ * Compound monthly growth between the first and last complete months with
+ * revenue within the last `window` calendar months, over the calendar months
+ * that actually passed between them (S03-F12: not the number of months that
+ * happened to be recorded). Null with fewer than three usable months, a span
+ * under two months, or a zero start — a rate from nothing means nothing.
  */
 export function monthlyGrowth(history: MonthTotal[], window = 6): number | null {
-  const h = history.filter((m) => m.revenue > 0).slice(-window);
+  const lastComplete = [...history].reverse().find(complete);
+  if (!lastComplete) return null;
+  const from = monthIndex(lastComplete.month) - (window - 1);
+  const h = history.filter((m) => complete(m) && m.revenue > 0 && monthIndex(m.month) >= from);
   if (h.length < 3) return null;
-  const first = h[0]!.revenue;
-  const last = h[h.length - 1]!.revenue;
-  const periods = h.length - 1;
-  const g = Math.pow(last / first, 1 / periods) - 1;
+  const first = h[0]!, last = h[h.length - 1]!;
+  const periods = monthIndex(last.month) - monthIndex(first.month);
+  if (periods < 2) return null;
+  const g = Math.pow(last.revenue / first.revenue, 1 / periods) - 1;
   return Number.isFinite(g) ? g : null;
+}
+
+export interface GrowthModel { id: "compound" | "trend" | "median"; label: string; growth: number | null; how: string }
+
+/**
+ * Three ways of reading the same history (S03-F12), each saying how it was
+ * worked out, so no single number is mistaken for a fact:
+ * - compound: first to last complete month, over the months elapsed;
+ * - trend: a straight line through every complete month (least squares),
+ *   as a rate on the latest month;
+ * - median: the typical month-on-month change, only between consecutive complete months.
+ */
+export function growthModels(history: MonthTotal[], window = 6): GrowthModel[] {
+  const lastComplete = [...history].reverse().find(complete);
+  const from = lastComplete ? monthIndex(lastComplete.month) - (window - 1) : 0;
+  const h = history.filter((m) => complete(m) && monthIndex(m.month) >= from);
+  let trend: number | null = null;
+  if (h.length >= 3) {
+    const xs = h.map((m) => monthIndex(m.month)), ys = h.map((m) => m.revenue);
+    const mx = xs.reduce((a, b) => a + b, 0) / xs.length, my = ys.reduce((a, b) => a + b, 0) / ys.length;
+    const slope = xs.reduce((n, x, i) => n + (x - mx) * (ys[i]! - my), 0) / Math.max(1e-9, xs.reduce((n, x) => n + (x - mx) ** 2, 0));
+    const fitted = my + slope * (xs[xs.length - 1]! - mx);
+    trend = fitted > 0 ? slope / fitted : null;
+  }
+  const mom: number[] = [];
+  for (let i = 1; i < h.length; i++) if (monthIndex(h[i]!.month) - monthIndex(h[i - 1]!.month) === 1 && h[i - 1]!.revenue > 0) mom.push(h[i]!.revenue / h[i - 1]!.revenue - 1);
+  const sorted = [...mom].sort((a, b) => a - b);
+  const median = sorted.length >= 2 ? (sorted.length % 2 ? sorted[(sorted.length - 1) / 2]! : (sorted[sorted.length / 2 - 1]! + sorted[sorted.length / 2]!) / 2) : null;
+  const missing = history.filter((m) => m.status === "missing").length;
+  const note = missing ? ` ${missing} month${missing === 1 ? " has" : "s have"} no revenue recorded and ${missing === 1 ? "is" : "are"} left out, not counted as zero.` : "";
+  return [
+    { id: "compound", label: "Compound", growth: monthlyGrowth(history, window), how: `First to last complete month in the last ${window}, over the months that passed.${note}` },
+    { id: "trend", label: "Trend line", growth: trend, how: `A straight line through the complete months in the last ${window}, as a rate on the latest month.${note}` },
+    { id: "median", label: "Typical month", growth: median, how: `The middle month-on-month change between back-to-back complete months (${mom.length} pair${mom.length === 1 ? "" : "s"}).${note}` },
+  ];
+}
+
+/** Conservative, expected and optimistic rates from the models: the lowest, the middle and the highest that exist. */
+export function scenarioRates(models: GrowthModel[]): { conservative: number; expected: number; optimistic: number } | null {
+  const g = models.map((m) => m.growth).filter((x): x is number => x !== null).sort((a, b) => a - b);
+  if (!g.length) return null;
+  return { conservative: g[0]!, expected: g[Math.floor((g.length - 1) / 2)]!, optimistic: g[g.length - 1]! };
 }
 
 /** Months until `from` reaches `goal` growing at `g` a month; null if it never does (g ≤ 0) or it's beyond 20 years. */
@@ -64,8 +123,9 @@ export function forecast(last: MonthTotal, months: number, g: number, costRatio:
   return out;
 }
 
+/** Expenses ÷ revenue over recent complete months only: a month with nothing recorded isn't a month with no costs. */
 export const costRatioOf = (history: MonthTotal[], window = 6) => {
-  const h = history.slice(-window);
+  const h = history.filter(complete).slice(-window);
   const r = h.reduce((n, m) => n + m.revenue, 0);
   const e = h.reduce((n, m) => n + m.expenses, 0);
   return r > 0 ? e / r : 0;
