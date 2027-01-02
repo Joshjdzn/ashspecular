@@ -4012,6 +4012,59 @@ section("Forecast accuracy — elapsed months, missing isn't zero, several model
   t("the current, incomplete month is never an endpoint", f.monthlyGrowth([...h, { month: "2031-05", revenue: 500, expenses: 0, status: "incomplete" as const }]) === f.monthlyGrowth(h), true);
 }
 
+section("Data protection — tiers, retention, off-site signing, alerts, access");
+{
+  const dp = await import("../src/ops/protection.js");
+  const s3 = await import("../src/ops/s3.js");
+  const at = (iso: string) => new Date(iso);
+  t("ISO weeks: Mon 2031-01-06 and Sun 2031-01-12 share a week; 2031-01-01 (Wed) is week 1", [dp.isoWeek("2031-01-06"), dp.isoWeek("2031-01-12"), dp.isoWeek("2031-01-01"), dp.isoWeek("2030-12-30")], ["2031-W02", "2031-W02", "2031-W01", "2031-W01"]);
+  t("the first backup of a month is monthly, then the first of each week weekly, otherwise daily", [
+    dp.chooseTier(at("2031-03-05T08:20:00Z"), []),
+    dp.chooseTier(at("2031-03-05T08:20:00Z"), [{ tier: "monthly", createdAt: at("2031-03-01T08:20:00Z") }]),
+    dp.chooseTier(at("2031-03-06T08:20:00Z"), [{ tier: "monthly", createdAt: at("2031-03-01T08:20:00Z") }, { tier: "weekly", createdAt: at("2031-03-03T08:20:00Z") }]),
+  ], ["monthly", "weekly", "daily"]);
+  t("tiers are decided in studio time: 11pm ET on Feb 28 is still February", dp.chooseTier(at("2031-03-01T04:00:00Z"), [{ tier: "monthly", createdAt: at("2031-02-02T08:00:00Z") }]), "weekly");
+  t("retention settings are clamped to their bounds; blanks take the default", dp.clampRetention({ daily: "0", weekly: "999", monthly: "", maxGb: "abc" }), { ...dp.clampRetention(), daily: dp.RETENTION_BOUNDS.daily.min, weekly: dp.RETENTION_BOUNDS.weekly.max });
+  const e = (id: number, tier: string, day: number, extra: Partial<import("../src/ops/protection.js").CatalogEntry> = {}) => ({ id, file: `f${id}`, tier: tier as "daily", createdAt: new Date(Date.UTC(2031, 0, day)), bytes: 1024 ** 3, pinned: false, checkOk: true, rehearsalOk: null, externalKey: null, externalAt: null, externalRemovedAt: null, removedAt: null, ...extra });
+  const r = { ...dp.clampRetention(), daily: 3, maxGb: 500 };
+  const many = Array.from({ length: 10 }, (_, i) => e(i + 1, "daily", i + 1));
+  const plan = dp.retentionPlan(many, r);
+  t("dailies beyond the count are removed, oldest first, the newest kept", plan.remove.map((x) => x.id).sort((a, b) => a - b), [1, 2, 3, 4, 5, 6, 7]);
+  const safe = dp.retentionPlan([...many.slice(1), e(1, "daily", 1, { rehearsalOk: true }), e(11, "pre-migration", 0, { pinned: true })], r);
+  t("never removed: the only verified backup (however old) and a pinned pre-migration backup", [safe.remove.some((x) => x.id === 1), safe.remove.some((x) => x.id === 11)], [false, false]);
+  const unverifiedOnly = dp.retentionPlan([e(1, "daily", 1), e(2, "daily", 2, { checkOk: false }), e(3, "daily", 3, { checkOk: false }), e(4, "daily", 4, { checkOk: false }), e(5, "daily", 5, { checkOk: false })], { ...r, daily: 3 });
+  t("the newest usable backup stays even when newer ones failed their check", unverifiedOnly.remove.some((x) => x.id === 1), false);
+  const tight = dp.retentionPlan([e(1, "monthly", 1), e(2, "monthly", 2), e(3, "monthly", 3), e(4, "monthly", 4), e(5, "monthly", 5, { pinned: true })], { ...r, maxGb: 2 });
+  t("over the storage limit the oldest unprotected go; protected ones stay and the plan says it's still over", [tight.remove.map((x) => x.id), tight.overLimit], [[1, 2], true]);
+  const offs = Array.from({ length: 12 }, (_, i) => e(i + 1, "weekly", i + 1, { externalAt: new Date(Date.UTC(2031, 0, i + 1)), externalKey: `k${i + 1}` }));
+  t("off-site weekly copies beyond the count are deleted, never the newest verified one", dp.externalPlan([...offs.slice(1), { ...offs[0]!, rehearsalOk: true }], { ...r, externalWeekly: 8 }).map((x) => x.id).sort((a, b) => a - b), [2, 3, 4]);
+  t("backups never go into the repository or an unknown place: BACKUP_DIR, then the Railway volume, then temporary disk (flagged)", [dp.backupDir({ BACKUP_DIR: "/srv/b" }).dir, dp.backupDir({ RAILWAY_VOLUME_MOUNT_PATH: "/vol" }).dir, (() => { const b = dp.backupDir({ RAILWAY_ENVIRONMENT_NAME: "production" }); return b.persistent ? b.dir === "/data/backups" : b.why.includes("temporary"); })()], ["/srv/b", "/vol/backups", true]);
+  t("errors never carry a database URL", dp.errText(new Error("connect failed postgres://u:secret@db.example:5432/x")).includes("secret"), false);
+  t("AUTO_RELEASE is off unless set to on", [dp.autoReleaseEnabled({}), dp.autoReleaseEnabled({ AUTO_RELEASE: "yes" }), dp.autoReleaseEnabled({ AUTO_RELEASE: "on" })], [false, false, true]);
+  // AWS's documented SigV4 example (GET /test.txt with a Range header).
+  const h = s3.signV4({ method: "GET", url: new URL("https://examplebucket.s3.amazonaws.com/test.txt"), headers: { Range: "bytes=0-9" }, payloadSha256: "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855", region: "us-east-1", accessKeyId: "AKIAIOSFODNN7EXAMPLE", secretAccessKey: "wJalrXUtnFEMI/K7MDENG/bPxRfiCYEXAMPLEKEY", now: new Date("2013-05-24T00:00:00Z") });
+  t("off-site uploads are signed exactly as AWS documents (SigV4 known answer)", h.authorization?.endsWith("Signature=f0e8bdb87c964420e857bd35b5d6ed310bd44f0170aba48dd91039c6036bdb41"), true);
+  t("off-site storage needs https (http only to this machine, for tests) and all four settings", [s3.s3Config({ BACKUP_S3_ENDPOINT: "http://example.com", BACKUP_S3_BUCKET: "b", BACKUP_S3_ACCESS_KEY_ID: "a", BACKUP_S3_SECRET_ACCESS_KEY: "s" }), s3.s3Config({ BACKUP_S3_ENDPOINT: "https://x.r2.cloudflarestorage.com", BACKUP_S3_BUCKET: "b", BACKUP_S3_ACCESS_KEY_ID: "a" }), s3.s3Config({ BACKUP_S3_ENDPOINT: "https://x.r2.cloudflarestorage.com/", BACKUP_S3_BUCKET: "b", BACKUP_S3_ACCESS_KEY_ID: "a", BACKUP_S3_SECRET_ACCESS_KEY: "s" })?.prefix], [null, null, "specular-hq/"]);
+  const now = at("2031-03-10T15:00:00Z");
+  const base: import("../src/ops/protection.js").ProtectionStatus = { active: true, lastBackup: { at: at("2031-03-10T08:20:00Z"), tier: "daily", checkOk: true }, lastFailure: null, nextBackup: now, nextRestoreTest: now, lastRestoreTest: { at: at("2031-03-09T09:40:00Z"), ok: true, summary: "" }, lastVerifiedRestore: at("2031-03-09T09:40:00Z"), external: { configured: true, last: at("2031-03-08T08:20:00Z"), lastError: null, bytes: 1 }, local: { dir: "/data/backups", persistent: true, where: "/data", bytes: 1, count: 1, freeBytes: 1 }, encrypted: true, deploy: null, migration: null, autoRelease: false, frozen: false, railwayVolumeBackups: null, retention: dp.clampRetention(), events: [] };
+  t("a healthy setup raises nothing", dp.protectionAlerts(base, now), []);
+  t("alerts: stale backup (over 36h), off-site copy over 9 days, no restore test in 5 weeks, failed deploy check", dp.protectionAlerts({ ...base, lastBackup: { ...base.lastBackup!, at: at("2031-03-08T08:00:00Z") }, external: { ...base.external, last: at("2031-02-27T00:00:00Z") }, lastVerifiedRestore: at("2031-01-20T00:00:00Z"), deploy: { at: now, ok: false, summary: "pg_dump missing", commit: null } }, now).map((a) => a.key), ["stale", "deploy", "offsite-stale", "restore"]);
+  t("no key and no off-site storage are warnings; off here means no alerts", [dp.protectionAlerts({ ...base, encrypted: false, external: { ...base.external, configured: false } }, now).map((a) => a.key), dp.protectionAlerts({ ...base, active: false, lastBackup: null }, now)], [["key", "offsite"], []]);
+  t("the next backup is 3:20 ET", dp.nextAt(at("2031-03-10T15:00:00Z"), 3, 20).toISOString(), "2031-03-11T07:20:00.000Z");
+  t("the next restore test is Sunday 4:40 ET", dp.nextAt(at("2031-03-10T15:00:00Z"), 4, 40, 0).toISOString(), "2031-03-16T08:40:00.000Z");
+  const perms = await import("../src/auth/permissions.js");
+  t("backups are the owner's unless someone is given backups.manage: no role preset has it, not even administrator", [perms.ROLES.filter((x) => x.id !== "owner" && x.permissions.includes("backups.manage")).map((x) => x.id), perms.permissionFor("GET", "/settings/data"), perms.permissionFor("POST", "/settings/data/12/download")], [[], "backups.manage", "backups.manage"]);
+  const reauth = await import("../src/auth/reauth.js");
+  t("every data-protection action asks for the password again", ["/settings/data/backup", "/settings/data/12/download", "/settings/data/12/recover", "/settings/data/retention"].every((x) => reauth.SENSITIVE.test(x)), true);
+  const { SCOPES } = await import("../src/ecosystem/contracts.js");
+  t("the bridge offers backup health to the owner's Ash HQ only, as an outbound indicator", [SCOPES["ash-hq"].some((x) => x.id === "out:backup.health"), SCOPES["entertainment-os"].some((x) => (x.id as string).includes("backup"))], [true, false]);
+  const { JOBS } = await import("../src/jobs/runner.js");
+  t("the backup and restore-test jobs are listed with their locks", JOBS.filter((j) => j.name === "data-backup" || j.name === "restore-test").map((j) => j.lock.includes("advisory")), [true, true]);
+  const idx = JSON.parse(readFileSync(new URL("../release/expected.json", import.meta.url), "utf8")) as { releases: Array<{ from: string; to: string; expect: string }> };
+  const migs = readdirSync(new URL("../src/db/migrations/", import.meta.url)).filter((f) => f.endsWith(".sql")).sort();
+  t("every guarded-release entry names real migrations and a file in release/, and the newest migration is covered from the previous one", [idx.releases.every((x) => migs.includes(x.from) && migs.includes(x.to) && readdirSync(new URL("../release/", import.meta.url)).includes(x.expect)), idx.releases.some((x) => x.from === migs.at(-2) && x.to === migs.at(-1))], [true, true]);
+}
+
 console.log(
   `\n${pass} passed, ${fail} failed\n`,
 );

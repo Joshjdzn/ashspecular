@@ -23,6 +23,8 @@ export async function s03DbTests(ctx: Ctx): Promise<void> {
   await bridgeIntegrity(ctx);
   await aiControls(ctx);
   await jobFencing(ctx);
+  const { dataProtectionTests } = await import("./test-db-dp.js");
+  await dataProtectionTests(ctx);
 }
 
 /** S03-F02: the release write freeze — changes refused plainly, sign-in still works, jobs skip, the bot leaves messages for the catch-up. */
