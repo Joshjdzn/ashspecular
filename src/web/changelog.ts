@@ -19,6 +19,20 @@ export interface Release {
 
 export const RELEASES: Release[] = [
   {
+    id: "2027-01-10-sprint-03-release-safety-identity",
+    title: "Specular HQ: safer releases, passkeys, access reviews and history that can't be lost",
+    changes: [
+      { text: "Passkeys: sign in with your phone or computer's lock (face, fingerprint or PIN). Add one on Your account; it counts as two-step sign-in.", href: "/account#passkeys" },
+      { text: "Sensitive changes (access, keys, payments, passkeys) ask you to confirm it's you if you signed in more than 15 minutes ago.", href: "/account/reauth" },
+      { text: "Access review: every account's real access, last sign-in and when it was last checked. Custom roles, and offboarding that ends sign-ins and hands open work back to scheduling while keeping history.", href: "/settings/security/access" },
+      { text: "Security history: sign-ins, access changes and offboarding in one list.", href: "/settings/security/events" },
+      { text: "Who's who: link the editor names typed on assignments to the right people. Suggestions only; nothing links until you choose.", href: "/people/reconcile" },
+      { text: "History is kept: a video with deliverables, a deliverable's versions and an invoice's work can't be deleted by accident, and every earlier channel name still finds the channel." },
+      { text: "Each area shows only what your role covers: production managers run the day without approvals, finance or policies; Inbox and the executive view follow the same rules." },
+      { text: "During a release the board pauses changes for a few minutes with a plain notice; reading still works, and Discord messages sent meanwhile are filed afterwards." },
+    ],
+  },
+  {
     id: "2027-01-03-sprint-02-operating-system",
     title: "Specular HQ: stronger sign-in, limited access that holds, and the studio's operating system",
     changes: [

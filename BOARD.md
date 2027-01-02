@@ -817,6 +817,46 @@ needs the network; nothing is stored offline).
 videos) come a page at a time, sorted and filtered on the server, so they
 open quickly however many videos there are.
 
+## Release safety, identity and history (Sprint 03)
+
+- **Passkeys.** On **Your account** → *Passkeys*, name one and press *Add a
+  passkey*; your device asks for its lock. Then *Sign in with a passkey* on the
+  sign-in page skips the password and counts as two-step. A passkey works only
+  on the board's real address (`PUBLIC_URL`). Remove one from the same list.
+- **Confirm it's you.** Changing access, keys, payments or passkeys asks for
+  your password again (and code, when two-step is on) if you signed in more
+  than 15 minutes ago.
+- **Access review** (Settings → Security → *Access review*) lists each
+  account's effective permissions, last sign-in and last review; mark one
+  reviewed. **Custom roles** are a named set of permissions applied to an
+  account (owner-only permissions can't be included). **Offboard** deactivates
+  the account, ends its sign-ins and temporary access, and returns its open
+  deliverables to scheduling; finished work stays theirs and the audit history
+  says who had what.
+- **Security history** (`/settings/security/events`): sign-ins, access and
+  offboarding events.
+- **Who's who** (`/people/reconcile`, from Team & workload): every editor name
+  typed on an assignment, with people it could be. Choose who it is (or *Not
+  someone on the team*); *Undo* puts it back. Ambiguous names are flagged and
+  never linked by themselves. Unknown channel names are listed with what the
+  rename history says they became.
+- **History that stays.** A video that has deliverables can't be deleted (the
+  day's empty-batch cleanup skips it); a deliverable keeps its versions and
+  extension requests; an expense on an invoice can't be voided on its own
+  (correct the invoice). Every channel rename is kept, so an old name still
+  finds the channel.
+- **Who sees what.** Each page needs its own permission, listed in one table
+  (`ROUTE_RULES`); a page nobody listed is refused. Production managers run the
+  day's work without approvals, finance, publications or policy changes.
+  Inbox, the executive view and the assistant show only items your role covers.
+- **Releases.** Before a release the board is put in a short write freeze:
+  changes answer with a plain "nothing was saved, try again in a few minutes",
+  sign-in and reading still work, background jobs wait, and the Discord bot
+  leaves new messages until the freeze lifts, then files each exactly once.
+  The release tooling refuses to run without an approved list of expected
+  changes, a backup proven to come from this database, and a rehearsal on a
+  copy (see DEPLOYMENT.md).
+
 ## Stronger sign-in and access (Sprint 02)
 
 - **Two-step sign-in.** On **Your account** (`/account`) set up an authenticator

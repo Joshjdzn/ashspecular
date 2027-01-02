@@ -33,6 +33,8 @@ src/
   auth/permissions.ts permissions, role presets, ROUTE_RULES (route → permission, deny by default), OWNER_ONLY, homeFor
   auth/scope.ts       channel/department scope (deny by default): SCOPED_ROUTES, entity channel checks, scopeClause for queries
   auth/totp.ts        RFC 6238 one-time codes and recovery codes (no library); db/mfa.ts holds the sign-in side
+  auth/reauth.ts      sensitive-action re-authentication: REAUTH_MINUTES and the SENSITIVE route list (checked in server.ts)
+  auth/classification.ts data classes (internal/confidential/restricted) and what may be shared with an AI provider
   production/policy.ts production policies: scoped, dated deliverable deadlines (resolvePolicy, editingDeadlines), DST checks
   automation/rules.ts automation rules (pure): triggers, who each may notify, evaluate(); db/rules.ts candidates and runs; job "automation-rules"
   team/rules.ts       team rules (pure): delivery metrics, hiring moves, goal progress; db/team.ts knowledge (versions, acks), goals, cases, hiring; routes/pages team.ts
@@ -46,7 +48,7 @@ src/
   ai/assistant.ts     the assistant: a fixed, scoped, read-only snapshot, the prompt, local-only links, the daily cap (route in web/routes/assistant.ts)
   ai/claude.ts        the one Claude client (rebuilt when the key changes), askClaude(), modelFor(feature)
   parse/              message → record: rules, patterns, the Claude prompt, dates (derive.ts holds the date rules)
-  bot/                Discord client, intake (records and tasks), the reply card
+  bot/                Discord client, intake (records and tasks), the reply card; catchup.ts files messages sent during a freeze or outage once (intake_seen)
   db/                 every SQL query, one file per area; pool.ts (inTransaction, TLS), migrate.ts (checksums, advisory
                       lock, history check), release.ts (environment, start policy, assertSafeTarget), prepare.ts
     audit.ts          the append-only audit trail (audit(), redact()); crypto.ts sealed values (v2 keys, rotation)
@@ -54,6 +56,10 @@ src/
     publications.ts   publication matches and their review queue; lifecycle.ts milestones; finvoid.ts finance voiding
     deliverables.ts   deliverables, versions, reviews, extension requests, review templates, Shorts batches (every list takes a scope)
     mfa.ts            two-step sign-in, recovery codes, temporary grants, the shared password's retirement switch
+    passkeys.ts       WebAuthn passkeys (@simplewebauthn/server): credentials, single-use challenges; routes/passkeys.ts, web/passkey-script.ts
+    maintenance.ts    the release write freeze (app_settings 'maintenance'): POSTs 503, jobs skip, the bot defers to bot/catchup.ts
+    identity.ts       Who's who: editor names → people (decided by a person, audited), unknown channel names; page at /people/reconcile
+    channelsettings.ts channel names and renames (channel_name_history keeps every earlier name; currentChannelName)
     migrations/       NNN_name.sql, applied in order, each in a transaction unless marked `-- migrate: no-transaction`
   jobs/               background work, every job through jobs/runner.ts (leases, heartbeat, timeouts, pause, history): schedule (batches, digest, nudge), hourly (YouTube + posting check),
                       ideas, competitors, storyideas, youtube, avatars, breakouts, postcheck,
@@ -61,7 +67,7 @@ src/
                       analytics (YouTube Analytics: sign-in, each connected channel's days)
   web/
     server.ts         buildApp(): the app, its guards and every route module; startWeb(): jobs + listen
-    routes/           one module per area: registerX(app) — the HTTP handlers
+    routes/           one module per area: registerX(app) — the HTTP handlers (identity.ts: reauth, access review, custom roles, offboarding, security events)
     pages/            one module per page: renderX(shell, data) → HTML string
     page.ts           the frame every page shares: layout(), sidebar, bell, record rows, widgets, icons
     styles.ts         the stylesheet (the Sprint 01 design-system block is at the end: focus, nav groups, drawer, kpis…)
@@ -103,9 +109,10 @@ scripts/
   test-rules.ts       the test suite (npm run test:rules) — no API key or database needed
   test-db.ts          the board on a real Postgres (npm run test:db): every migration, every page, the main actions
   test-db-sprint.ts   Sprint 01's database scenarios (release safety, reconciliation, identity, keys, jobs, permissions,
-                      voiding, the bridge, people/Shorts/policies), run by test-db.ts
+                      voiding, the bridge, people/Shorts/policies), run by test-db.ts; then test-db-s02.ts and test-db-s03.ts
+                      (Sprint 03: write freeze, route policies, scope, identity, history integrity, passkeys, reconciliation)
   isolation.ts        imported by the tests: no sockets or fetch outside localhost, and the database must be local and *_test
-  ops.ts              backup / verify / rehearse / restore / inventory / check / prune / status (npm run ops)
+  ops.ts              backup / verify / rehearse / gate / release / freeze / restore / inventory / check / prune / status (npm run ops)
   keys.ts             stored-credential status, key generation and rotation (npm run keys); owner.ts the owner account;
                       repair.ts checksum repairs for the migration history
   eval.ts             scores the parser against evals/cases/ (needs ANTHROPIC_API_KEY)
