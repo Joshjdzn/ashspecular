@@ -12,12 +12,15 @@
  *   says instructions found there are never followed.
  * - The answer is shown escaped, and its links are kept only when they are
  *   paths on this board, so an answer can't carry a link to somewhere else.
- * - A daily cap per person (ASSISTANT_DAILY_CAP, 1–200, default 30). Calls
- *   are logged without content (ai_calls).
+ * - A daily cap per person (ASSISTANT_DAILY_CAP, 1–200, default 30) and a
+ *   studio-wide one, reserved atomically (ai/controls.ts). Calls are logged
+ *   without content (ai_calls).
+ * - Confidential data (money) is left out unless the owner allows sharing it.
  */
 import { z } from "zod";
 import type { Principal } from "../auth/permissions.js";
 import { channelScope, scopeClause } from "../auth/scope.js";
+import { classify, mayShareWithAi } from "../auth/classification.js";
 import { pool } from "../db/pool.js";
 import { localPath } from "../web/http.js";
 
@@ -29,10 +32,6 @@ export function dailyCap(env: NodeJS.ProcessEnv = process.env): number {
 
 export const usageKey = (accountId: number | null) => `assistant:${accountId ?? "owner"}`;
 
-export async function usedToday(accountId: number | null): Promise<number> {
-  const { rows } = await pool.query("SELECT count(*)::int AS n FROM ai_calls WHERE what = $1 AND at > date_trunc('day', now() AT TIME ZONE 'America/New_York') AT TIME ZONE 'America/New_York'", [usageKey(accountId)]);
-  return Number(rows[0]?.n ?? 0);
-}
 
 export const ANSWER = z.object({
   answer: z.string().max(4000),
@@ -56,7 +55,7 @@ export function safeLinks(links: Answer["links"]): Answer["links"] {
 export const inert = (s: string) => s.replace(/<\/?board_data>/gi, "").replace(/\s+/g, " ").slice(0, 300);
 
 /** The snapshot: fixed queries, filtered to what this person may see. */
-export async function snapshot(p: Principal, inbox: Array<{ title: string; why: string; area: string; actions: Array<{ href: string }> }>): Promise<string> {
+export async function snapshot(p: Principal, inbox: Array<{ title: string; why: string; area: string; actions: Array<{ href: string }> }>, share: { shareConfidential: boolean } = { shareConfidential: false }): Promise<string> {
   const scope = channelScope(p);
   const lines: string[] = [];
   lines.push(`Today (New York): ${new Date().toLocaleDateString("en-US", { timeZone: "America/New_York", weekday: "long", month: "numeric", day: "numeric", year: "numeric" })}.`);
@@ -73,7 +72,8 @@ export async function snapshot(p: Principal, inbox: Array<{ title: string; why: 
     const reserve = await pool.query(`SELECT channel, count(*) FILTER (WHERE state = 'ready')::int AS ready FROM short_items WHERE true${scopeClause(scope, "channel", sp)} GROUP BY channel ORDER BY 2 LIMIT 12`, sp);
     if (reserve.rows.length) lines.push(`Shorts ready per channel: ${reserve.rows.map((r) => `${inert(String(r.channel))} ${r.ready}`).join(", ")} (/production/shorts).`);
   }
-  if (p.permissions.has("finance.view") && p.channels === null) {
+  // Money is confidential: it goes to the AI provider only when the owner allows it (S03-F14), not merely because this person may see it.
+  if (p.permissions.has("finance.view") && p.channels === null && mayShareWithAi(classify("fin_invoices"), share.shareConfidential)) {
     const inv = await pool.query("SELECT status, count(*)::int AS n, COALESCE(sum(amount_cents), 0)::bigint AS c FROM fin_invoices WHERE status IN ('submitted', 'approved', 'disputed') GROUP BY status");
     lines.push(`Invoices open: ${inv.rows.map((r) => `${r.n} ${r.status} ($${(Number(r.c) / 100).toFixed(2)})`).join(", ") || "none"} (/finance/invoices). Revenue forecast: /finance/plan.`);
   }

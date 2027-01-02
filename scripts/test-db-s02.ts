@@ -739,6 +739,8 @@ async function assistant({ t, pool, app }: Ctx): Promise<void> {
   process.env.ANTHROPIC_API_KEY = "test-key-not-used";
   process.env.ASSISTANT_DAILY_CAP = "2";
   await pool.query("INSERT INTO ai_calls (what, model, ok) VALUES ($1, 'x', true), ($1, 'x', true)", [usageKey(owner.id)]);
+  // Sprint 03 S03-F14: the cap counts atomic reservations (ai_usage_day); two used today.
+  await pool.query("INSERT INTO ai_usage_day (key, day, used) VALUES ($1, (now() AT TIME ZONE 'America/New_York')::date, 2) ON CONFLICT (key, day) DO UPDATE SET used = 2", [usageKey(owner.id)]);
   const capped = await app.inject({ method: "POST", url: "/assistant", headers: { cookie: boss, "content-type": "application/x-www-form-urlencoded" }, payload: "q=Hello" });
   t("past the daily cap it refuses before calling Claude", [capped.statusCode, Number((await pool.query("SELECT count(*)::int AS n FROM ai_calls WHERE what = $1", [usageKey(owner.id)])).rows[0].n)], [429, 2]);
   delete process.env.ASSISTANT_DAILY_CAP;

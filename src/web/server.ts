@@ -83,6 +83,7 @@ import { registerTeam } from "./routes/team.js";
 import { registerSystem } from "./routes/system.js";
 import { registerIdentity } from "./routes/identity.js";
 import { registerPasskeys } from "./routes/passkeys.js";
+import { registerAiSettings } from "./routes/aisettings.js";
 import { runRules } from "../db/rules.js";
 import { registerEcosystem } from "./routes/ecosystem.js";
 import { registerPeople } from "./routes/people.js";
@@ -428,6 +429,7 @@ export async function buildApp(opts: { everyRoute?: boolean; onRoute?: (method: 
     registerSystem(app);
     registerIdentity(app);
     registerPasskeys(app);
+    registerAiSettings(app);
     registerEcosystem(app);
     registerPeople(app);
   }

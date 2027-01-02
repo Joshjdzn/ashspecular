@@ -123,7 +123,7 @@ export const ROUTE_RULES: Rule[] = [
   { test: /^\/settings\/ecosystem(\/|$)/, get: "ecosystem.manage", post: "ecosystem.manage" },
   { test: /^\/settings\/data(\/|$)/, get: "data.recovery", post: "data.recovery" },
   // Secrets: API keys and spending limits are integration management, not general settings.
-  { test: /^\/settings\/(keys|limits)$/, get: "integrations.manage", post: "integrations.manage" },
+  { test: /^\/settings\/(keys|limits|ai)$/, get: "integrations.manage", post: "integrations.manage" },
   { test: /^\/settings\/policies(\/|$)/, get: "production.view", post: "policies.manage" },
   { test: /^\/settings(\/|$)/, get: "settings.manage", post: "settings.manage" },
   { test: /^\/audit(\/|$)/, get: "audit.view", post: "audit.view" },

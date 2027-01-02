@@ -21,6 +21,7 @@ export async function s03DbTests(ctx: Ctx): Promise<void> {
   await settlement(ctx);
   await scenarios(ctx);
   await bridgeIntegrity(ctx);
+  await aiControls(ctx);
 }
 
 /** S03-F02: the release write freeze — changes refused plainly, sign-in still works, jobs skip, the bot leaves messages for the catch-up. */
@@ -507,4 +508,32 @@ async function bridgeIntegrity({ t, pool, app }: Ctx): Promise<void> {
     if (before === undefined) delete process.env.ECOSYSTEM_BRIDGE_LIVE; else process.env.ECOSYSTEM_BRIDGE_LIVE = before;
     bridge.resetRateWindows();
   }
+}
+
+/** S03-F14: reservations are atomic (per person and studio-wide), the assistant can be switched off, and money isn't shared with the provider by default. */
+async function aiControls({ t, pool, app }: Ctx): Promise<void> {
+  const ai = await import("../src/ai/controls.js");
+  const { snapshot } = await import("../src/ai/assistant.js");
+  const acc = await import("../src/db/accounts.js");
+  await pool.query("INSERT INTO app_settings (key, value, secret) VALUES ('ai.global_daily_cap', '7', false) ON CONFLICT (key) DO UPDATE SET value = '7'");
+  const s = await ai.aiSettings();
+  // Twenty requests at once for one person with a cap of 5: exactly 5 get a place.
+  const burst = await Promise.all(Array.from({ length: 20 }, () => ai.reserve("assistant:9001", 5, s)));
+  t("twenty questions at once against a cap of five: exactly five are let through", [burst.filter((r) => r === null).length, await ai.usedTodayOf("assistant:9001")], [5, 5]);
+  const other = await Promise.all(Array.from({ length: 5 }, () => ai.reserve("assistant:9002", 5, s)));
+  t("…and the studio-wide cap (7) holds across people", [other.filter((r) => r === null).length, await ai.usedTodayOf("global"), other.find((r) => r)?.includes("studio")], [2, 7, true]);
+  await ai.release("assistant:9001");
+  t("a failed call gives its place back", await ai.usedTodayOf("assistant:9001"), 4);
+  const owner = await acc.ensureOwner();
+  const p = acc.principalOf(owner);
+  await pool.query("INSERT INTO fin_people (name) VALUES ('AI Share Test') ON CONFLICT DO NOTHING");
+  const closed = await snapshot(p, [], { shareConfidential: false });
+  const open = await snapshot(p, [], { shareConfidential: true });
+  t("invoice figures go to the provider only when the owner allows it, even for someone who can see them", [closed.includes("Invoices open"), open.includes("Invoices open")], [false, true]);
+  const cookie = `${acc.SESSION_COOKIE}=${await acc.createSession(owner.id)}`;
+  await app.inject({ method: "POST", url: "/settings/ai", headers: { cookie, "content-type": "application/x-www-form-urlencoded" }, payload: "globalDailyCap=99999&maxTokens=1500&budget=0&priceIn=0&priceOut=0" });
+  const after = await ai.aiSettings();
+  const page = await app.inject({ method: "GET", url: "/assistant", headers: { cookie } });
+  t("settings are clamped to their bounds; unticking the assistant switches it off", [after.globalDailyCap, ai.featureOn(after, "assistant"), page.body.includes("switched off")], [5000, false, true]);
+  await pool.query("DELETE FROM app_settings WHERE key LIKE 'ai.%'");
 }
