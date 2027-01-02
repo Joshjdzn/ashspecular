@@ -4052,6 +4052,9 @@ section("Data protection — tiers, retention, off-site signing, alerts, access"
   t("no key and no off-site storage are warnings; off here means no alerts", [dp.protectionAlerts({ ...base, encrypted: false, external: { ...base.external, configured: false } }, now).map((a) => a.key), dp.protectionAlerts({ ...base, active: false, lastBackup: null }, now)], [["key", "offsite"], []]);
   t("the next backup is 3:20 ET", dp.nextAt(at("2031-03-10T15:00:00Z"), 3, 20).toISOString(), "2031-03-11T07:20:00.000Z");
   t("the next restore test is Sunday 4:40 ET", dp.nextAt(at("2031-03-10T15:00:00Z"), 4, 40, 0).toISOString(), "2031-03-16T08:40:00.000Z");
+  const { restoreErrors } = await import("../src/ops/backup.js");
+  const newer = "pg_restore: error: could not execute query: ERROR:  unrecognized configuration parameter \"transaction_timeout\"\nCommand was: SET transaction_timeout = 0;\npg_restore: warning: errors ignored on restore: 1\n";
+  t("a newer pg_restore's transaction_timeout on an older server is tolerated; any other restore error still fails it", [restoreErrors(newer), restoreErrors(`${newer}pg_restore: error: could not execute query: ERROR:  relation "records" already exists\nCommand was: CREATE TABLE records ...\n`).length], [[], 1]);
   const perms = await import("../src/auth/permissions.js");
   t("backups are the owner's unless someone is given backups.manage: no role preset has it, not even administrator", [perms.ROLES.filter((x) => x.id !== "owner" && x.permissions.includes("backups.manage")).map((x) => x.id), perms.permissionFor("GET", "/settings/data"), perms.permissionFor("POST", "/settings/data/12/download")], [[], "backups.manage", "backups.manage"]);
   const reauth = await import("../src/auth/reauth.js");

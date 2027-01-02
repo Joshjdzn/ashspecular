@@ -74,6 +74,32 @@ export function run(cmd: string, args: string[], password: string, stdout?: Node
   });
 }
 
+/** Like run(), but resolves with the exit code and stderr instead of failing. */
+export function runCapture(cmd: string, args: string[], password: string): Promise<{ code: number; stderr: string }> {
+  return new Promise((ok, fail) => {
+    const p = spawn(cmd, args, { env: { ...process.env, PGPASSWORD: password }, stdio: ["ignore", "ignore", "pipe"] });
+    let err = "";
+    p.stderr?.on("data", (d) => (err += String(d)));
+    p.on("error", fail);
+    p.on("close", (code) => ok({ code: code ?? 1, stderr: err }));
+  });
+}
+
+/** Settings a newer client sets that an older server rejects; harmless for the data. */
+const TOLERATED = /unrecognized configuration parameter "(transaction_timeout)"/;
+
+/** pg_restore's errors, less the tolerated version differences (each error is its line plus the "Command was:" after it). */
+export function restoreErrors(stderr: string): string[] {
+  const lines = stderr.split("\n");
+  const out: string[] = [];
+  for (const [i, l] of lines.entries()) {
+    if (!/pg_restore: error:/.test(l)) continue;
+    const block = [l, lines[i + 1] ?? ""].join(" ");
+    if (!TOLERATED.test(block)) out.push(l.trim());
+  }
+  return out;
+}
+
 export function encryptionKey(env: NodeJS.ProcessEnv = process.env): Buffer | null {
   const raw = env.BACKUP_ENCRYPTION_KEY?.trim();
   if (!raw) return null;
@@ -296,7 +322,11 @@ export async function restore(metaPath: string, target: string): Promise<void> {
   const { path, cleanup } = await plainDump(meta, dir);
   try {
     const { url, password } = splitUrl(target);
-    await run(process.env.PG_RESTORE || "pg_restore", ["--no-owner", "--no-privileges", "--exit-on-error", `--dbname=${url}`, path], password);
+    // A newer pg_restore (17+) sets settings an older server doesn't know (transaction_timeout). Those, and only
+    // those, are tolerated; any other error fails the restore, and the inventory comparison checks every row after.
+    const { code, stderr } = await runCapture(process.env.PG_RESTORE || "pg_restore", ["--no-owner", "--no-privileges", `--dbname=${url}`, path], password);
+    const problems = restoreErrors(stderr);
+    if (code !== 0 && (problems.length || !/errors ignored on restore/.test(stderr))) throw new Error(`pg_restore exited ${code}: ${(problems.join("\n") || stderr).trim().slice(0, 800)}`);
   } finally {
     await cleanup();
   }
