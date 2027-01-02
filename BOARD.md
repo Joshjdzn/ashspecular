@@ -817,6 +817,67 @@ needs the network; nothing is stored offline).
 videos) come a page at a time, sorted and filtered on the server, so they
 open quickly however many videos there are.
 
+## Production, review and finance (Sprint 03)
+
+- **Where a video stands.** A video's page (`/production/video/<id>`) shows the
+  seventeen stages from topic selection to post-publication analytics. A step
+  the board never recorded shows *not tracked*; an inferred one says so.
+  Gaming skips the script and VO stages; Reading and Bits run through Shorts
+  batches. *Set up N deliverables* creates the ones the video's workflow needs
+  that aren't already tracked (as a deliverable, a narration assignment, your
+  own VO or an editing assignment). It never sets deadlines; doing it twice
+  changes nothing.
+- **Script review (A–I).** On a script deliverable, *Set up passes A–I*. Each
+  pass has instructions, a reviewer and a stage: passes in the same stage run
+  side by side, and a later stage waits. Reviewers see their passes on My
+  assignments and finish them at `/me/reviews/<id>`. A finding marked
+  *Blocks approval* holds approval until someone resolves it. A manager can
+  approve anyway with a written reason (recorded), but never a version
+  nobody looked at. Paste the script when handing in to get word counts and a
+  word-by-word comparison with the previous version.
+- **Moving cards.** The board can cancel, reopen, or approve what's waiting
+  for review. Asking for changes happens on the review page, with feedback,
+  and reopening approved work needs a reason. If someone changed the card
+  since you opened it, you're told and nothing is overwritten. The card lists
+  every state change.
+- **Bits.** Handing in on a Bits channel asks for the script, the panel count
+  and whether any artwork used AI. Bits are exactly 110 spoken words
+  (directions in [brackets] and labels like "Panel 3:" don't count) and 13–15
+  panels; a mismatch is flagged for the reviewer. AI artwork can't be handed in.
+- **Scheduling.** Counts deliverables, VO and editing assignments and your own
+  VOs, once each. Candidates are *recommended*, *eligible*, *at capacity*,
+  *unavailable*, *not their kind of work* or *roles unknown*, with reasons.
+  Giving work to someone who can't take it needs "Give anyway" with a reason.
+  Capacity is in units (a first cut is 2; revisions, thumbnails and finals ½);
+  set each person's on Team & workload → Capacity, or mark them as not taking
+  new work. Overdue work shows as a conflict. An editor name not matched to
+  a person shows as "Who is this?": match it in Who's who.
+- **Invoices.** Approving covers the oldest logged work up to the invoice's
+  amount (the last piece split if needed); the rest stays owed. Record each
+  payment with its amount (it defaults to what's still due): work is marked
+  paid only when it's fully covered. *Reverse* a wrong payment (it stays on
+  record), or *Adjust what's due* for a deduction or reimbursement, with a
+  note. Expense amounts never change. The same invoice number or document
+  twice is refused; an overlapping period with a similar amount asks you to
+  confirm; a payment reference can't be used twice on one invoice. *Worth a
+  look* lists older records that need checking, without changing them.
+- **Growth plan.** Months with no revenue recorded are left out of every rate
+  (and named on the page). There are three readings of growth (compound,
+  trend line, typical month), and conservative/expected/optimistic times to
+  the goal. Sliders re-run the simulation; *Save scenario* keeps the inputs
+  only.
+- **Settings → AI.** Switch the assistant on or off; set the studio's daily
+  question cap, the longest answer, a monthly budget, and token prices for
+  estimates (unset by default). See 30 days of use. Money figures go to the AI
+  provider only if you tick the sharing box. Saving needs a recent sign-in.
+- **Ecosystem bridge** (still off by default). A message ID reused for a
+  different message is refused. Revoking a connection, or removing a scope,
+  applies its retention choice (archive, remove or keep) to what it imported.
+  The owner-deadline export carries only your own VOs.
+- **Background jobs.** A job that loses its lease (timed out, or another
+  worker took over) can't write or send anything. Messages such as nudges,
+  missed posts and breakouts go out at most once.
+
 ## Release safety, identity and history (Sprint 03)
 
 - **Passkeys.** On **Your account** → *Passkeys*, name one and press *Add a

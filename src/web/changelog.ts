@@ -19,6 +19,20 @@ export interface Release {
 
 export const RELEASES: Release[] = [
   {
+    id: "2027-01-12-sprint-03-production-finance",
+    title: "Specular HQ: one lifecycle per video, pass-by-pass script review, and invoices that settle exactly",
+    changes: [
+      { text: "Each video shows its seventeen stages, from topic to post-publication analytics. Steps the board never recorded say \"not tracked\", never done or late. Set up its deliverables in one click: nothing already tracked elsewhere is duplicated.", href: "/production/control" },
+      { text: "Script review, pass by pass (A–I), each with its own reviewer and instructions. Blocking findings hold approval until resolved, and you can compare versions word by word. Reviewers work from My assignments.", href: "/production/deliverables" },
+      { text: "Approving checks it's still the version you looked at. If someone else changed a card while you had it open, you're told instead of overwriting their change. Every state change is kept on the card.", href: "/production/deliverables" },
+      { text: "Bits: exactly 110 spoken words and 13–15 panels, checked as work is handed in. AI artwork can't be handed in.", href: "/me" },
+      { text: "Scheduling sees all the work: VO and editing assignments and your own VOs, counted once. It only recommends people who do that kind of work, counts effort (a first cut is 2 units), flags overdue work, and lets you set each person's capacity.", href: "/production/schedule" },
+      { text: "Invoices settle exactly what's paid: a $100 invoice against $1,000 of work leaves $900 owed. Part payments, reversals and documented adjustments are supported, and duplicate invoices or payment references are caught.", href: "/finance/invoices" },
+      { text: "Growth plan: growth is measured over the months that actually passed. Months with no revenue recorded are left out, not counted as zero. Three forecast models give a range, with sliders and saved scenarios.", href: "/finance/plan" },
+      { text: "Settings → AI: switch the assistant on or off, studio-wide caps and budget, usage history, and whether money figures may be sent to the AI provider (off unless you allow it).", href: "/settings/ai" },
+    ],
+  },
+  {
     id: "2027-01-10-sprint-03-release-safety-identity",
     title: "Specular HQ: safer releases, passkeys, access reviews and history that can't be lost",
     changes: [

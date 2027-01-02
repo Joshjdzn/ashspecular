@@ -29,7 +29,7 @@ src/
   preflight.ts        imported first by every entrypoint: checkConfig() and guardProcess() before anything loads
   config.ts           settings read once at start (+ checkConfig: fail fast on bad values)
   process.ts          guardProcess (a stray rejection is logged, not fatal) and graceful shutdown: onShutdown(name, fn, order) on SIGTERM/SIGINT
-  context.ts          AsyncLocalStorage: who is acting (person, job, command, integration), the signed-in principal, a correlation id
+  context.ts          AsyncLocalStorage: who is acting (person, job, command, integration), the signed-in principal, a correlation id, and a job's lease fence (inTransaction checks it)
   auth/permissions.ts permissions, role presets, ROUTE_RULES (route → permission, deny by default), OWNER_ONLY, homeFor
   auth/scope.ts       channel/department scope (deny by default): SCOPED_ROUTES, entity channel checks, scopeClause for queries
   auth/totp.ts        RFC 6238 one-time codes and recovery codes (no library); db/mfa.ts holds the sign-in side
@@ -38,8 +38,10 @@ src/
   production/policy.ts production policies: scoped, dated deliverable deadlines (resolvePolicy, editingDeadlines), DST checks
   automation/rules.ts automation rules (pure): triggers, who each may notify, evaluate(); db/rules.ts candidates and runs; job "automation-rules"
   team/rules.ts       team rules (pure): delivery metrics, hiring moves, goal progress; db/team.ts knowledge (versions, acks), goals, cases, hiring; routes/pages team.ts
-  production/schedule.ts the scheduling service (pure): capacity grid, conflicts, ranked recommendations with reasons, what-if scenarios
-  production/deliverables.ts deliverable rules (pure): who may move what, Bits format check, review checklists, timeline bars, batch progress
+  production/schedule.ts the scheduling service (pure): canonicalItems (deliverables + legacy VO/edit + owner work, deduplicated), effort-based capacity, conflicts, candidate status with reasons, what-if scenarios
+  production/deliverables.ts deliverable rules (pure): TRANSITIONS and transitionProblem (the one state table), Bits format check, review checklists, timeline bars, batch progress
+  production/scriptreview.ts script review passes A–I (pure): stages, approval blockers, word diff (Myers); db/scriptreview.ts passes and findings
+  ai/controls.ts      AI cost and access controls: atomic daily reservations (ai_usage_day), settings, estimates, usage history; page routes/aisettings.ts
   ecosystem/          the Ecosystem Bridge (foundation only, off): contracts.ts (provisional protocol, scopes, zod schemas,
                       forbidden private fields), bridge.ts (connections, HMAC signing, inbound checks, exports)
   db/quality.ts       system health and data-quality checks (fixed SQL, read-only); routes/pages system.ts at /integrations/system
@@ -73,7 +75,7 @@ src/
     styles.ts         the stylesheet (the Sprint 01 design-system block is at the end: focus, nav groups, drawer, kpis…)
     csp.ts            Content-Security-Policy: SCRIPT_OPEN + applyNonce (a fresh nonce per page), BEHAVIOUR_SCRIPT (data- attributes
                       instead of inline handlers: data-confirm, data-autosubmit, data-copy, data-select…)
-    executive.ts      the Executive Overview's model; lifecycle.ts a video's honest stage history; integrations.ts each integration's state
+    executive.ts      the Executive Overview's model; lifecycle.ts a video's honest stage history (plus the seventeen CANONICAL_STAGES, WORKFLOW_TEMPLATES, plannedDeliverables); integrations.ts each integration's state
     people.ts         availability conflicts and workload (pure); shorts.ts the Shorts reserve (pure); videolist.ts list paging (pure)
     postcheck.ts      publication reconciliation: evidence, confirmed/probable/ambiguous/unmatched (pure)
     icons.ts          the Home Screen manifest and icons (PNG drawn in code; no service worker)
