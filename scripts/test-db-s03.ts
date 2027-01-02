@@ -18,6 +18,7 @@ export async function s03DbTests(ctx: Ctx): Promise<void> {
   await assignmentExceptions(ctx);
   await scriptReview(ctx);
   await generation(ctx);
+  await settlement(ctx);
 }
 
 /** S03-F02: the release write freeze — changes refused plainly, sign-in still works, jobs skip, the bot leaves messages for the catch-up. */
@@ -406,4 +407,46 @@ async function generation({ t, pool, app, today, shiftDate }: Ctx): Promise<void
   await post(); await post();
   const rows = (await pool.query("SELECT kind, due_at, idem_key FROM deliverables WHERE record_id = $1 ORDER BY kind", [rec])).rows;
   t("set up twice: each kind once, with its key and no invented deadline; the edit stays on the editing assignment; the owner's VO isn't duplicated", [rows.map((r) => r.kind), rows.every((r) => r.due_at === null), rows.every((r) => r.idem_key === `record:${rec}:${r.kind}`)], [["final", "script", "thumbnail"], true, true]);
+}
+
+/** S03-F10/F11 acceptance: $1,000 logged, a $100 invoice approved and paid — $900 stays outstanding; partial payments, reversals, duplicates. */
+async function settlement({ t, pool, app, today, shiftDate }: Ctx): Promise<void> {
+  const acc = await import("../src/db/accounts.js");
+  const owner = await acc.ensureOwner();
+  const cookie = `${acc.SESSION_COOKIE}=${await acc.createSession(owner.id)}`;
+  const form = { "content-type": "application/x-www-form-urlencoded", cookie };
+  const fin = Number((await pool.query("INSERT INTO fin_people (name) VALUES ('Settlement Contractor (synthetic)') RETURNING id")).rows[0].id);
+  const day = shiftDate(today, -10);
+  const ids: number[] = [];
+  for (const c of [60000, 40000]) ids.push(Number((await pool.query("INSERT INTO fin_expenses (amount_cents, date, person_id, type, status, payee) VALUES ($1, $2, $3, 'contractor', 'unpaid', 'Settlement') RETURNING id", [c, day, fin])).rows[0].id));
+  const add = (payload: string) => app.inject({ method: "POST", url: "/finance/invoices", headers: form, payload });
+  const created = await add(`person=${fin}&number=S-1&from=${day}&to=${day}&amount=100.00`);
+  const inv = Number(String(created.headers.location).split("/").pop());
+  await app.inject({ method: "POST", url: `/finance/invoices/${inv}/decide`, headers: form, payload: "to=approved" });
+  await app.inject({ method: "POST", url: `/finance/invoices/${inv}/paid`, headers: form, payload: `paidOn=${today}&reference=TRX-0001` });
+  const owed = async () => (await pool.query("SELECT COALESCE(sum(amount_cents), 0)::int AS n FROM fin_expenses WHERE person_id = $1 AND status <> 'paid'", [fin])).rows[0].n;
+  const amounts = (await pool.query("SELECT amount_cents FROM fin_expenses WHERE id = ANY($1) ORDER BY id", [ids])).rows.map((r) => Number(r.amount_cents));
+  t("acceptance: $1,000 logged, $100 invoiced, approved and paid — the invoice is paid, $1,000 of work is still unpaid ($900 owed beyond the $100 settled), and no expense amount changed", [(await pool.query("SELECT status FROM fin_invoices WHERE id = $1", [inv])).rows[0].status, await owed(), amounts], ["paid", 100000, [60000, 40000]]);
+  const page = await app.inject({ method: "GET", url: `/finance/invoices/${inv}`, headers: { cookie } });
+  t("the invoice shows it covers $100 of a $600 item, with the rest owed", [page.body.includes("part of $600"), page.body.includes("the rest stays owed")], [true, true]);
+  // A second invoice for the rest, paid in two parts; a duplicate reference is refused; a reversal reopens.
+  const dupNumber = await add(`person=${fin}&number=S-1&from=${day}&to=${day}&amount=900.00`);
+  t("the same invoice number again is refused", decodeURIComponent(String(dupNumber.headers.location)).includes("already on the board"), true);
+  const similar = await add(`person=${fin}&number=S-2&from=${day}&to=${day}&amount=101.00`);
+  t("an overlapping period with a similar amount asks to confirm", decodeURIComponent(String(similar.headers.location)).includes("separate invoice"), true);
+  const c2 = await add(`person=${fin}&number=S-2&from=${day}&to=${day}&amount=900.00`);
+  const inv2 = Number(String(c2.headers.location).split("/").pop());
+  await app.inject({ method: "POST", url: `/finance/invoices/${inv2}/decide`, headers: form, payload: "to=approved" });
+  await app.inject({ method: "POST", url: `/finance/invoices/${inv2}/paid`, headers: form, payload: `paidOn=${today}&reference=TRX-0002&amount=500.00` });
+  const partial = [(await pool.query("SELECT status FROM fin_invoices WHERE id = $1", [inv2])).rows[0].status, await owed()];
+  const again = await app.inject({ method: "POST", url: `/finance/invoices/${inv2}/paid`, headers: form, payload: `paidOn=${today}&reference=TRX-0002&amount=400.00` });
+  const reused = await app.inject({ method: "POST", url: `/finance/invoices/${inv2}/paid`, headers: form, payload: `paidOn=${today}&reference=TRX-0001&amount=400.00` });
+  t("a $500 part payment: still approved, the $600 item is now fully settled ($100 + $500), $400 owed; the same reference twice is refused; a reference from another invoice needs confirming", [partial, decodeURIComponent(String(again.headers.location)).includes("already recorded on this invoice"), decodeURIComponent(String(reused.headers.location)).includes("several invoices")], [["approved", 40000], true, true]);
+  await app.inject({ method: "POST", url: `/finance/invoices/${inv2}/paid`, headers: form, payload: `paidOn=${today}&reference=TRX-0003&amount=400.00` });
+  const paidAll = [(await pool.query("SELECT status FROM fin_invoices WHERE id = $1", [inv2])).rows[0].status, await owed()];
+  const pay = Number((await pool.query("SELECT id FROM fin_payments WHERE invoice_id = $1 AND reference = 'TRX-0003'", [inv2])).rows[0].id);
+  await app.inject({ method: "POST", url: `/finance/invoices/${inv2}/payments/${pay}/reverse`, headers: form, payload: "note=bounced+transfer" });
+  t("the rest paid: everything settled; reversing the last payment reopens the invoice and the $400 of work, keeping both entries", [paidAll, (await pool.query("SELECT status FROM fin_invoices WHERE id = $1", [inv2])).rows[0].status, await owed(), Number((await pool.query("SELECT count(*)::int AS n FROM fin_payments WHERE invoice_id = $1", [inv2])).rows[0].n)], [["paid", 0], "approved", 40000, 3]);
+  const disputed = await app.inject({ method: "POST", url: `/finance/invoices/${inv2}/decide`, headers: form, payload: "to=disputed&reason=check" });
+  t("an invoice with payments can't be disputed until they're reversed", decodeURIComponent(String(disputed.headers.location)).includes("reverse them first"), true);
 }

@@ -3980,6 +3980,22 @@ section("Canonical lifecycle — seventeen stages, templates, one authority per 
   t("setting up skips work recorded elsewhere, and what already exists", l.plannedDeliverables(l.templateFor("stories"), { kinds: ["thumbnail"], hasVoAssignment: true, ownerVo: false, hasEditor: true }).map((p) => `${p.kind}:${p.create ? "new" : p.why}`), ["script:new", "voiceover:tracked on the Narration page", "first_cut:tracked as the editing assignment", "thumbnail:already a deliverable", "final:new"]);
 }
 
+section("Invoice settlement — allocation, partial payments, duplicates (S03-F10, F11)");
+{
+  const inv = await import("../src/finance/invoices.js");
+  const work = [{ id: 1, date: "2031-01-03", outstandingCents: 40000 }, { id: 2, date: "2031-01-01", outstandingCents: 60000 }];
+  t("a $100 invoice against $1,000 of work covers $100 of the oldest work; $900 stays owed", inv.allocate(10000, work), [{ expenseId: 2, cents: 10000 }]);
+  t("an invoice for more than the work covers all of it (the excess is a discrepancy, not invented work)", inv.allocate(150000, work).reduce((n, a) => n + a.cents, 0), 100000);
+  t("the last piece is split when the invoice ends inside it", inv.allocate(70000, work), [{ expenseId: 2, cents: 60000 }, { expenseId: 1, cents: 10000 }]);
+  const ledger = [{ id: 1, kind: "payment" as const, amountCents: 4000, reversesId: null }, { id: 2, kind: "adjustment" as const, amountCents: -1000, reversesId: null }];
+  t("partial payment and a deduction: due $90, paid $40, $50 left", inv.invoiceBalance(10000, ledger), { dueCents: 9000, paidCents: 4000, balanceCents: 5000, state: "partly_paid" });
+  t("a reversal undoes a payment; paying more than due is an overpayment", [inv.invoiceBalance(10000, [...ledger, { id: 3, kind: "reversal", amountCents: 4000, reversesId: 1 }]).state, inv.invoiceBalance(10000, [{ id: 1, kind: "payment", amountCents: 12000, reversesId: null }]).state], ["unpaid", "overpaid"]);
+  t("payments settle the oldest allocation first", [...inv.settle(7000, [{ id: 10, cents: 6000 }, { id: 11, cents: 4000 }])], [[10, 6000], [11, 1000]]);
+  const existing = [{ id: 5, personId: 1, number: "INV-7", documentUrl: "https://d.example.com/a", periodStart: "2031-01-01", periodEnd: "2031-01-31", amountCents: 50000, status: "approved" }];
+  const d = (n: Partial<{ number: string; documentUrl: string; amountCents: number; personId: number }>) => inv.duplicateProblems({ personId: 1, number: "", documentUrl: "", periodStart: "2031-01-10", periodEnd: "2031-01-20", amountCents: 20000, ...n }, existing);
+  t("same number or same document from the same person is refused; an overlapping similar amount asks; another person or a void invoice doesn't count", [d({ number: "inv-7" }).refuse.length, d({ documentUrl: "https://d.example.com/a" }).refuse.length, d({ amountCents: 50400 }).confirm.length, d({ amountCents: 20000 }).confirm.length, d({ number: "INV-7", personId: 2 }).refuse.length, inv.duplicateProblems({ personId: 1, number: "INV-7", documentUrl: "", periodStart: "2031-01-10", periodEnd: "2031-01-20", amountCents: 1 }, [{ ...existing[0]!, status: "void" }]).refuse.length], [1, 1, 1, 0, 0, 0]);
+}
+
 console.log(
   `\n${pass} passed, ${fail} failed\n`,
 );

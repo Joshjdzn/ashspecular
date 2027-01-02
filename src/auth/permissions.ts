@@ -132,7 +132,7 @@ export const ROUTE_RULES: Rule[] = [
 
   // ── finance ──────────────────────────────────────────────────────────────
   { test: /^\/finance\/invoices\/\d+\/decide$/, post: "invoices.verify" },
-  { test: /^\/finance\/invoices\/(\d+\/paid|window)$/, post: "finance.reconcile" },
+  { test: /^\/finance\/invoices\/(\d+\/(paid|adjust|payments\/\d+\/reverse)|window)$/, post: "finance.reconcile" },
   { test: /^\/finance(\/|$)/, get: "finance.view", post: "finance.edit" },
 
   // ── production ───────────────────────────────────────────────────────────

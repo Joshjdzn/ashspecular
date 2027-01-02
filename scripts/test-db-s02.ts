@@ -628,7 +628,8 @@ async function invoices({ t, pool, app, today, shiftDate }: Ctx): Promise<void> 
   await post(`/finance/invoices/${id}/decide`, { to: "approved" }, boss);
   const approved = (await pool.query("SELECT status, calculated_cents, to_char(pay_window_start, 'YYYY-MM-DD') AS w FROM fin_invoices WHERE id = $1", [id])).rows[0];
   const { nextPayWindow } = await import("../src/finance/invoices.js");
-  t("approving links the logged work and places it in the next 22nd–25th window", [approved.status, Number(approved.calculated_cents), approved.w, Number((await pool.query("SELECT count(*)::int AS n FROM fin_invoice_expenses WHERE invoice_id = $1", [id])).rows[0].n)], ["approved", 20000, nextPayWindow(today, { start: 22, end: 25 }).start, 2]);
+  // Sprint 03 S03-F10: approval allocates work in fin_allocations (up to the invoiced amount), not whole-item links.
+  t("approving links the logged work and places it in the next 22nd–25th window", [approved.status, Number(approved.calculated_cents), approved.w, Number((await pool.query("SELECT count(*)::int AS n FROM fin_allocations WHERE invoice_id = $1 AND released_at IS NULL", [id])).rows[0].n)], ["approved", 20000, nextPayWindow(today, { start: 22, end: 25 }).start, 2]);
   const noRef = await post(`/finance/invoices/${id}/paid`, { paidOn: today, reference: "x" }, boss);
   const tomorrow = await post(`/finance/invoices/${id}/paid`, { paidOn: shiftDate(today, 1), reference: "TX-12345" }, boss);
   t("recording a payment needs a reference and a date that isn't in the future", [decodeURIComponent(String(noRef.headers.location)).includes("payment reference"), decodeURIComponent(String(tomorrow.headers.location)).includes("future"), (await pool.query("SELECT status FROM fin_invoices WHERE id = $1", [id])).rows[0].status], [true, true, "approved"]);
