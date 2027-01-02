@@ -8,6 +8,7 @@
  * approves it or asks for changes with feedback. Nothing here issues a strike,
  * a penalty or a pay change: lateness is reported, people decide.
  */
+import { CHANNELS } from "../catalog.js";
 
 export const DELIVERABLE_KINDS = ["script", "voiceover", "illustration", "first_cut", "revision", "thumbnail", "final", "short", "other"] as const;
 export type DeliverableKind = (typeof DELIVERABLE_KINDS)[number];
@@ -86,24 +87,43 @@ export function dueState(due: Date | null, state: DeliverableState, now = new Da
 
 // ── Bits (Sprint 02 §13): about 110 words, 13–15 panels, no AI imagery ─────
 
-export const BITS_RULES = { words: 110, wordsTolerance: 10, panelsMin: 13, panelsMax: 15 } as const;
+/** Bits format (Sprint 03): exactly 110 spoken words, 13–15 panels, never AI imagery. */
+export const BITS_RULES = { words: 110, panelsMin: 13, panelsMax: 15 } as const;
 
 export const wordCount = (text: string) => (text.trim().match(/[\p{L}\p{N}'’-]+/gu) ?? []).length;
 
 /**
- * Problems with a Bits script against the studio's format. Advisory: the
- * reviewer decides. AI imagery is a hard rule of company policy, so it is
- * always a problem, never a warning.
+ * The words a narrator says: stage directions in brackets or parentheses,
+ * and line labels like "Panel 3:", "SFX:" or "Narrator:", aren't spoken.
  */
-export function bitsProblems(input: { script: string; panels: number | null; aiImagery: boolean }): string[] {
+export function spokenWords(script: string): number {
+  const spoken = script
+    .replace(/\[[^\]]*\]|\([^)]*\)|\{[^}]*\}/g, " ")
+    .split(/\r?\n/)
+    .map((line) => line.replace(/^\s*(panel\s*\d+|sfx|music|narrator|vo|caption|scene\s*\d*)\s*[:.\-–—]\s*/i, ""))
+    .join(" ");
+  return wordCount(spoken);
+}
+
+export interface BitsCheck { words: number | null; panels: number | null; aiImagery: boolean; problems: string[]; blocking: boolean }
+
+/**
+ * A Bits version against the format. Words and panels are flagged for the
+ * reviewer, who decides; AI imagery is company policy, so it blocks handing in.
+ */
+export function bitsCheck(input: { script: string; panels: number | null; aiImagery: boolean }): BitsCheck {
   const out: string[] = [];
-  const w = wordCount(input.script);
-  if (Math.abs(w - BITS_RULES.words) > BITS_RULES.wordsTolerance) out.push(`${w} words: Bits scripts are about ${BITS_RULES.words}.`);
-  if (input.panels === null) out.push("How many panels? Bits have 13–15.");
+  const words = input.script.trim() ? spokenWords(input.script) : null;
+  if (words === null) out.push(`Paste the script so the words can be counted (Bits are exactly ${BITS_RULES.words} spoken words).`);
+  else if (words !== BITS_RULES.words) out.push(`${words} spoken words: Bits are exactly ${BITS_RULES.words} (${words > BITS_RULES.words ? `${words - BITS_RULES.words} over` : `${BITS_RULES.words - words} short`}).`);
+  if (input.panels === null) out.push(`How many panels? Bits have ${BITS_RULES.panelsMin}–${BITS_RULES.panelsMax}.`);
   else if (input.panels < BITS_RULES.panelsMin || input.panels > BITS_RULES.panelsMax) out.push(`${input.panels} panels: Bits have ${BITS_RULES.panelsMin}–${BITS_RULES.panelsMax}.`);
   if (input.aiImagery) out.push("AI imagery can't be used for Bits (company policy). The artwork has to be hand-made.");
-  return out;
+  return { words, panels: input.panels, aiImagery: input.aiImagery, problems: out, blocking: input.aiImagery };
 }
+
+/** The problems only (kept for callers that want a list). */
+export const bitsProblems = (input: { script: string; panels: number | null; aiImagery: boolean }) => bitsCheck(input).problems;
 
 // ── Review checklists ────────────────────────────────────────────────────────
 
@@ -146,3 +166,6 @@ export function batchProgress(target: number, states: string[]): { made: number;
   const left = Math.max(0, target - made);
   return { made, ready, posted, left, pct: target > 0 ? Math.min(100, Math.round((made / target) * 100)) : 0 };
 }
+
+/** Whether a channel is a Bits channel (its category in the catalog). */
+export const isBitsChannel = (channel: string) => CHANNELS.some((c) => c.name === channel && c.category === "bits");

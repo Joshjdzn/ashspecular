@@ -3689,7 +3689,10 @@ section("Production OS — deliverables, Bits format, timeline, batches (Sprint 
   const now = new Date("2027-01-10T12:00:00Z");
   t("due state: late, today, soon, later; finished work is never late", [d.dueState(new Date("2027-01-10T11:00:00Z"), "open", now), d.dueState(new Date("2027-01-10T20:00:00Z"), "open", now), d.dueState(new Date("2027-01-12T12:00:00Z"), "changes", now), d.dueState(new Date("2027-01-20T12:00:00Z"), "open", now), d.dueState(new Date("2027-01-01T12:00:00Z"), "approved", now), d.dueState(null, "open", now)], ["late", "today", "soon", "later", "done", "none"]);
   const words = (n: number) => Array.from({ length: n }, (_, i) => `word${i}`).join(" ");
-  t("Bits: about 110 words and 13–15 panels passes", d.bitsProblems({ script: words(112), panels: 14, aiImagery: false }), []);
+  t("Bits: exactly 110 spoken words and 13–15 panels passes", d.bitsProblems({ script: words(110), panels: 14, aiImagery: false }), []);
+  t("Bits: 112 or 108 words is flagged with how far off it is (no tolerance)", [d.bitsProblems({ script: words(112), panels: 14, aiImagery: false }), d.bitsProblems({ script: words(108), panels: 14, aiImagery: false })], [["112 spoken words: Bits are exactly 110 (2 over)."], ["108 spoken words: Bits are exactly 110 (2 short)."]]);
+  t("Bits: directions in brackets and line labels aren't spoken", d.spokenWords("Panel 1: The door creaks open. [SFX: creak]\nNarrator: Nobody (pause) was there.\nSFX: wind"), 8);
+  t("Bits: AI imagery blocks handing in; words and panels only flag", [d.bitsCheck({ script: words(110), panels: 14, aiImagery: true }).blocking, d.bitsCheck({ script: words(90), panels: 9, aiImagery: false }).blocking], [true, false]);
   t("Bits: too long, too few panels, and AI imagery are each named", d.bitsProblems({ script: words(160), panels: 9, aiImagery: true }).length, 3);
   t("Bits: AI imagery is always a problem (company policy)", d.bitsProblems({ script: words(110), panels: 14, aiImagery: true }).some((p) => p.includes("AI imagery")), true);
   t("word count handles apostrophes and punctuation", d.wordCount("It's a cat — isn't it? Yes."), 6);

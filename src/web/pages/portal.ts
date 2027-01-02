@@ -5,7 +5,7 @@
  */
 import type { Deliverable, Extension, Version } from "../../db/deliverables.js";
 import { ORG_TZ, TEAM_TZ, renderIn, usDate } from "../../parse/derive.js";
-import { KIND_LABEL, STATE_LABEL, dueState } from "../../production/deliverables.js";
+import { BITS_RULES, KIND_LABEL, STATE_LABEL, dueState, isBitsChannel } from "../../production/deliverables.js";
 import { esc, safeUrl } from "../html.js";
 import { layout, pageHeader } from "../page.js";
 
@@ -48,6 +48,11 @@ export function renderPortalDeliverable(d: Deliverable, detail: { versions: Vers
       <form method="post" action="/me/deliverables/${d.id}/submit" class="acctform">
         <label>Link to your work <input name="link" type="url" inputmode="url" placeholder="https://…" maxlength="1000"></label>
         <label>Note (optional) <textarea name="note" rows="3" maxlength="2000"></textarea></label>
+        ${isBitsChannel(d.channel) ? `<fieldset class="bitsfmt"><legend>Bits format</legend>
+          <label>The script <textarea name="script" rows="6" maxlength="20000" placeholder="Exactly ${BITS_RULES.words} spoken words. Directions in [brackets] aren't counted."></textarea></label>
+          <label>Panels <input name="panels" type="number" inputmode="numeric" min="1" max="99" placeholder="${BITS_RULES.panelsMin}–${BITS_RULES.panelsMax}"></label>
+          <label class="check"><input type="checkbox" name="ai" value="1"> Some artwork was made with AI</label>
+          <p class="hint">AI imagery can't be used for Bits (company policy). Words and panels are checked for the reviewer.</p></fieldset>` : ""}
         <button class="btn small">Hand in</button></form></section>` : ""}
     ${d.state !== "approved" && d.state !== "cancelled" ? `<section class="panel"><h2>Need more time?</h2>
       ${pending ? `<p>You asked for ${esc(both(pending.requestedDue))}. The manager will answer here.</p>` : `<form method="post" action="/me/deliverables/${d.id}/extension" class="acctform">

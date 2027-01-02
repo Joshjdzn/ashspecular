@@ -852,6 +852,13 @@ button.nav { border: 0; cursor: pointer; font-family: var(--ui); }
 .ftip b { display: block; font-family: var(--display); font-size: 13px; }
 /* sign-out: the note on the sign-in page after signing out */
 .login .note { color: var(--dim); font-size: 13px; margin-bottom: 10px; }
+/* Bits format check (Sprint 03) */
+.bitsfmt { border: 1px solid var(--line); border-radius: 12px; padding: 10px 12px; display: flex; flex-direction: column; gap: 8px; min-width: 0; max-width: 100%; }
+.bitsfmt textarea { width: 100%; }
+.bitscheck { border-radius: 10px; padding: 8px 12px; margin: 8px 0; font-size: 13px; background: var(--sunk); }
+.bitscheck.bc-warn { border-left: 3px solid var(--warn); }
+.bitscheck.bc-ok { border-left: 3px solid var(--ok); }
+.bitscheck ul { margin: 4px 0 0 18px; padding: 0; }
 /* Passkeys (Sprint 03 §7): a quieter second way in under the password form. */
 .login form.passkey-login { background: none; padding: 12px 0 0; }
 .login form.passkey-login button { background: transparent; color: var(--text); border: 1px solid var(--line); }

@@ -94,6 +94,13 @@ export function renderDeliverables(shell: Shell, list: Deliverable[], f: BoardFi
     <section class="panel dboard">${body}</section>`);
 }
 
+/** The Bits format check recorded with a version, for the reviewer. */
+function bitsSummary(checks: unknown): string {
+  const b = (checks as { bits?: { words: number | null; panels: number | null; problems: string[] } } | null)?.bits;
+  if (!b) return "";
+  return `<div class="bitscheck ${b.problems.length ? "bc-warn" : "bc-ok"}"><strong>Bits format:</strong> ${b.words ?? "?"} spoken words · ${b.panels ?? "?"} panels${b.problems.length ? `<ul>${b.problems.map((p) => `<li>${esc(p)}</li>`).join("")}</ul>` : " — matches the format."}</div>`;
+}
+
 const ACTION_LABEL: Record<string, string> = { submit: "handed in", review: "reviewed", cancel: "cancelled", reopen: "reopened" };
 
 export function renderDeliverable(shell: Shell, d: Deliverable, detail: { versions: Version[]; extensions: Extension[]; transitions?: Array<{ from: string; to: string; action: string; reason: string; by: string; at: Date }> }, templates: ReviewTemplate[], flash = ""): string {
@@ -114,6 +121,7 @@ export function renderDeliverable(shell: Shell, d: Deliverable, detail: { versio
       <form method="post" action="/production/deliverables/extensions/${pending.id}/decide"><input type="hidden" name="approve" value="0"><button class="clear secondary">Keep the deadline</button></form></div></section>` : ""}
     ${d.state === "submitted" && latest ? `<section class="panel" id="review"><h2>Review version ${latest.version}</h2>
       ${safeUrl(latest.link) ? `<p><a href="${esc(safeUrl(latest.link))}" rel="noopener noreferrer" target="_blank">Open what was handed in ↗</a></p>` : ""}${latest.note ? `<blockquote>${esc(latest.note)}</blockquote>` : ""}
+      ${bitsSummary(latest.checks)}
       <form method="post" action="/production/deliverables/${d.id}/review" class="acctform"><input type="hidden" name="v" value="${d.rowVersion}">
         ${tmpl.map((t) => `<fieldset><legend>${esc(t.name)}</legend><input type="hidden" name="template" value="${esc(t.slug)}">${t.items.map((it, i) => `<label class="check"><input type="checkbox" name="tick" value="${esc(t.slug)}:${i}"> ${esc(it)}</label>`).join("")}</fieldset>`).join("")}
         <label>Feedback for ${esc(d.personName ?? "the person")} <textarea name="feedback" rows="4" maxlength="4000" placeholder="What's good, and what needs to change"></textarea></label>

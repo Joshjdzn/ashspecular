@@ -14,6 +14,7 @@ export async function s03DbTests(ctx: Ctx): Promise<void> {
   await reconciliation(ctx);
   await transitions(ctx);
   await canonicalSchedule(ctx);
+  await bitsHandIn(ctx);
 }
 
 /** S03-F02: the release write freeze — changes refused plainly, sign-in still works, jobs skip, the bot leaves messages for the catch-up. */
@@ -300,4 +301,26 @@ async function canonicalSchedule({ t, pool, today, shiftDate }: Ctx): Promise<vo
   t("an editing assignment shows in scheduling until the video gets a first-cut deliverable; then it's counted once", [before.map((i) => [i.source, i.holder]), after.map((i) => i.source)], [[["edit", "Canon Editor"]], ["deliverable"]]);
   const limited = await scheduleFacts({ kind: "some", channels: new Set(["Specular Manga"]) } as never, today);
   t("a manager limited to other channels doesn't see that work or the owner's row", [limited.items.some((i) => i.recordId === rec), limited.people.some((p) => p.id === 0)], [false, false]);
+}
+
+/** Bits: the format is checked as work is handed in; AI imagery can't be handed in; the reviewer sees the check. */
+async function bitsHandIn({ t, pool, app }: Ctx): Promise<void> {
+  const acc = await import("../src/db/accounts.js");
+  const { CHANNELS } = await import("../src/catalog.js");
+  const bits = CHANNELS.find((c) => c.category === "bits")!.name;
+  const person = Number((await pool.query("INSERT INTO people (display_name, roles) VALUES ('Bits Artist (synthetic)', ARRAY['artist']) RETURNING id")).rows[0].id);
+  const account = Number((await pool.query("INSERT INTO accounts (email, display_name, role, status, person_id) VALUES ('bits3@x.example.com', 'Bits Artist', 'editor', 'active', $1) RETURNING id", [person])).rows[0].id);
+  const cookie = `${acc.SESSION_COOKIE}=${await acc.createSession(account)}`;
+  const id = Number((await pool.query("INSERT INTO deliverables (channel, kind, person_id) VALUES ($1, 'script', $2) RETURNING id", [bits, person])).rows[0].id);
+  const form = { "content-type": "application/x-www-form-urlencoded", cookie };
+  const page = await app.inject({ method: "GET", url: `/me/deliverables/${id}`, headers: { cookie } });
+  const ai = await app.inject({ method: "POST", url: `/me/deliverables/${id}/submit`, headers: form, payload: `link=${encodeURIComponent("https://example.com/b")}&panels=14&ai=1&script=${encodeURIComponent("word ".repeat(110))}` });
+  const state = async () => (await pool.query("SELECT state FROM deliverables WHERE id = $1", [id])).rows[0].state;
+  t("a Bits hand-in asks for the script and panels; with AI artwork it's refused and nothing is handed in", [page.body.includes("Bits format"), decodeURIComponent(String(ai.headers.location)).includes("company policy"), await state()], [true, true, "open"]);
+  const off = await app.inject({ method: "POST", url: `/me/deliverables/${id}/submit`, headers: form, payload: `link=${encodeURIComponent("https://example.com/b")}&panels=14&script=${encodeURIComponent("word ".repeat(112))}` });
+  const checks = (await pool.query("SELECT checks FROM deliverable_versions WHERE deliverable_id = $1", [id])).rows[0]?.checks;
+  t("112 words is handed in but flagged, and the check is kept with the version", [decodeURIComponent(String(off.headers.location)).includes("2 over"), await state(), checks?.bits?.words], [true, "submitted", 112]);
+  const owner = await acc.ensureOwner();
+  const review = await app.inject({ method: "GET", url: `/production/deliverables/${id}`, headers: { cookie: `${acc.SESSION_COOKIE}=${await acc.createSession(owner.id)}` } });
+  t("the reviewer sees the format check", review.body.includes("112 spoken words"), true);
 }

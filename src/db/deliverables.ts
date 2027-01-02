@@ -19,7 +19,7 @@ export interface Deliverable {
   /** Bumped on every change (S03-F08): a form carries it, and a stale one is refused instead of overwriting. */
   rowVersion: number;
 }
-export interface Version { id: number; version: number; link: string; note: string; submittedBy: string; submittedAt: Date; review: "pending" | "approved" | "changes"; feedback: string; checklist: unknown; reviewedBy: string | null; reviewedAt: Date | null }
+export interface Version { id: number; version: number; link: string; note: string; checks: unknown; submittedBy: string; submittedAt: Date; review: "pending" | "approved" | "changes"; feedback: string; checklist: unknown; reviewedBy: string | null; reviewedAt: Date | null }
 export interface Extension { id: number; requestedDue: Date; previousDue: Date | null; reason: string; state: "pending" | "approved" | "declined"; requestedBy: string; decidedBy: string | null; createdAt: Date }
 
 const SELECT = `SELECT d.*, pe.display_name AS person_name, r.title AS record_title, to_char(r.air_date, 'YYYY-MM-DD') AS air,
@@ -62,7 +62,7 @@ export async function deliverableDetail(id: number): Promise<{ versions: Version
     pool.query("SELECT * FROM deliverable_extensions WHERE deliverable_id = $1 ORDER BY created_at DESC", [id]),
   ]);
   return {
-    versions: v.rows.map((r) => ({ id: Number(r.id), version: Number(r.version), link: String(r.link), note: String(r.note), submittedBy: String(r.submitted_by), submittedAt: r.submitted_at, review: r.review, feedback: String(r.feedback), checklist: r.checklist, reviewedBy: r.reviewed_by, reviewedAt: r.reviewed_at })),
+    versions: v.rows.map((r) => ({ id: Number(r.id), version: Number(r.version), link: String(r.link), note: String(r.note), checks: r.checks ?? null, submittedBy: String(r.submitted_by), submittedAt: r.submitted_at, review: r.review, feedback: String(r.feedback), checklist: r.checklist, reviewedBy: r.reviewed_by, reviewedAt: r.reviewed_at })),
     extensions: x.rows.map((r) => ({ id: Number(r.id), requestedDue: r.requested_due, previousDue: r.previous_due, reason: String(r.reason), state: r.state, requestedBy: String(r.requested_by), decidedBy: r.decided_by, createdAt: r.created_at })),
   };
 }
@@ -111,7 +111,7 @@ async function touch(c: Db, id: number, expectedVersion: number | null | undefin
 }
 
 /** The person hands in a version. Only from To do or Changes asked; the deliverable goes to review. */
-export async function submitVersion(id: number, v: { link: string; note: string; by: string }): Promise<{ ok: true; version: number } | { ok: false; reason: string }> {
+export async function submitVersion(id: number, v: { link: string; note: string; by: string; checks?: unknown }): Promise<{ ok: true; version: number } | { ok: false; reason: string }> {
   return inTransaction(async (c) => {
     const { rows } = await c.query("SELECT state FROM deliverables WHERE id = $1 FOR UPDATE", [id]);
     if (!rows[0]) return { ok: false, reason: "Not found." };
@@ -120,7 +120,7 @@ export async function submitVersion(id: number, v: { link: string; note: string;
     if (!moved.ok) return { ok: false, reason: "This can't take a new version now." };
     const n = await c.query("SELECT COALESCE(max(version), 0) + 1 AS n FROM deliverable_versions WHERE deliverable_id = $1", [id]);
     const version = Number(n.rows[0].n);
-    await c.query("INSERT INTO deliverable_versions (deliverable_id, version, link, note, submitted_by) VALUES ($1, $2, $3, $4, $5)", [id, version, v.link, v.note, v.by]);
+    await c.query("INSERT INTO deliverable_versions (deliverable_id, version, link, note, submitted_by, checks) VALUES ($1, $2, $3, $4, $5, $6)", [id, version, v.link, v.note, v.by, v.checks === undefined ? null : JSON.stringify(v.checks)]);
     await audit({ action: "deliverable.submitted", entityType: "deliverable", entityId: id, after: { version } }, c);
     return { ok: true, version };
   });

@@ -23,7 +23,7 @@ import { dateIn, shiftDate } from "../../parse/derive.js";
 import { loadOne, scriptReview } from "../../db/lifecycle.js";
 import { pool } from "../../db/pool.js";
 import { ORG_TZ, instantIn } from "../../parse/derive.js";
-import { DELIVERABLE_KINDS, DELIVERABLE_STATES, boardAction, checklistResult, type DeliverableKind, type DeliverableState } from "../../production/deliverables.js";
+import { DELIVERABLE_KINDS, DELIVERABLE_STATES, bitsCheck, boardAction, checklistResult, isBitsChannel, type DeliverableKind, type DeliverableState } from "../../production/deliverables.js";
 import { safeUrl } from "../html.js";
 import { formId, formText, safeDate } from "../http.js";
 import { renderError } from "../page.js";
@@ -192,7 +192,7 @@ export function registerDeliverables(app: FastifyInstance): void {
     return reply.type("text/html").header("Cache-Control", "private, no-store").send(renderPortalDeliverable(d, await deliverableDetail(d.id), formText(request.query.msg).slice(0, 200)));
   });
 
-  app.post<{ Params: { id: string }; Body: { link?: string; note?: string } }>("/me/deliverables/:id/submit", async (request, reply) => {
+  app.post<{ Params: { id: string }; Body: { link?: string; note?: string; script?: string; panels?: string; ai?: string } }>("/me/deliverables/:id/submit", async (request, reply) => {
     const d = await mine(request, formId(request.params.id));
     if (!d) return notFound(reply);
     const raw = formText(request.body?.link).slice(0, 1000);
@@ -200,8 +200,12 @@ export function registerDeliverables(app: FastifyInstance): void {
     if (raw && !link) return reply.redirect(`/me/deliverables/${d.id}?msg=${encodeURIComponent("The link has to start with https:// (Frame.io, Google Drive, Dropbox…).")}`);
     const note = formText(request.body?.note).slice(0, 2000);
     if (!link && !note) return reply.redirect(`/me/deliverables/${d.id}?msg=${encodeURIComponent("Add a link to your work, or a note.")}`);
-    const r = await submitVersion(d.id, { link, note, by: request.principal?.label ?? "" });
-    return reply.redirect(`/me/deliverables/${d.id}?msg=${encodeURIComponent(r.ok ? `Version ${r.version} handed in. You'll see the feedback here.` : r.reason)}`);
+    // Bits: the format is checked as it's handed in (exact words, panels); AI imagery can't be handed in at all.
+    const check = isBitsChannel(d.channel) ? bitsCheck({ script: String(request.body?.script ?? "").slice(0, 20_000), panels: /^\d{1,3}$/.test(request.body?.panels ?? "") ? Number(request.body?.panels) : null, aiImagery: request.body?.ai === "1" }) : null;
+    if (check?.blocking) return reply.redirect(`/me/deliverables/${d.id}?msg=${encodeURIComponent(check.problems.find((p) => p.includes("AI imagery"))!)}`);
+    const r = await submitVersion(d.id, { link, note, by: request.principal?.label ?? "", ...(check ? { checks: { bits: check } } : {}) });
+    const flagged = check?.problems.length ? ` Format: ${check.problems.join(" ")}` : "";
+    return reply.redirect(`/me/deliverables/${d.id}?msg=${encodeURIComponent(r.ok ? `Version ${r.version} handed in. You'll see the feedback here.${flagged}` : r.reason)}`);
   });
 
   app.post<{ Params: { id: string }; Body: { date?: string; time?: string; reason?: string } }>("/me/deliverables/:id/extension", async (request, reply) => {
