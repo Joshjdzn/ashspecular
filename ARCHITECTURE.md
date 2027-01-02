@@ -120,6 +120,8 @@ scripts/
                       test-db-dp.ts: data protection against a local signature-checking S3 stand-in)
   isolation.ts        imported by the tests: no sockets or fetch outside localhost, and the database must be local and *_test
   ops.ts              backup / verify / rehearse / gate / release / freeze / restore / inventory / check / prune / status / since / protect (npm run ops)
+  rehearse-production.ts  the production rehearsal (npm run rehearse:production, under railway run): a read-only copy of
+                      production restored locally, migrated, and checked for records, sign-in, credentials and pages
   keys.ts             stored-credential status, key generation and rotation (npm run keys); owner.ts the owner account;
                       repair.ts checksum repairs for the migration history
   eval.ts             scores the parser against evals/cases/ (needs ANTHROPIC_API_KEY)

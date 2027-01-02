@@ -115,8 +115,11 @@ settings in Railway or with a storage provider.
 3. **Off-site storage** (`BACKUP_S3_*`): any S3-compatible bucket.
    Cloudflare R2 and Backblaze B2 both have free allowances that cover a
    database this size. Create a bucket for Specular HQ only, and a key limited
-   to that bucket. **This is a new outside service, so the owner chooses it.**
-   Nothing is sent until these variables are set.
+   to that bucket. **Backblaze B2 is the chosen provider:** the exact steps
+   are in RELEASE_READINESS.md §1. Nothing is sent until these variables are
+   set. Afterwards, **Test off-site storage** on the page (or `npm run ops --
+   protect offsite-test`) proves upload, listing, download, decryption and
+   deletion all work.
 4. **Railway's own volume backups** on the Postgres service (Railway → the
    Postgres service → Backups: daily, weekly, monthly, where your plan offers
    them). They're a second, independent copy. Confirm them on the Data
@@ -177,7 +180,8 @@ Never restore over the live database.
    you're sure.
 
 Command-line equivalents: `npm run ops -- protect` (status),
-`protect backup`, `protect restore-test`, and `protect retention`.
+`protect backup`, `protect restore-test`, `protect offsite-test`, and
+`protect retention`.
 
 ## Independence from Ash HQ and Entertainment OS
 
