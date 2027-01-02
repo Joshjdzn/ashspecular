@@ -120,6 +120,9 @@ export function startDecision(status: MigrationStatus, env: NodeJS.ProcessEnv = 
 
 /** Bring the schema to where the code needs it, or stop with a plain reason. */
 export async function ensureSchema(): Promise<void> {
+  // A guarded migration that stopped part-way may have left the database read only: undo that first.
+  const protection = await import("../ops/protection.js");
+  await protection.recoverDrain().catch((err) => console.error("[release] couldn't check for a leftover drain:", err));
   const files = await readMigrationFiles();
   const exists = await pool.query("SELECT to_regclass('public.schema_migrations') AS t");
   const applied = exists.rows[0]?.t
@@ -132,9 +135,8 @@ export async function ensureSchema(): Promise<void> {
   if (decision.action === "refuse") {
     // AUTO_RELEASE=on: a protected database is migrated by the guarded release (backup, rehearsal on a copy,
     // exact checks before and after), or not at all — never by a plain start (ops/protection.ts).
-    const { autoReleaseEnabled, guardedRelease } = await import("../ops/protection.js");
-    if (decision.status.pending.length && !historyProblem(decision.status) && autoReleaseEnabled()) {
-      const applied = await guardedRelease();
+    if (decision.status.pending.length && !historyProblem(decision.status) && protection.autoReleaseEnabled(process.env, marker)) {
+      const applied = await protection.guardedRelease();
       console.log(`[release] guarded migration applied ${applied.length} change(s)`);
       return;
     }

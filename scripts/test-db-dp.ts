@@ -141,16 +141,63 @@ export async function dataProtectionTests(ctx: Ctx): Promise<void> {
     process.env.BACKUP_S3_SECRET_ACCESS_KEY = "test-secret";
     t("a wrong storage key is refused by the store and recorded as a failed copy", [bad.ok, s3.refused() > 0, (await pool.query("SELECT ok FROM protection_events WHERE kind = 'external' ORDER BY id DESC LIMIT 1")).rows[0].ok], [false, true, false]);
     await dp.copyOffsite(first.id);
-    const noKey = process.env.BACKUP_ENCRYPTION_KEY;
-    delete process.env.BACKUP_ENCRYPTION_KEY;
-    t("without BACKUP_ENCRYPTION_KEY nothing is copied off-site", (await dp.copyOffsite(first.id)).message.includes("BACKUP_ENCRYPTION_KEY"), true);
-    process.env.BACKUP_ENCRYPTION_KEY = noKey;
+    const keyVars = ["BACKUP_ENCRYPTION_KEY", "DATA_ENCRYPTION_KEY", "SESSION_SECRET", "LEGACY_KEY_SECRET"] as const;
+    const keySaved = Object.fromEntries(keyVars.map((k) => [k, process.env[k]]));
+    const noKeys = () => { for (const k of keyVars) delete process.env[k]; };
+    const restoreKeys = () => { for (const k of keyVars) if (keySaved[k] !== undefined) process.env[k] = keySaved[k]; };
+    noKeys();
+    t("with no key at all (none set, nothing to derive one from) nothing is copied off-site", (await dp.copyOffsite(first.id)).message.includes("BACKUP_ENCRYPTION_KEY"), true);
+    restoreKeys();
     await pool.query("UPDATE backup_catalog SET external_error = NULL");
 
     // ── the restore test, from the off-site copy ──
     const rt = await dp.withProtectionLock(() => dp.restoreTest({ actor: "test" }));
     t("the restore test downloads the off-site copy, restores it into a temporary database and every row matches", [rt.ok, rt.message.includes("off-site"), (await dp.catalogEntry(first.id))?.rehearsalOk], [true, true, true]);
     t("…and the temporary database and files are gone afterwards", [(await pool.query("SELECT count(*)::int AS n FROM pg_database WHERE datname LIKE 'specular_restoretest_%'")).rows[0].n, readdirSync(dir).some((f) => f.startsWith(".restoretest"))], [0, false]);
+
+    // ── the vault: a redeploy wipes the container's disk; the vault database still has the backup ──
+    t("each checked backup is also kept in the vault database", Boolean((await dp.catalogEntry(first.id))?.vaultAt), true);
+    const hidden = join(dir, ".hidden");
+    mkdirSync(hidden, { recursive: true });
+    const { renameSync } = await import("node:fs");
+    for (const f of [first.file, first.metaFile, first.inventoryFile]) renameSync(join(dir, f), join(hidden, f));
+    process.env.BACKUP_S3_ENDPOINT = "";
+    const fromVault = await dp.withProtectionLock(() => dp.restoreTest({ actor: "test", id: first.id }));
+    process.env.BACKUP_S3_ENDPOINT = s3.url;
+    t("with the local files gone (a redeploy) the restore test restores from the vault, row for row", [fromVault.ok, fromVault.message.includes("vault")], [true, true]);
+    for (const f of [first.file, first.metaFile, first.inventoryFile]) renameSync(join(hidden, f), join(dir, f));
+
+    // ── draining other writers (an older deployment that ignores the freeze) ──
+    const pgm = (await import("pg")).default;
+    const outsider = new pgm.Client({ connectionString: process.env.DATABASE_URL });
+    await outsider.connect();
+    outsider.on("error", () => undefined);
+    await dp.withProtectionLock(async () => {
+      await dp.drainWriters();
+      let oldConn = "alive";
+      try { await outsider.query("SELECT 1"); } catch { oldConn = "ended"; }
+      // Another process (the old deployment) connecting now: psql, without this process's opt-out.
+      const { execFileSync } = await import("node:child_process");
+      const env = { ...process.env };
+      delete env.PGOPTIONS;
+      let lateWrite = "written";
+      try { execFileSync("psql", [process.env.DATABASE_URL!, "-v", "ON_ERROR_STOP=1", "-qc", "INSERT INTO app_settings (key, value, secret) VALUES ('drain.test', 'x', false)"], { env, stdio: ["ignore", "ignore", "pipe"] }); } catch (err) { lateWrite = /read-only/.test(String((err as { stderr?: Buffer }).stderr ?? err)) ? "refused" : String(err); }
+      await pool.query("INSERT INTO app_settings (key, value, secret) VALUES ('drain.own', 'x', false) ON CONFLICT (key) DO NOTHING");
+      t("during a guarded migration other connections are ended and new ones can't write; the release's own can", [oldConn, lateWrite, (await pool.query("SELECT 1 FROM app_settings WHERE key = 'drain.own'")).rows.length], ["ended", "refused", 1]);
+      await dp.undrainWriters();
+    });
+    const after2 = new pgm.Client({ connectionString: process.env.DATABASE_URL });
+    await after2.connect();
+    await after2.query("INSERT INTO app_settings (key, value, secret) VALUES ('drain.test', 'x', false) ON CONFLICT (key) DO NOTHING");
+    await after2.end();
+    t("…and afterwards everyone can write again", (await pool.query("SELECT 1 FROM app_settings WHERE key = 'drain.test'")).rows.length, 1);
+    const dbName = String((await pool.query("SELECT current_database() AS d")).rows[0].d);
+    await pool.query(`ALTER DATABASE "${dbName}" SET default_transaction_read_only = on`);
+    t("a drain left behind by a release that died is undone at the next start", await dp.recoverDrain(), true);
+    const after3 = new pgm.Client({ connectionString: process.env.DATABASE_URL });
+    await after3.connect();
+    await after3.query("DELETE FROM app_settings WHERE key LIKE 'drain.%'");
+    await after3.end();
 
     // ── concurrency ──
     let busy = "";
@@ -229,11 +276,11 @@ export async function dataProtectionTests(ctx: Ctx): Promise<void> {
     // ── Inbox and bridge ──
     const { protectionItems } = await import("../src/web/inbox.js");
     process.env.BACKUP_DIR = join(tmpdir(), "specular-dp-nowhere");
-    delete process.env.BACKUP_ENCRYPTION_KEY;
+    noKeys();
     const ownerItems = await protectionItems(new Set(["backups.manage"]));
     const noItems = await protectionItems(new Set(["production.view"]));
     process.env.BACKUP_DIR = dir;
-    process.env.BACKUP_ENCRYPTION_KEY = noKey;
+    restoreKeys();
     t("backup problems reach the Inbox of whoever holds backups.manage, nobody else", [ownerItems.some((i) => i.title.includes("encrypted")), noItems.length], [true, 0]);
     const health = await dp.backupHealth();
     t("the bridge's backup health is times and pass/fail only (no records, files or names)", Object.keys(health).sort(), ["alerts", "lastBackupAt", "lastBackupChecked", "lastOffsiteAt", "lastRestoreTestAt", "lastRestoreTestOk", "offsiteConfigured"]);

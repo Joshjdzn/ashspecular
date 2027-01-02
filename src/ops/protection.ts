@@ -26,17 +26,18 @@
 import { spawn } from "node:child_process";
 import { createHash } from "node:crypto";
 import { existsSync, statfsSync } from "node:fs";
-import { mkdir, readdir, readFile, rm, stat, unlink, writeFile } from "node:fs/promises";
+import { mkdir, open, readdir, readFile, rm, stat, unlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { basename, join, resolve } from "node:path";
+import { basename, dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import pg from "pg";
 import { appCommit, appliedHistory, backup, canUnseal, client, decryptFile, encryptFile, encryptionKey, evidenceProblems, keyId, readMeta, rehearse, sha256File, verify, type BackupMeta } from "./backup.js";
 import { compareInventories, rowDiff, takeInventory, TRANSFORMS, type ExpectedChange, type Inventory, type TransformName } from "./inventory.js";
 import { expectedProblems, historySha, sealManifest } from "./manifest.js";
 import { deleteObject, getToFile, headObject, listObjects, putFile, s3Config, type S3Config } from "./s3.js";
-import { pool } from "../db/pool.js";
+import { APP_NAME, pool } from "../db/pool.js";
 import { ORG_TZ, dateIn } from "../parse/derive.js";
+import { onShutdown } from "../process.js";
 
 // ── tiers and retention (pure) ─────────────────────────────────────────────
 
@@ -110,6 +111,7 @@ export interface CatalogEntry {
   externalAt: Date | null;
   externalRemovedAt: Date | null;
   removedAt: Date | null;
+  vaultAt?: Date | null;
 }
 
 const RETENTION_KEY: Record<Tier, keyof Retention | null> = { daily: "daily", weekly: "weekly", monthly: "monthly", "pre-deploy": "preDeploy", manual: "manual", "pre-migration": null };
@@ -205,13 +207,15 @@ export async function protectionActive(env: NodeJS.ProcessEnv = process.env): Pr
 export const PROTECTION_LOCK = 7_305_224_410_202n;
 
 export class LockBusyError extends Error { override name = "LockBusyError"; }
+/** The backend holding the protection lock (this process), kept out of the drain below. */
+let lockPid: number | null = null;
 
 export async function withProtectionLock<T>(work: () => Promise<T>, opts: { waitMs?: number } = {}): Promise<T> {
   const c = await pool.connect();
   try {
     const until = Date.now() + (opts.waitMs ?? 0);
     for (;;) {
-      if ((await c.query("SELECT pg_try_advisory_lock($1) AS ok", [PROTECTION_LOCK.toString()])).rows[0]?.ok) break;
+      if ((await c.query("SELECT pg_try_advisory_lock($1) AS ok", [PROTECTION_LOCK.toString()])).rows[0]?.ok) { lockPid = Number((await c.query("SELECT pg_backend_pid() AS p")).rows[0].p); break; }
       if (Date.now() >= until) throw new LockBusyError("another backup, restore test or migration is running");
       await new Promise((r) => setTimeout(r, 2_000));
     }
@@ -229,7 +233,7 @@ export async function withProtectionLock<T>(work: () => Promise<T>, opts: { wait
 
 const hasTable = async (name: string) => Boolean((await pool.query("SELECT to_regclass($1) AS t", [`public.${name}`])).rows[0]?.t);
 
-export type EventKind = "backup" | "check" | "external" | "restore_test" | "prune" | "deploy_check" | "migration" | "recovery" | "alert" | "config";
+export type EventKind = "backup" | "check" | "external" | "restore_test" | "prune" | "deploy_check" | "migration" | "recovery" | "alert" | "config" | "vault";
 
 /** Recorded; failures also go to the log with [protection]. Never throws. */
 export async function event(kind: EventKind, ok: boolean, summary: string, extra: { catalogId?: number | null; actor?: string; detail?: unknown } = {}): Promise<void> {
@@ -246,6 +250,7 @@ const rowToEntry = (r: Record<string, unknown>): CatalogEntry => ({
   id: Number(r.id), file: String(r.file), tier: r.tier as Tier, createdAt: r.created_at as Date, bytes: Number(r.bytes ?? 0), pinned: Boolean(r.pinned),
   checkOk: (r.check_ok as boolean | null) ?? null, rehearsalOk: (r.rehearsal_ok as boolean | null) ?? null, externalKey: (r.external_key as string | null) ?? null,
   externalAt: (r.external_at as Date | null) ?? null, externalRemovedAt: (r.external_removed_at as Date | null) ?? null, removedAt: (r.removed_at as Date | null) ?? null,
+  vaultAt: (r.vault_at as Date | null) ?? null,
 });
 
 export async function catalog(limit = 500): Promise<Array<CatalogEntry & { metaFile: string; inventoryFile: string; encrypted: boolean; schemaLast: string | null; rows: number | null; pinReason: string; checkedAt: Date | null; rehearsedAt: Date | null; externalError: string | null; removedReason: string | null; appCommit: string | null }>> {
@@ -277,7 +282,7 @@ async function addToCatalog(meta: BackupMeta, tier: Tier, pinReason: string): Pr
 
 // ── taking and checking a backup ───────────────────────────────────────────
 
-export interface TakenBackup { id: number | null; meta: BackupMeta; metaPath: string; dir: string; checkOk: boolean; lines: string[] }
+export interface TakenBackup { id: number | null; meta: BackupMeta; metaPath: string; dir: string; checkOk: boolean; lines: string[]; vaulted: boolean }
 
 /** A backup of DATABASE_URL into the backup folder, checked, catalogued and journalled. Call under the lock. */
 export async function takeBackup(tier: Tier, opts: { actor?: string; pinReason?: string } = {}): Promise<TakenBackup> {
@@ -307,7 +312,18 @@ export async function takeBackup(tier: Tier, opts: { actor?: string; pinReason?:
   }
   if (id !== null) await pool.query("UPDATE backup_catalog SET checked_at = now(), check_ok = $2 WHERE id = $1", [id, checkOk]);
   await event("check", checkOk, checkOk ? "checksum and archive read back" : `check failed: ${lines.join("; ").slice(0, 300)}`, { catalogId: id, actor: opts.actor });
-  return { id, meta, metaPath, dir, checkOk, lines };
+  let vaulted = false;
+  if (checkOk) {
+    try {
+      await vaultPut(dir, [meta.file, metaName(meta.file), meta.inventoryFile]);
+      vaulted = true;
+      if (id !== null) await pool.query("UPDATE backup_catalog SET vault_at = now() WHERE id = $1", [id]);
+      await event("vault", true, "kept in the backup vault database (survives a redeploy)", { catalogId: id, actor: opts.actor });
+    } catch (err) {
+      await event("vault", false, `couldn't keep a copy in the vault database: ${errText(err)}`, { catalogId: id, actor: opts.actor });
+    }
+  }
+  return { id, meta, metaPath, dir, checkOk, lines, vaulted };
 }
 
 export const errText = (err: unknown) => String(err instanceof Error ? err.message : err).replace(/postgres(ql)?:\/\/[^\s"']+/gi, "<database url>").slice(0, 400);
@@ -322,15 +338,17 @@ export async function copyOffsite(id: number, c: S3Config | null = s3Config()): 
   const key = encryptionKey();
   if (!key) return record(id, false, "BACKUP_ENCRYPTION_KEY is not set: nothing leaves Railway unencrypted");
   if (!e.encrypted) return record(id, false, "this backup isn't encrypted, so it isn't copied off-site");
-  const { dir } = backupDir();
+  const work = join(tmpdir(), `specular-offsite-${process.pid}-${Date.now()}`);
   const sealed: string[] = [];
   try {
-    if (!existsSync(join(dir, e.file))) return record(id, false, "the local file is gone (retention or a redeploy); the next backup will be copied");
-    if ((await sha256File(join(dir, e.file))) !== (await pool.query("SELECT sha256 FROM backup_catalog WHERE id = $1", [id])).rows[0].sha256) return record(id, false, "the local file's checksum doesn't match: not copying a damaged backup");
+    const metaPath = await materialize(e, work);
+    if (!metaPath) return record(id, false, "the backup's files aren't on this server or in the vault any more; the next backup will be copied");
+    const dir = dirname(metaPath);
+    if ((await sha256File(join(dir, e.file))) !== (await pool.query("SELECT sha256 FROM backup_catalog WHERE id = $1", [id])).rows[0].sha256) return record(id, false, "the file's checksum doesn't match: not copying a damaged backup");
     const objectKey = await putFile(c, e.file, join(dir, e.file), await sha256File(join(dir, e.file)));
     let bytes = (await stat(join(dir, e.file))).size;
     for (const f of [e.metaFile, e.inventoryFile]) {
-      const out = join(dir, `.${f}.${process.pid}.enc`);
+      const out = join(tmpdir(), `.${f}.${process.pid}.enc`);
       sealed.push(out);
       await encryptFile(join(dir, f), out, key);
       await putFile(c, `${f}.enc`, out, await sha256File(out));
@@ -345,6 +363,7 @@ export async function copyOffsite(id: number, c: S3Config | null = s3Config()): 
     return record(id, false, errText(err));
   } finally {
     for (const f of sealed) await unlink(f).catch(() => undefined);
+    await rm(work, { recursive: true, force: true }).catch(() => undefined);
   }
   async function record(catalogId: number, ok: boolean, message: string) {
     await pool.query("UPDATE backup_catalog SET external_error = $2 WHERE id = $1", [catalogId, message]).catch(() => undefined);
@@ -402,6 +421,113 @@ export async function fetchOffsite(e: { file: string; metaFile: string; inventor
   return join(into, e.metaFile);
 }
 
+// ── the vault: backups kept in Postgres, outliving a redeploy ──────────────
+
+/**
+ * The board's container disk is wiped by every redeploy unless a volume is
+ * attached. So each checked backup (dump, metadata, inventory — the dump
+ * already encrypted) is also kept in a separate database on the same server,
+ * specular_backup_vault, in 8 MB parts with its checksum. It's not off-site
+ * (that's B2), and it's never inside the app's own database or its backups.
+ */
+export const VAULT_DB = "specular_backup_vault";
+const PART = 8 * 1024 * 1024;
+
+async function vaultClient(): Promise<pg.Client> {
+  const exists = (await pool.query("SELECT 1 FROM pg_database WHERE datname = $1", [VAULT_DB])).rows.length;
+  if (!exists) await pool.query(`CREATE DATABASE "${VAULT_DB}"`).catch((err) => { if (!/already exists/.test(String(err))) throw err; });
+  const u = new URL(process.env.DATABASE_URL!);
+  u.pathname = `/${VAULT_DB}`;
+  const c = client(u.toString());
+  await c.connect();
+  await c.query("CREATE TABLE IF NOT EXISTS vault_files (name TEXT PRIMARY KEY, sha256 TEXT NOT NULL, bytes BIGINT NOT NULL, parts INTEGER NOT NULL, stored_at TIMESTAMPTZ NOT NULL DEFAULT now())");
+  await c.query("CREATE TABLE IF NOT EXISTS vault_parts (name TEXT NOT NULL, part INTEGER NOT NULL, data BYTEA NOT NULL, PRIMARY KEY (name, part))");
+  return c;
+}
+
+export async function vaultPut(dir: string, names: string[]): Promise<void> {
+  const c = await vaultClient();
+  try {
+    for (const name of names) {
+      const path = join(dir, name);
+      const sha = await sha256File(path);
+      const { size } = await stat(path);
+      const fh = await open(path, "r");
+      await c.query("BEGIN");
+      try {
+        await c.query("DELETE FROM vault_parts WHERE name = $1", [name]);
+        let part = 0;
+        for (let off = 0; off < size || part === 0; off += PART, part++) {
+          const buf = Buffer.alloc(Math.min(PART, size - off));
+          await fh.read(buf, 0, buf.length, off);
+          await c.query("INSERT INTO vault_parts (name, part, data) VALUES ($1, $2, $3)", [name, part, buf]);
+          if (size === 0) { part++; break; }
+        }
+        await c.query("INSERT INTO vault_files (name, sha256, bytes, parts) VALUES ($1, $2, $3, $4) ON CONFLICT (name) DO UPDATE SET sha256 = $2, bytes = $3, parts = $4, stored_at = now()", [name, sha, size, part]);
+        await c.query("COMMIT");
+      } catch (err) {
+        await c.query("ROLLBACK").catch(() => undefined);
+        throw err;
+      } finally {
+        await fh.close();
+      }
+    }
+  } finally {
+    await c.end().catch(() => undefined);
+  }
+}
+
+/** Write a vaulted file to `dest`, checking its checksum. False when the vault doesn't have it. */
+export async function vaultGet(name: string, dest: string): Promise<boolean> {
+  const c = await vaultClient();
+  try {
+    const f = (await c.query("SELECT sha256, parts FROM vault_files WHERE name = $1", [name])).rows[0];
+    if (!f) return false;
+    const fh = await open(dest, "w", 0o600);
+    try {
+      for (let p = 0; p < Number(f.parts); p++) {
+        const row = (await c.query("SELECT data FROM vault_parts WHERE name = $1 AND part = $2", [name, p])).rows[0];
+        if (!row) throw new Error(`vault copy of ${name} is missing part ${p}`);
+        await fh.write(row.data as Buffer);
+      }
+    } finally {
+      await fh.close();
+    }
+    if ((await sha256File(dest)) !== f.sha256) throw new Error(`vault copy of ${name} doesn't match its checksum`);
+    return true;
+  } finally {
+    await c.end().catch(() => undefined);
+  }
+}
+
+export async function vaultDelete(names: string[]): Promise<void> {
+  const c = await vaultClient();
+  try {
+    await c.query("DELETE FROM vault_parts WHERE name = ANY ($1)", [names]);
+    await c.query("DELETE FROM vault_files WHERE name = ANY ($1)", [names]);
+  } finally {
+    await c.end().catch(() => undefined);
+  }
+}
+
+/**
+ * A catalogued backup's files in one folder, for a check, restore or copy:
+ * the backup folder when they're there, else fetched from the vault into
+ * `work`. Null when neither has them.
+ */
+export async function materialize(e: { file: string; metaFile: string; inventoryFile: string }, work: string): Promise<string | null> {
+  const { dir } = backupDir();
+  if ([e.file, e.metaFile, e.inventoryFile].every((f) => existsSync(join(dir, f)))) return join(dir, e.metaFile);
+  try {
+    await mkdir(work, { recursive: true, mode: 0o700 });
+    for (const f of [e.file, e.metaFile, e.inventoryFile]) if (!(await vaultGet(f, join(work, f)))) return null;
+    return join(work, e.metaFile);
+  } catch (err) {
+    console.error("[protection] couldn't read the vault:", errText(err));
+    return null;
+  }
+}
+
 // ── temporary databases (restore tests and rehearsals) ─────────────────────
 
 const TEMP_PREFIXES = ["specular_restoretest_", "specular_releasetest_"] as const;
@@ -454,12 +580,14 @@ export async function restoreTest(opts: { actor?: string; id?: number } = {}): P
   let source = "local";
   try {
     await sweepTempDatabases();
-    let metaPath = join(dir, pick.metaFile);
+    let metaPath: string | null;
     if (c && pick.externalKey && !pick.externalRemovedAt) {
       metaPath = await fetchOffsite(pick, work, c);
       source = "off-site";
-    } else if (!existsSync(join(dir, pick.file))) {
-      throw new Error("the local file is gone and there's no off-site copy");
+    } else {
+      metaPath = await materialize(pick, work);
+      if (metaPath?.startsWith(work)) source = "vault";
+      if (!metaPath) throw new Error("the backup's files aren't on this server, in the vault, or off-site");
     }
     const { meta, dir: from } = await readMeta(metaPath);
     const evidence = await evidenceProblems(meta, from);
@@ -497,6 +625,7 @@ export async function applyRetention(actor = "system"): Promise<string> {
       if (existsSync(join(dir, f))) await import("node:fs/promises").then((m) => m.rename(join(dir, f), join(dir, ".pruned", f)));
     }
     await pool.query("UPDATE backup_catalog SET removed_at = now(), removed_reason = $2 WHERE id = $1", [e.id, p.reason]);
+    await vaultDelete([e.file, e.metaFile, e.inventoryFile]).catch((err) => console.error("[protection] couldn't remove a vault copy:", errText(err)));
     moved.push(e.file);
   }
   // Delete what was moved aside more than PRUNED_GRACE_DAYS ago (never a catalogued entry still kept).
@@ -588,7 +717,94 @@ export async function deployCheck(): Promise<void> {
 
 // ── the guarded migration (AUTO_RELEASE) ───────────────────────────────────
 
-export const autoReleaseEnabled = (env: NodeJS.ProcessEnv = process.env) => env.AUTO_RELEASE?.trim().toLowerCase() === "on";
+/**
+ * The guarded migration: on in production and staging, or on a database
+ * marked so, unless AUTO_RELEASE=off; anywhere else only with AUTO_RELEASE=on.
+ * A protected database is never migrated any other way (release.ts).
+ */
+export function autoReleaseEnabled(env: NodeJS.ProcessEnv = process.env, marked: string | null = null): boolean {
+  const v = env.AUTO_RELEASE?.trim().toLowerCase();
+  if (v === "on") return true;
+  if (v === "off") return false;
+  const e = (env.APP_ENV?.trim().toLowerCase() || env.RAILWAY_ENVIRONMENT_NAME?.trim().toLowerCase() || (env.NODE_ENV === "production" ? "production" : "")) as string;
+  return e === "production" || e === "staging" || marked === "production" || marked === "staging";
+}
+
+// ── draining every other writer during a migration ────────────────────────
+
+/**
+ * The freeze (app_settings 'maintenance') stops this code's own writes, but
+ * an older deployment that doesn't know it (Phase 00) keeps writing until
+ * Railway stops it. So during a guarded migration the database itself
+ * refuses writes from every other connection: new sessions default to read
+ * only, existing ones are ended (their transactions roll back; the bot
+ * catches up Discord messages it missed). This process's own connections opt
+ * out. Always undone afterwards, and at the next start if the process died.
+ */
+/** Ends every other process's sessions on this database; this process's (named APP_NAME) are left alone. */
+const ENDS_OTHERS = "SELECT count(*)::int AS n FROM (SELECT pg_terminate_backend(pid) FROM pg_stat_activity WHERE datname = current_database() AND backend_type = 'client backend' AND pid <> pg_backend_pid() AND pid <> $1 AND application_name IS DISTINCT FROM $2) t";
+const setWritable = (c: { query: (sql: string) => Promise<unknown> }) => c.query("SET default_transaction_read_only = off");
+/**
+ * This process's own new connections (the pool's and the backup tools', and
+ * the child processes it starts) opt out of read only through PGOPTIONS,
+ * which node-postgres and libpq read for every new connection.
+ */
+const WRITABLE = "-c default_transaction_read_only=off";
+let savedPgOptions: string | undefined;
+const optOut = () => { savedPgOptions = process.env.PGOPTIONS; process.env.PGOPTIONS = [savedPgOptions, WRITABLE].filter(Boolean).join(" "); };
+const optBackIn = () => { if (savedPgOptions === undefined) delete process.env.PGOPTIONS; else process.env.PGOPTIONS = savedPgOptions; };
+
+export async function drainWriters(): Promise<string> {
+  const db = String((await pool.query("SELECT current_database() AS d")).rows[0].d);
+  if (!/^[A-Za-z0-9_-]{1,63}$/.test(db)) throw new Error("unexpected database name");
+  optOut();
+  const c = await pool.connect();
+  try {
+    await setWritable(c);
+    await c.query(`ALTER DATABASE "${db}" SET default_transaction_read_only = on`);
+    const { rows } = await c.query(ENDS_OTHERS, [lockPid ?? 0, APP_NAME]);
+    return `${rows[0].n} other connection(s) ended; new ones are read only`;
+  } finally {
+    c.release(true);
+  }
+}
+
+export async function undrainWriters(): Promise<void> {
+  const c = await pool.connect();
+  try {
+    await setWritable(c);
+    const db = String((await c.query("SELECT current_database() AS d")).rows[0].d);
+    if (/^[A-Za-z0-9_-]{1,63}$/.test(db)) await c.query(`ALTER DATABASE "${db}" RESET default_transaction_read_only`);
+    // Sessions opened during the drain keep read only for their lifetime: end them so everyone reconnects writable.
+    await c.query(ENDS_OTHERS, [lockPid ?? 0, APP_NAME]);
+  } finally {
+    c.release(true);
+    optBackIn();
+  }
+}
+
+/** At start: a drain left behind by a release that died (no one holds the lock) is undone. */
+export async function recoverDrain(): Promise<boolean> {
+  const c = await pool.connect();
+  try {
+    await setWritable(c);
+    const { rows } = await c.query("SELECT 1 FROM pg_db_role_setting s JOIN pg_database d ON d.oid = s.setdatabase WHERE d.datname = current_database() AND s.setrole = 0 AND 'default_transaction_read_only=on' = ANY (s.setconfig)");
+    if (!rows.length) return false;
+    const free = (await c.query("SELECT pg_try_advisory_lock($1) AS ok", [PROTECTION_LOCK.toString()])).rows[0]?.ok;
+    if (!free) return false;
+    try {
+      const db = String((await c.query("SELECT current_database() AS d")).rows[0].d);
+      if (/^[A-Za-z0-9_-]{1,63}$/.test(db)) await c.query(`ALTER DATABASE "${db}" RESET default_transaction_read_only`);
+      await c.query(ENDS_OTHERS, [0, APP_NAME]);
+      console.error("[protection] a release that stopped part-way left the database read only: writes are allowed again");
+      return true;
+    } finally {
+      await c.query("SELECT pg_advisory_unlock($1)", [PROTECTION_LOCK.toString()]).catch(() => undefined);
+    }
+  } finally {
+    c.release(true);
+  }
+}
 
 const REPO = resolve(fileURLToPath(new URL(".", import.meta.url)), "..", "..", import.meta.url.endsWith(".ts") ? "" : "..");
 
@@ -649,10 +865,17 @@ export async function guardedRelease(): Promise<string[]> {
     const files = await readMigrationFiles();
     const lastApplied = status.applied.at(-1)?.name ?? null;
     const { expect, sha: expSha, transforms, file: expFile } = await expectedFor(lastApplied, status.pending.at(-1)!);
-    const wasFrozen = (await maintenance(pool, true)).on;
+    const m0 = await maintenance(pool, true);
+    // A freeze left by an earlier auto-release of this kind (one that stopped part-way) is this release's to lift.
+    const wasFrozen = m0.on && !m0.by.startsWith("auto-release");
     const problems: string[] = [];
     let frozeHere = false;
+    let drained = false;
+    const undrainOnStop = async () => { if (drained) await undrainWriters().catch(() => undefined); };
+    onShutdown("release drain", undrainOnStop, 5);
+    try {
     const fail = async (why: string[]) => {
+      if (drained) { await undrainWriters().catch((err) => console.error("[protection] couldn't allow writes again:", err)); drained = false; }
       if (frozeHere) await setMaintenance(pool, false, by, "auto-release refused: nothing changed").catch((err) => console.error("[protection] couldn't lift the freeze:", err));
       await event("migration", false, `guarded migration refused before any change: ${why.slice(0, 4).join("; ")}`, { actor: by, detail: { problems: why.slice(0, 40), pending: status.pending } });
       return new ReleaseBlockedError(`the guarded migration was refused and nothing was changed (Railway keeps the previous deploy): ${why.slice(0, 4).join("; ")}`);
@@ -663,6 +886,15 @@ export async function guardedRelease(): Promise<string[]> {
     while ((await pool.query("SELECT name FROM job_state WHERE lease_until > now()").catch(() => ({ rows: [] }))).rows.length) {
       if (Date.now() > until) throw await fail(["background jobs were still running after 10 minutes"]);
       await new Promise((r) => setTimeout(r, 3_000));
+    }
+    // Nothing else may write from here until the migration is checked (an older deployment ignores the freeze).
+    try {
+      const drainedWhat = await drainWriters();
+      drained = true;
+      console.log(`[protection] writers drained: ${drainedWhat}`);
+      await new Promise((r) => setTimeout(r, 1_500));
+    } catch (err) {
+      throw await fail([`couldn't drain other writers: ${errText(err)}`]);
     }
     let b: TakenBackup;
     try {
@@ -738,12 +970,16 @@ export async function guardedRelease(): Promise<string[]> {
     // Migrate, then check every earlier row against the frozen state.
     const c = client(url);
     await c.connect();
+    await setWritable(c);
     try {
       const pre = await takeInventory(c, { canUnseal, transforms });
       const applied = await migrate({ by: `${by} (manifest ${manifest.sha256.slice(0, 12)})` });
       const post = await takeInventory(c, { canUnseal, columnsFrom: pre });
       const r = compareInventories(pre, post, expect);
       await c.query("INSERT INTO release_runs (manifest_sha, target_commit, migrations, result, detail, operator, finished_at) VALUES ($1, $2, $3, $4, $5, $6, now())", [manifest.sha256, commit, applied, r.ok ? "preserved" : "problems", JSON.stringify({ problems: r.problems.slice(0, 40), notes: r.notes.length, expected: expFile }), by]).catch((err) => console.error("[protection] couldn't record the release run:", err));
+      // Writes are allowed again either way: the old deployment keeps serving on the (additive) new schema until Railway switches.
+      await undrainWriters().catch((err) => console.error("[protection] couldn't allow writes again:", err));
+      drained = false;
       if (!r.ok) {
         await event("migration", false, `migrated, but the check found problems: the board stays frozen until the owner reviews (${r.problems.slice(0, 3).join("; ")})`, { catalogId: b.id, actor: by, detail: { applied, problems: r.problems.slice(0, 40) } });
         throw new ReleaseBlockedError(`migrated ${applied.length} change(s) but the preservation check found problems; the board stays frozen. Restore from backup ${b.meta.file} if needed (DATA_PROTECTION.md).`);
@@ -753,7 +989,7 @@ export async function guardedRelease(): Promise<string[]> {
       if (b.id === null) {
         b.id = await addToCatalog(b.meta, "pre-migration", `before ${status.pending.join(", ")}`);
         if (b.id !== null) {
-          await pool.query("UPDATE backup_catalog SET checked_at = now(), check_ok = true, rehearsed_at = now(), rehearsal_ok = true WHERE id = $1", [b.id]);
+          await pool.query("UPDATE backup_catalog SET checked_at = now(), check_ok = true, rehearsed_at = now(), rehearsal_ok = true, vault_at = CASE WHEN $2 THEN now() END WHERE id = $1", [b.id, b.vaulted]);
           await event("backup", true, `pre-migration backup taken: ${b.meta.tables} tables, ${b.meta.rows} rows, ${b.meta.encrypted ? "encrypted" : "not encrypted"}`, { catalogId: b.id, actor: by });
           await event("check", true, "checksum and archive read back", { catalogId: b.id, actor: by });
         }
@@ -764,6 +1000,9 @@ export async function guardedRelease(): Promise<string[]> {
       return applied;
     } finally {
       await c.end().catch(() => undefined);
+    }
+    } finally {
+      if (drained) await undrainWriters().catch((err) => console.error("[protection] couldn't allow writes again:", err));
     }
   }, { waitMs: 15 * 60_000 });
 }
@@ -783,10 +1022,10 @@ export async function recoveryCopy(id: number, actor: string): Promise<{ ok: boo
     const { dir } = backupDir();
     const work = join(dir, `.recovery-${process.pid}-${Date.now()}`);
     try {
-      let metaPath = join(dir, e.metaFile);
       const c = s3Config();
-      if (!existsSync(join(dir, e.file))) {
-        if (!c || !e.externalKey || e.externalRemovedAt) return { ok: false, message: "the local file is gone and there's no off-site copy" };
+      let metaPath = await materialize(e, work);
+      if (!metaPath) {
+        if (!c || !e.externalKey || e.externalRemovedAt) return { ok: false, message: "the backup's files aren't on this server, in the vault, or off-site" };
         metaPath = await fetchOffsite(e, work, c);
       }
       const t = await createTempDatabase("specular_recovery_");
@@ -835,7 +1074,7 @@ export interface ProtectionStatus {
   lastRestoreTest: { at: Date; ok: boolean; summary: string } | null;
   lastVerifiedRestore: Date | null;
   external: { configured: boolean; last: Date | null; lastError: string | null; bytes: number };
-  local: { dir: string; persistent: boolean; where: string; bytes: number; count: number; freeBytes: number | null };
+  local: { dir: string; persistent: boolean; where: string; bytes: number; count: number; freeBytes: number | null; vaulted: number };
   encrypted: boolean;
   deploy: { at: Date; ok: boolean; summary: string; commit: string | null } | null;
   migration: { at: Date; ok: boolean; summary: string } | null;
@@ -886,7 +1125,7 @@ export async function protectionStatus(now = new Date()): Promise<ProtectionStat
     lastRestoreTest: lastRt ? { at: lastRt.at, ok: lastRt.ok, summary: lastRt.summary } : null,
     lastVerifiedRestore: events.find((e) => e.kind === "restore_test" && e.ok)?.at ?? null,
     external: { configured: Boolean(s3Config()), last: off[0]?.externalAt ?? null, lastError: lastExtError, bytes: off.reduce((n, e) => n + e.bytes, 0) },
-    local: { dir: bd.dir, persistent: bd.persistent, where: bd.why, bytes: live.reduce((n, e) => n + e.bytes, 0), count: live.length, freeBytes },
+    local: { dir: bd.dir, persistent: bd.persistent, where: bd.why, bytes: live.reduce((n, e) => n + e.bytes, 0), count: live.length, freeBytes, vaulted: live.filter((e) => e.vaultAt).length },
     encrypted: (() => { try { return Boolean(encryptionKey()); } catch { return false; } })(),
     deploy: deploy ? { at: deploy.at, ok: deploy.ok, summary: deploy.summary, commit: deploy.app_commit ?? null } : null,
     migration: mig ? { at: mig.at, ok: mig.ok, summary: mig.summary } : null,
@@ -912,7 +1151,7 @@ export function protectionAlerts(s: ProtectionStatus, now = new Date()): Array<{
   if (!s.external.configured) out.push({ key: "offsite", title: "No off-site backup storage", why: "Every copy is on Railway. Add BACKUP_S3_* (see DATA_PROTECTION.md).", tone: "warn" });
   else if (!s.external.last || hours(s.external.last) > 9 * 24) out.push({ key: "offsite-stale", title: "The off-site copy is over 9 days old", why: s.external.lastError ?? "The weekly copy hasn't gone out.", tone: "danger" });
   if (!s.lastVerifiedRestore || hours(s.lastVerifiedRestore) > 35 * 24) out.push({ key: "restore", title: s.lastVerifiedRestore ? "No successful restore test in five weeks" : "No successful restore test yet", why: s.lastRestoreTest && !s.lastRestoreTest.ok ? s.lastRestoreTest.summary.slice(0, 160) : "Run one from Data protection.", tone: s.lastRestoreTest && !s.lastRestoreTest.ok ? "danger" : "warn" });
-  if (!s.local.persistent) out.push({ key: "disk", title: "Local backups are on temporary disk", why: "A redeploy wipes them. Add a Railway volume at /data, or rely on the off-site copy.", tone: "warn" });
+  if (!s.local.persistent && !s.local.vaulted) out.push({ key: "disk", title: "Backups are only on temporary disk", why: "A redeploy wipes them and the vault database couldn't be used. Add a Railway volume at /data, or rely on the off-site copy.", tone: "warn" });
   return out;
 }
 

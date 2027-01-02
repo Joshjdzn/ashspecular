@@ -33,9 +33,17 @@ if (sslMode() === "legacy" && /\b(railway|render|neon|supabase)\b/i.test(config.
   console.warn("[db] DATABASE_SSL isn't set: using encrypted, unverified TLS as before. Set DATABASE_SSL=no-verify to keep it, or verify with DATABASE_CA_CERT.");
 }
 
+/**
+ * This process's connections are named uniquely, so a guarded migration can
+ * end every other process's connections (an older deployment) and never its
+ * own (ops/protection.ts).
+ */
+export const APP_NAME = `specular-hq:${process.pid}:${Math.random().toString(36).slice(2, 8)}`;
+
 export const pool = new pg.Pool({
   connectionString: config.databaseUrl,
   ssl: sslOptions(config.databaseUrl),
+  application_name: APP_NAME,
   max: 8,
   idleTimeoutMillis: 30_000,
 });

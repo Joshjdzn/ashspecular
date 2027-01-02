@@ -6,7 +6,7 @@
  * Rules are the ones described in scripts/ops.ts.
  */
 import { spawn } from "node:child_process";
-import { createCipheriv, createDecipheriv, createHash, randomBytes } from "node:crypto";
+import { createCipheriv, createDecipheriv, createHash, randomBytes, scryptSync } from "node:crypto";
 import { createReadStream, createWriteStream, existsSync } from "node:fs";
 import { mkdir, readdir, readFile, rename, stat, unlink, writeFile } from "node:fs/promises";
 import { basename, dirname, join, resolve } from "node:path";
@@ -19,7 +19,7 @@ import pg from "pg";
 import { compareInventories, takeInventory, type Inventory } from "./inventory.js";
 import { historySha } from "./manifest.js";
 import { unseal } from "../db/keys.js";
-import { sslOptions } from "../db/pool.js";
+import { APP_NAME, sslOptions } from "../db/pool.js";
 
 const require = createRequire(import.meta.url);
 const REPO = resolve(dirname(fileURLToPath(import.meta.url)), "..", "..");
@@ -60,7 +60,10 @@ export function splitUrl(url: string): { url: string; password: string } {
 }
 
 export function client(url: string): pg.Client {
-  return new pg.Client({ connectionString: url, ssl: sslOptions(url) });
+  const c = new pg.Client({ connectionString: url, ssl: sslOptions(url), application_name: APP_NAME });
+  // A connection ended from the server side (a release draining writers, a restart) must not crash the process.
+  c.on("error", (err) => console.error("[ops] database connection error:", err.message));
+  return c;
 }
 
 export function run(cmd: string, args: string[], password: string, stdout?: NodeJS.WritableStream): Promise<void> {
@@ -100,12 +103,30 @@ export function restoreErrors(stderr: string): string[] {
   return out;
 }
 
+let derived: { from: string; key: Buffer } | null = null;
+/**
+ * BACKUP_ENCRYPTION_KEY, or — so backups are encrypted with no setup — a key
+ * derived (scrypt) from the board's own long secret (DATA_ENCRYPTION_KEY, else
+ * SESSION_SECRET, else LEGACY_KEY_SECRET). Keep that secret outside Railway
+ * too: it opens the backups. Never derived from the sign-in password.
+ */
 export function encryptionKey(env: NodeJS.ProcessEnv = process.env): Buffer | null {
   const raw = env.BACKUP_ENCRYPTION_KEY?.trim();
-  if (!raw) return null;
+  if (!raw) {
+    const secret = env.DATA_ENCRYPTION_KEY?.trim() || env.SESSION_SECRET?.trim() || env.LEGACY_KEY_SECRET?.trim() || "";
+    if (secret.length < 16) return null;
+    if (derived?.from !== secret) derived = { from: secret, key: scryptSync(secret, "specular-backup-key/v1", 32) };
+    return derived.key;
+  }
   const key = /^[0-9a-f]{64}$/i.test(raw) ? Buffer.from(raw, "hex") : Buffer.from(raw, "base64");
   if (key.length !== 32) throw new Error("BACKUP_ENCRYPTION_KEY must be 32 bytes (64 hex characters or base64).");
   return key;
+}
+/** Where the backup key comes from, for the dashboard (never the key). */
+export function keySource(env: NodeJS.ProcessEnv = process.env): string | null {
+  if (env.BACKUP_ENCRYPTION_KEY?.trim()) return "BACKUP_ENCRYPTION_KEY";
+  const from = env.DATA_ENCRYPTION_KEY?.trim() ? "DATA_ENCRYPTION_KEY" : env.SESSION_SECRET?.trim() ? "SESSION_SECRET" : env.LEGACY_KEY_SECRET?.trim() ? "LEGACY_KEY_SECRET" : null;
+  return from && (env[from]?.trim().length ?? 0) >= 16 ? `derived from ${from}` : null;
 }
 export const keyId = (key: Buffer) => createHash("sha256").update(key).digest("hex").slice(0, 12);
 
@@ -154,6 +175,8 @@ export async function record(url: string, row: Record<string, unknown>): Promise
   const c = client(url);
   try {
     await c.connect();
+    // A guarded migration makes the database read only for other sessions; the journal is this process's own write.
+    await c.query("SET default_transaction_read_only = off");
     const exists = await c.query("SELECT to_regclass('public.backup_runs') AS t");
     if (!exists.rows[0]?.t) return void console.warn("[ops] backup_runs doesn't exist yet (migration 065): not recorded in the database.");
     const cols = Object.keys(row);
