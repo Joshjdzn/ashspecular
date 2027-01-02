@@ -91,31 +91,35 @@ export async function dataProtectionTests(ctx: Ctx): Promise<void> {
   const { forgetMaintenance, maintenance } = await import("../src/db/maintenance.js");
   try {
     // ── the guarded automatic migration, first (it re-applies 098 on this database) ──
-    await pool.query("DROP TABLE IF EXISTS protection_events; DROP TABLE IF EXISTS backup_catalog; DELETE FROM schema_migrations WHERE name = '098_data_protection.sql'");
+    // Everything from 098 (which adds the catalog) onwards looks pending, as on a database from before data protection.
+    const { readMigrationFiles } = await import("../src/db/migrate.js");
+    const fromDp = (await readMigrationFiles()).map((f) => f.name).filter((n) => n >= "098");
+    const newest = fromDp.at(-1)!;
+    await pool.query("DROP TABLE IF EXISTS protection_events; DROP TABLE IF EXISTS backup_catalog; DELETE FROM schema_migrations WHERE name >= '098'");
     const recordsBefore = Number((await pool.query("SELECT count(*)::int AS n FROM records")).rows[0].n);
     const applied = await dp.guardedRelease();
     forgetMaintenance();
     const rel = (await pool.query("SELECT result, detail FROM release_runs ORDER BY id DESC LIMIT 1")).rows[0];
-    t("guarded migration: pinned backup, rehearsal on a temporary copy, exact check, migrate, check again — applied and preserved", [applied, rel?.result, (await pool.query("SELECT count(*)::int AS n FROM records")).rows[0].n === recordsBefore], [["098_data_protection.sql"], "preserved", true]);
+    t("guarded migration: pinned backup, rehearsal on a temporary copy, exact check, migrate, check again — applied and preserved", [applied, rel?.result, (await pool.query("SELECT count(*)::int AS n FROM records")).rows[0].n === recordsBefore], [fromDp, "preserved", true]);
     const mig = (await pool.query("SELECT ok, summary FROM protection_events WHERE kind = 'migration' ORDER BY id DESC LIMIT 1")).rows[0];
     const pre = (await dp.catalog()).find((e) => e.tier === "pre-migration");
     t("…the backup taken before the catalog existed is catalogued as pinned, checked and verified, and copied off-site", [pre?.pinned, pre?.checkOk, pre?.rehearsalOk, Boolean(pre?.externalAt)], [true, true, true, true]);
     t("…recorded, the freeze lifted, no temporary database left, the manifest kept with the backup", [mig?.ok, (await maintenance(pool, true)).on, (await pool.query("SELECT count(*)::int AS n FROM pg_database WHERE datname LIKE 'specular_releasetest_%'")).rows[0].n, readdirSync(dir).some((f) => f.endsWith(".release.json")), readdirSync(dir).some((f) => f.endsWith(".pin"))], [true, false, 0, true, true]);
     // Refused: no approved transformations for the step (097 and 098 look pending, from 096).
-    await pool.query("DELETE FROM schema_migrations WHERE name IN ('097_ai_controls.sql', '098_data_protection.sql')");
+    await pool.query("DELETE FROM schema_migrations WHERE name >= '097'");
     let refusal = "";
     try { await dp.guardedRelease(); } catch (err) { refusal = `${(err as Error).name}: ${(err as Error).message}`; }
-    t("a step with no reviewed entry in release/expected.json is refused before anything changes", [refusal.startsWith("SchemaNotReadyError") && refusal.includes("expected.json"), (await pool.query("SELECT count(*)::int AS n FROM schema_migrations WHERE name IN ('097_ai_controls.sql', '098_data_protection.sql')")).rows[0].n, (await maintenance(pool, true)).on], [true, 0, false]);
+    t("a step with no reviewed entry in release/expected.json is refused before anything changes", [refusal.startsWith("SchemaNotReadyError") && refusal.includes("expected.json"), (await pool.query("SELECT count(*)::int AS n FROM schema_migrations WHERE name >= '097'")).rows[0].n, (await maintenance(pool, true)).on], [true, 0, false]);
     const { migrate } = await import("../src/db/migrate.js");
     await migrate({ by: "test restore", log: () => undefined });
     // Refused: the pre-migration backup can't be taken (pg_dump missing) → freeze lifted, nothing migrated.
-    await pool.query("DELETE FROM schema_migrations WHERE name = '098_data_protection.sql'");
+    await pool.query("DELETE FROM schema_migrations WHERE name = $1", [newest]);
     process.env.PG_DUMP = "/bin/false";
     refusal = "";
     try { await dp.guardedRelease(); } catch (err) { refusal = (err as Error).message; }
     delete process.env.PG_DUMP;
     forgetMaintenance();
-    t("if the pre-migration backup fails, the deploy stops, nothing is migrated and the freeze is lifted", [refusal.includes("backup failed"), (await pool.query("SELECT count(*)::int AS n FROM schema_migrations WHERE name = '098_data_protection.sql'")).rows[0].n, (await maintenance(pool, true)).on], [true, 0, false]);
+    t("if the pre-migration backup fails, the deploy stops, nothing is migrated and the freeze is lifted", [refusal.includes("backup failed"), (await pool.query("SELECT count(*)::int AS n FROM schema_migrations WHERE name = $1", [newest])).rows[0].n, (await maintenance(pool, true)).on], [true, 0, false]);
     await migrate({ by: "test restore", log: () => undefined });
 
     // ── the storage test (what the owner runs once after setting up Backblaze B2) ──
