@@ -8,6 +8,7 @@ import type { IntegrationHealth } from "../integrations.js";
 import { ORG_TZ, renderIn } from "../../parse/derive.js";
 import { esc } from "../html.js";
 import { layout, pageHeader, timeAgo, type Shell } from "../page.js";
+import { RETENTION_BOUNDS, type ProtectionStatus, type catalog } from "../../ops/protection.js";
 
 const when = (d: Date | null) => (d ? `${esc(renderIn(d, ORG_TZ, "ET"))}` : "never");
 const ago = (d: Date | null) => (d ? esc(timeAgo(d)) : "never");
@@ -105,33 +106,93 @@ export interface RecoveryData {
   migrations: { applied: number; pending: string[]; problem: string | null; last: string | null };
   encryption: { currentKey: string | null; values: number; byFormat: Record<string, number>; unreadable: number };
   env: string;
+  protection?: ProtectionStatus | null;
+  alerts?: Array<{ key: string; title: string; why: string; tone: "danger" | "warn" }>;
+  backups?: Awaited<ReturnType<typeof catalog>>;
+  msg?: string;
 }
 
+/** "in 2h 20m" until a future instant. */
+const untilText = (d: Date, now = new Date()) => { const m = Math.max(0, Math.round((d.getTime() - now.getTime()) / 60_000)); return m >= 60 ? `in ${Math.floor(m / 60)}h ${m % 60}m` : `in ${m}m`; };
+const size = (n: number | null) => (n === null ? "—" : n >= 1024 ** 3 ? `${(n / 1024 ** 3).toFixed(1)} GB` : n >= 1024 ** 2 ? `${(n / 1024 ** 2).toFixed(1)} MB` : `${Math.max(1, Math.round(n / 1024))} KB`);
+const yesNo = (v: boolean | null, yes: string, no: string, none = "not yet") => (v === null ? `<span class="pill unknown">${none}</span>` : v ? `<span class="pill ok">${yes}</span>` : `<span class="pill late">${no}</span>`);
+const TIER_LABEL: Record<string, string> = { daily: "Daily", weekly: "Weekly", monthly: "Monthly", "pre-migration": "Before migration", "pre-deploy": "Before deploy", manual: "Manual" };
+const KIND_LABEL: Record<string, string> = { backup: "Backup", check: "Check", external: "Off-site copy", restore_test: "Restore test", prune: "Retention", deploy_check: "Deploy check", migration: "Guarded migration", recovery: "Recovery copy", alert: "Alert", config: "Settings" };
+
 export function renderRecovery(shell: Shell, d: RecoveryData): string {
-  const lastBackup = d.runs.find((r) => r.kind === "backup" && r.ok);
+  const p = d.protection ?? null;
+  const backups = d.backups ?? [];
+  const alerts = d.alerts ?? [];
   const lastVerified = d.runs.find((r) => r.kind === "rehearsal" && r.ok);
-  const verifiedFresh = lastVerified && lastBackup && lastVerified.startedAt >= lastBackup.startedAt;
-  return layout("Data & recovery", shell, `
-  ${pageHeader("Data & recovery", `<a class="clear secondary" href="/settings">← Settings</a>`)}
-  <div class="kpis">
-    <div class="kpi"><span class="k">Last backup</span><span class="v">${lastBackup ? ago(lastBackup.startedAt) : "none recorded"}</span><span class="d">${lastBackup ? `${esc(lastBackup.label || "backup")} · schema ${esc(lastBackup.schemaLast ?? "?")} · ${lastBackup.encrypted ? "encrypted" : "not encrypted"}` : "Backups are taken with npm run ops -- backup (see DEPLOYMENT.md)."}</span></div>
-    <div class="kpi"><span class="k">Verified restore</span><span class="v">${lastVerified ? ago(lastVerified.startedAt) : "never"}</span><span class="d">${lastVerified ? (verifiedFresh ? "the latest backup was restored elsewhere and compared" : "an older backup was verified; the latest one hasn't been") : "A backup counts as verified only after a rehearsal restores it into another database and compares every table."}</span></div>
-    <div class="kpi"><span class="k">Schema</span><span class="v">${d.migrations.pending.length ? `${d.migrations.pending.length} pending` : "current"}</span><span class="d">${d.migrations.applied} migrations · last ${esc(d.migrations.last ?? "—")}${d.migrations.problem ? ` · ${esc(d.migrations.problem)}` : ""}</span></div>
-    <div class="kpi"><span class="k">Stored credentials</span><span class="v">${d.encryption.values}</span><span class="d">${d.encryption.unreadable ? `${d.encryption.unreadable} can't be decrypted` : "all readable"} · ${d.encryption.currentKey ? `data key ${esc(d.encryption.currentKey)}` : "legacy key (from SESSION_SECRET)"} · ${esc(Object.entries(d.encryption.byFormat).map(([k, v]) => `${v} ${k}`).join(", ") || "none")}</span></div>
-  </div>
-  <section class="panel"><h2>Recent backup and recovery runs</h2>
-    ${d.runs.length ? `<div class="tablewrap"><table class="tbl"><thead><tr><th>When</th><th>What</th><th>Outcome</th><th>File</th><th>By</th></tr></thead><tbody>${d.runs.map((r) => `<tr><td title="${when(r.startedAt)}">${ago(r.startedAt)}</td><td>${esc(r.kind)}${r.label ? ` · ${esc(r.label)}` : ""}</td><td><span class="pill ${r.ok ? "ok" : "late"}">${r.ok ? "ok" : "failed"}</span></td><td class="sub">${esc(r.fileName ?? "")}</td><td class="sub">${esc(r.operator)}</td></tr>`).join("")}</tbody></table></div>` : `<div class="empty">No runs recorded in this database yet.</div>`}
-    <p class="hint">Backup contents are never shown or downloadable here. The files live where the operator keeps them (never in the repository).</p>
+  const post = (action: string, label: string, cls = "btn small", extra = "") => `<form method="post" action="${esc(action)}" class="inline">${extra}<button class="${cls}">${esc(label)}</button></form>`;
+  const kpi = (k: string, v: string, detail: string, tone = "") => `<div class="kpi${tone ? ` ${tone}` : ""}"><span class="k">${esc(k)}</span><span class="v">${v}</span><span class="d">${detail}</span></div>`;
+  const deployTone = p?.deploy && !p.deploy.ok ? "bad" : "";
+  return layout("Data protection", shell, `
+  ${pageHeader("Data protection & business continuity", `<a class="clear secondary" href="/settings">← Settings</a>`)}
+  ${d.msg ? `<p class="flash" role="status">${esc(d.msg)}</p>` : ""}
+  ${alerts.length ? `<section class="panel dp-alerts" aria-label="Needs attention">${alerts.map((a) => `<div class="dp-alert ${a.tone}"><strong>${esc(a.title)}</strong><span class="sub">${esc(a.why)}</span></div>`).join("")}</section>` : p?.active ? `<p class="flash dp-ok" role="status">Everything is protected: a recent backup, an off-site copy and a passing restore test.</p>` : ""}
+  ${p ? `<div class="kpis">
+    ${kpi("Last successful backup", p.lastBackup ? ago(p.lastBackup.at) : "none yet", p.lastBackup ? `${esc(TIER_LABEL[p.lastBackup.tier] ?? p.lastBackup.tier)} · ${when(p.lastBackup.at)} · ${p.lastBackup.checkOk ? "checked" : p.lastBackup.checkOk === false ? "check failed" : "not checked"}` : "The first automatic backup runs tonight, or take one now.")}
+    ${kpi("Next scheduled backup", esc(untilText(p.nextBackup)), p.active ? `${esc(renderIn(p.nextBackup, ORG_TZ, "ET"))} · daily; the first each week and month are kept longer.` : "Automatic backups are off here (not production). DATA_PROTECTION=on turns them on.")}
+    ${kpi("Last restore test", p.lastRestoreTest ? ago(p.lastRestoreTest.at) : "never", p.lastRestoreTest ? `${p.lastRestoreTest.ok ? "passed" : "FAILED"} · next ${esc(renderIn(p.nextRestoreTest, ORG_TZ, "ET"))}` : `Weekly, into a temporary database. Next ${esc(renderIn(p.nextRestoreTest, ORG_TZ, "ET"))}.`, p.lastRestoreTest && !p.lastRestoreTest.ok ? "bad" : "")}
+    ${kpi("Off-site copy", !p.external.configured ? "not set up" : p.external.last ? ago(p.external.last) : "none yet", !p.external.configured ? "Add S3-compatible storage (BACKUP_S3_*) so a copy lives outside Railway." : `${p.external.lastError ? `Last attempt: ${esc(p.external.lastError)} · ` : ""}${size(p.external.bytes)} stored, encrypted`, p.external.configured && p.external.lastError ? "bad" : "")}
+    ${kpi("Storage", size(p.local.bytes), `${p.local.count} backup${p.local.count === 1 ? "" : "s"} on ${esc(p.local.where)} · limit ${p.retention.maxGb} GB${p.local.freeBytes !== null ? ` · ${size(p.local.freeBytes)} free` : ""}`, p.local.persistent ? "" : "warn")}
+    ${kpi("Deploy safety", p.frozen ? "frozen" : p.deploy ? (p.deploy.ok ? "protected" : "blocked") : "no deploy yet", p.deploy ? `${esc(p.deploy.summary)} · ${ago(p.deploy.at)}` : "Each new deploy takes a checked backup before it serves anything.", deployTone)}
+    ${kpi("Migrations", d.migrations.pending.length ? `${d.migrations.pending.length} pending` : "current", `${d.migrations.applied} applied · ${p.autoRelease ? "guarded automatic migration on" : "migrations through the release gate"}${p.migration ? ` · last: ${p.migration.ok ? "preserved" : "refused"} ${ago(p.migration.at)}` : ""}${d.migrations.problem ? ` · ${esc(d.migrations.problem)}` : ""}`)}
+    ${kpi("Encryption", p.encrypted ? "on" : "off", `${p.encrypted ? "Backups are encrypted (AES-256-GCM)." : "Set BACKUP_ENCRYPTION_KEY: nothing goes off-site unencrypted."} · ${d.encryption.values} stored credential${d.encryption.values === 1 ? "" : "s"}${d.encryption.unreadable ? `, ${d.encryption.unreadable} unreadable` : ""}`, p.encrypted ? "" : "warn")}
+  </div>` : `<div class="kpis">${kpi("Verified restore", lastVerified ? ago(lastVerified.startedAt) : "never", "No database connected.")}</div>`}
+  ${p ? `<section class="panel"><h2>Emergency actions</h2>
+    <div class="dp-actions">
+      ${post("/settings/data/backup", "Back up now", "btn")}
+      ${post("/settings/data/restore-test", "Run a restore test", "btn secondary")}
+    </div>
+    <p class="hint">A manual backup is checked and, when storage is set up, copied off-site. A restore test works on a temporary database that's dropped afterwards. Each asks for your password again if you signed in over 15 minutes ago.</p>
   </section>
-  <section class="panel"><h2>Recovery checklist</h2>
+  <section class="panel"><h2>Backups and retention</h2>
+    ${backups.length ? `<div class="tablewrap"><table class="tbl dp-table"><thead><tr><th>When</th><th>Kind</th><th>Size</th><th>Checked</th><th>Restore test</th><th>Off-site</th><th></th></tr></thead><tbody>${backups.map((b) => `<tr class="${b.removedAt ? "dp-removed" : ""}">
+      <td title="${when(b.createdAt)}">${ago(b.createdAt)}${b.pinned ? ` <span class="pill soft" title="${esc(b.pinReason)}">pinned</span>` : ""}</td>
+      <td>${esc(TIER_LABEL[b.tier] ?? b.tier)}${b.encrypted ? "" : ` <span class="pill warn">not encrypted</span>`}</td>
+      <td>${size(b.bytes)}${b.rows !== null ? `<span class="sub"> · ${b.rows.toLocaleString("en-US")} rows</span>` : ""}</td>
+      <td>${yesNo(b.checkOk, "ok", "failed")}</td>
+      <td>${yesNo(b.rehearsalOk, "verified", "failed")}</td>
+      <td>${b.externalAt && !b.externalRemovedAt ? `<span class="pill ok">copied</span>` : b.externalError ? `<span class="pill late" title="${esc(b.externalError)}">not copied</span>` : `<span class="sub">—</span>`}</td>
+      <td>${b.removedAt ? `<span class="sub">${esc(b.removedReason ?? "removed")}</span>` : `<details class="dp-more"><summary class="linkbtn">Actions</summary><div class="dp-menu">
+        ${post(`/settings/data/${b.id}/download`, "Download (encrypted)", "linkbtn")}
+        ${b.pinned ? post(`/settings/data/${b.id}/unpin`, "Unpin", "linkbtn") : post(`/settings/data/${b.id}/pin`, "Pin (keep)", "linkbtn")}
+        ${p.external.configured && b.encrypted ? post(`/settings/data/${b.id}/offsite`, "Copy off-site now", "linkbtn") : ""}
+        ${post(`/settings/data/${b.id}/recover`, "Restore into a new database", "linkbtn")}
+      </div></details>`}</td></tr>`).join("")}</tbody></table></div>` : `<div class="empty">No backups in the catalog yet.</div>`}
+    <p class="hint">Kept: the newest ${p.retention.daily} daily, ${p.retention.weekly} weekly, ${p.retention.monthly} monthly, ${p.retention.preDeploy} before-deploy and ${p.retention.manual} manual backups; every pinned one (backups before a migration are pinned for at least 90 days); the newest verified one whatever its age. Removed files are moved aside and deleted a week later. Downloads are the encrypted file: open it with <code>npm run ops -- restore</code> and your BACKUP_ENCRYPTION_KEY.</p>
+  </section>
+  <section class="panel"><h2>Protection history</h2>
+    ${p.events.length ? `<div class="tablewrap"><table class="tbl"><thead><tr><th>When</th><th>What</th><th>Outcome</th><th>Details</th></tr></thead><tbody>${p.events.map((e) => `<tr><td title="${when(e.at)}">${ago(e.at)}</td><td>${esc(KIND_LABEL[e.kind] ?? e.kind)}</td><td><span class="pill ${e.ok ? "ok" : "late"}">${e.ok ? "ok" : "failed"}</span></td><td class="sub">${esc(e.summary)}${e.actor !== "system" ? ` · ${esc(e.actor)}` : ""}</td></tr>`).join("")}</tbody></table></div>` : `<div class="empty">Nothing recorded yet.</div>`}
+  </section>
+  <section class="panel"><h2>Retention and storage</h2>
+    <form method="post" action="/settings/data/retention" class="dp-form">
+      ${(Object.entries(RETENTION_BOUNDS) as Array<[keyof typeof RETENTION_BOUNDS, (typeof RETENTION_BOUNDS)[keyof typeof RETENTION_BOUNDS]]>).map(([k, b]) => `<label>${esc(b.label)} <input type="number" name="${k}" min="${b.min}" max="${b.max}" value="${p.retention[k]}" inputmode="numeric"></label>`).join("")}
+      <button class="btn small">Save retention</button>
+    </form>
+  </section>
+  <section class="panel"><h2>Railway volume backups</h2>
+    <p class="sub">Railway can back up a service's volume on its own schedule (daily, weekly, monthly). The board can't see that setting, so confirm it here once you've turned it on in Railway: the Postgres service → Backups (and the board's volume, if it has one).</p>
+    <form method="post" action="/settings/data/railway-volume" class="dp-form">
+      <label class="check"><input type="checkbox" name="confirmed" value="1"${p.railwayVolumeBackups ? " checked" : ""}> Railway volume backups are on</label>
+      <label>Schedule <input name="schedule" maxlength="80" placeholder="daily, weekly and monthly" value="${esc((p.railwayVolumeBackups as { schedule?: string } | null)?.schedule ?? "")}"></label>
+      <button class="btn small">Save</button>
+    </form>
+    ${p.railwayVolumeBackups ? `<p class="hint">Confirmed ${esc(renderIn(new Date(p.railwayVolumeBackups.confirmedAt), ORG_TZ, "ET"))} by ${esc(p.railwayVolumeBackups.by)}.</p>` : ""}
+  </section>` : ""}
+  <section class="panel"><h2>Recovery procedure</h2>
     <ol class="sub" style="line-height:1.7">
-      <li>Take a backup: <code>npm run ops -- backup --dir &lt;private dir&gt; --label pre-migration --pin</code> (set BACKUP_ENCRYPTION_KEY to encrypt).</li>
-      <li>Check it: <code>npm run ops -- verify &lt;file.meta.json&gt;</code>.</li>
-      <li>Prove it: create an empty database and <code>npm run ops -- rehearse &lt;file.meta.json&gt; --target &lt;its URL&gt;</code>. Only this marks it verified.</li>
-      <li>Before a migration: also <code>npm run ops -- inventory --out before.json</code>, then after it <code>npm run ops -- check --before before.json</code>.</li>
-      <li>Restoring never goes over the live database: restore into a new one, check it, then point <code>DATABASE_URL</code> at it.</li>
-      <li>Keep <code>SESSION_SECRET</code>/<code>LEGACY_KEY_SECRET</code> and <code>DATA_ENCRYPTION_KEY</code> in a password manager: without them stored credentials can't be decrypted.</li>
+      <li>Never restore over the live database. Choose a backup above and <strong>Restore into a new database</strong> (or <code>npm run ops -- restore &lt;file.meta.json&gt; --target &lt;new database URL&gt;</code>). It's compared with the backup's inventory before it counts.</li>
+      <li>See what was recorded after the backup: <code>npm run ops -- since &lt;file.meta.json&gt;</code> lists, per table, the records added, changed or removed since (keys only).</li>
+      <li>Freeze the board (<code>npm run ops -- freeze on</code>), bring those records across to the restored copy, then point <code>DATABASE_URL</code> at it in Railway and redeploy. Keep the old database until you're sure.</li>
+      <li>Keep <code>BACKUP_ENCRYPTION_KEY</code>, <code>DATA_ENCRYPTION_KEY</code> and <code>SESSION_SECRET</code>/<code>LEGACY_KEY_SECRET</code> in a password manager outside Railway: without them backups and stored credentials can't be opened.</li>
     </ol>
-    <p class="hint">Environment: ${esc(d.env)}. Full steps: DEPLOYMENT.md and the rollback runbook.</p>
+    <p class="hint">Environment: ${esc(d.env)}. Full runbook: DATA_PROTECTION.md and DEPLOYMENT.md.</p>
+  </section>
+  <section class="panel"><h2>Toolkit runs</h2>
+    ${d.runs.length ? `<div class="tablewrap"><table class="tbl"><thead><tr><th>When</th><th>What</th><th>Outcome</th><th>By</th></tr></thead><tbody>${d.runs.map((r) => `<tr><td title="${when(r.startedAt)}">${ago(r.startedAt)}</td><td>${esc(r.kind)}${r.label ? ` · ${esc(r.label)}` : ""}</td><td><span class="pill ${r.ok ? "ok" : "late"}">${r.ok ? "ok" : "failed"}</span></td><td class="sub">${esc(r.operator)}</td></tr>`).join("")}</tbody></table></div>` : `<div class="empty">No runs recorded in this database yet.</div>`}
+    <p class="hint">Backup contents are never shown on a page. Only the owner, or someone explicitly given “backups.manage”, can open this page.</p>
   </section>`);
 }

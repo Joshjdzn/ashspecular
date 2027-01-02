@@ -28,6 +28,8 @@ export const PERMISSIONS = [
   "assignments.own",
   // Sprint 03: authority split out of production.edit / finance.edit / people.manage (S03-F05).
   "production.assign", "review.approve", "invoices.verify", "finance.reconcile", "policies.manage", "cases.view",
+  // Data protection: backups, downloads, restore tests and recovery copies. The owner has it; anyone else only by an explicit grant (in no role preset).
+  "backups.manage",
 ] as const;
 export type Permission = (typeof PERMISSIONS)[number];
 
@@ -46,7 +48,7 @@ export interface RolePreset {
 
 export const ROLES: RolePreset[] = [
   { id: "owner", label: "Owner", permissions: [...PERMISSIONS] },
-  { id: "administrator", label: "Administrator", permissions: PERMISSIONS.filter((p) => !["ecosystem.manage", "data.recovery", "security.manage", "finance.edit", "finance.reconcile", "invoices.verify"].includes(p)) },
+  { id: "administrator", label: "Administrator", permissions: PERMISSIONS.filter((p) => !["ecosystem.manage", "data.recovery", "security.manage", "finance.edit", "finance.reconcile", "invoices.verify", "backups.manage"].includes(p)) },
   { id: "department_manager", label: "Department manager", permissions: [...PRODUCTION, "production.assign", "review.approve", "people.view", "analytics.view", "audit.view"] },
   { id: "production_manager", label: "Production manager", permissions: [...PRODUCTION_DAILY, "people.view"] },
   { id: "finance_manager", label: "Finance manager", permissions: ["finance.view", "finance.edit", "invoices.verify", "finance.reconcile", "production.view", "uploads.view", "analytics.view", "people.view"] },
@@ -121,7 +123,7 @@ export const ROUTE_RULES: Rule[] = [
   // ── owner areas ──────────────────────────────────────────────────────────
   { test: /^\/settings\/(security|accounts|sessions|invites|password|sign-out-everywhere)(\/|$)/, get: "security.manage", post: "security.manage" },
   { test: /^\/settings\/ecosystem(\/|$)/, get: "ecosystem.manage", post: "ecosystem.manage" },
-  { test: /^\/settings\/data(\/|$)/, get: "data.recovery", post: "data.recovery" },
+  { test: /^\/settings\/data(\/|$)/, get: "backups.manage", post: "backups.manage" },
   // Secrets: API keys and spending limits are integration management, not general settings.
   { test: /^\/settings\/(keys|limits|ai)$/, get: "integrations.manage", post: "integrations.manage" },
   { test: /^\/settings\/policies(\/|$)/, get: "production.view", post: "policies.manage" },

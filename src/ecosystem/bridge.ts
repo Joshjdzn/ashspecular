@@ -341,6 +341,10 @@ export async function buildExport(_peer: Peer, scope: string, conn: Connection |
   } else if (scope === "out:vo.workload") {
     const { rows } = await pool.query(`SELECT a.narrator_id AS person, count(*) FILTER (WHERE a.state IN ('assigned', 'recording', 'revisions'))::int AS open, count(*) FILTER (WHERE a.state = 'submitted')::int AS to_review FROM vo_assignments a WHERE a.narrator_id IS NOT NULL GROUP BY 1`);
     payload = { narrators: rows.map((r) => ({ ref: `person:${r.person}`, open: r.open, toReview: r.to_review })) };
+  } else if (scope === "out:backup.health") {
+    // Indicators only: when the last backup, off-site copy and restore test happened and whether they passed. No records, no files.
+    const { backupHealth } = await import("../ops/protection.js");
+    payload = await backupHealth();
   } else if (scope === "out:alerts") {
     const { rows } = await pool.query("SELECT count(*)::int AS n FROM publication_matches WHERE status = 'review'");
     payload = { publicationReviews: rows[0]?.n ?? 0 };

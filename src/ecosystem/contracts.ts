@@ -25,6 +25,7 @@ export const SCOPES = {
     { id: "out:alerts", label: "Operational alerts (counts and short text)", direction: "out" },
     { id: "out:milestones", label: "Business milestones", direction: "out" },
     { id: "out:vacation.coverage", label: "Vacation coverage status", direction: "out" },
+    { id: "out:backup.health", label: "Backup health (times and pass/fail only; never data or backup files)", direction: "out" },
     { id: "in:availability", label: "Approved availability windows (dates only, no reasons)", direction: "in" },
     { id: "in:goals", label: "Explicitly selected business goals", direction: "in" },
   ],

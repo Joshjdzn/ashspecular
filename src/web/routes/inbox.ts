@@ -5,7 +5,7 @@ import { channelScope } from "../../auth/scope.js";
 import { hasDatabase } from "../../config.js";
 import { ORG_TZ, dateIn } from "../../parse/derive.js";
 import { decisions, visibleTo } from "../executive.js";
-import { deliverableItems, invoiceItems, keyed, ruleItems, setItemState, visible, type InboxItem } from "../inbox.js";
+import { deliverableItems, invoiceItems, keyed, protectionItems, ruleItems, setItemState, visible, type InboxItem } from "../inbox.js";
 import { formText } from "../http.js";
 import { renderInbox } from "../pages/inbox.js";
 import { productionView } from "../productiondata.js";
@@ -30,6 +30,7 @@ export async function inboxOf(p: Principal): Promise<{ shown: InboxItem[]; hidde
     items = await deliverableItems(scope, today);
   }
   items.push(...(await ruleItems(p.permissions, scope).catch((err) => (console.error("[inbox] rule notices failed:", err), []))));
+  items.push(...(await protectionItems(p.permissions).catch((err) => (console.error("[inbox] data protection status failed:", err), []))));
   // Each item only for people who can open its module (S03-F06).
   items = items.filter(visibleTo(p));
   const seen = new Set<string>();

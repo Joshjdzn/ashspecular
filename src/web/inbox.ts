@@ -14,7 +14,7 @@ import { createHash } from "node:crypto";
 import { seesChannel, type ChannelScope } from "../auth/scope.js";
 import { pendingExtensions, scheduleFacts, dailyCapacity } from "../db/deliverables.js";
 import { pool } from "../db/pool.js";
-import { usDate } from "../parse/derive.js";
+import { ORG_TZ, dateIn, usDate } from "../parse/derive.js";
 import { scheduleConflicts } from "../production/schedule.js";
 import type { Decision } from "./executive.js";
 
@@ -99,5 +99,16 @@ export async function ruleItems(permissions: ReadonlySet<string>, scope: Channel
     key: itemKey(["rule", String(n.id)]), channel: n.channel, area: "Rules", kind: "info" as const, tone: "warn" as const, title: n.title,
     why: `Your rule “${n.rule}” spotted this.`, source: "Automation rules", deadline: null, confidence: "certain" as const, impact: "",
     actions: n.href ? [{ label: "Open", href: n.href }] : [], rank: 7,
+  }));
+}
+
+/** Data protection problems (a stale or failed backup, no off-site copy, no recent restore test), for whoever holds backups.manage. */
+export async function protectionItems(permissions: ReadonlySet<string>): Promise<InboxItem[]> {
+  if (!permissions.has("backups.manage")) return [];
+  const { protectionAlerts, protectionStatus } = await import("../ops/protection.js");
+  return protectionAlerts(await protectionStatus()).map((a) => ({
+    key: itemKey(["protection", a.key, dateIn(ORG_TZ)]), channel: null, area: "Data protection", kind: "decision" as const, tone: a.tone === "danger" ? "late" as const : "warn" as const,
+    title: a.title, why: a.why, source: "Data protection", deadline: null, confidence: "certain" as const, impact: a.tone === "danger" ? "A recovery could lose recent business records." : "",
+    actions: [{ label: "Open Data protection", href: "/settings/data" }], rank: a.tone === "danger" ? 3 : 8, needs: "backups.manage" as const,
   }));
 }

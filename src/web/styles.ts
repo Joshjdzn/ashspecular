@@ -3349,4 +3349,21 @@ fieldset legend { font-size: 12px; color: var(--ink3); padding: 0 4px; }
 .answer { white-space: pre-wrap; line-height: 1.5; }
 /* Team (Sprint 02) */
 .kbody { white-space: pre-wrap; line-height: 1.55; margin: 8px 0; }
+/* Data protection (Sprint 03) */
+.dp-alerts { display: flex; flex-direction: column; gap: 8px; }
+.dp-alert { display: flex; flex-direction: column; gap: 2px; padding: 10px 14px; border-radius: 14px; border: 1px solid #4A2626; background: #2D1A1A; color: #F8C4BE; }
+.dp-alert.warn { border-color: #4A3A22; background: #2A2218; color: #F4D9B0; }
+.kpi.bad { box-shadow: inset 0 0 0 1px #6A2E2A; }
+.kpi.bad .v { color: #F7A49D; }
+.kpi.warn { box-shadow: inset 0 0 0 1px #5A4526; }
+.dp-actions { display: flex; flex-wrap: wrap; gap: 10px; }
+.dp-table td { vertical-align: top; }
+.dp-removed td { opacity: .55; }
+.dp-more summary { cursor: pointer; list-style: none; }
+.dp-menu { display: flex; flex-direction: column; align-items: flex-start; gap: 6px; padding-top: 6px; }
+.dp-form { display: flex; flex-wrap: wrap; gap: 10px 16px; align-items: flex-end; }
+.dp-form label { display: flex; flex-direction: column; gap: 4px; font-size: 12.5px; color: var(--ink2); min-width: 0; }
+.dp-form label.check { flex-direction: row; align-items: center; gap: 8px; }
+.dp-form input[type=number] { width: 7em; }
+@media (max-width: 560px) { .dp-form label { flex: 1 1 45%; } .dp-form input[type=number] { width: 100%; } }
 `;
