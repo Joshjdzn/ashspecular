@@ -17,6 +17,7 @@ export async function s03DbTests(ctx: Ctx): Promise<void> {
   await bitsHandIn(ctx);
   await assignmentExceptions(ctx);
   await scriptReview(ctx);
+  await generation(ctx);
 }
 
 /** S03-F02: the release write freeze — changes refused plainly, sign-in still works, jobs skip, the bot leaves messages for the catch-up. */
@@ -390,4 +391,19 @@ async function scriptReview({ t, pool, app }: Ctx): Promise<void> {
   const board = await app.inject({ method: "POST", url: `/production/deliverables/${id}/move`, headers: form(boss), payload: `to=approved&v=${v2.rowVersion}` });
   const ok = await app.inject({ method: "POST", url: `/production/deliverables/${id}/review`, headers: form(boss), payload: `decision=approved&v=${v2.rowVersion}&version=2` });
   t("the board can't approve a script under review; once resolved, the review page approves it", [decodeURIComponent(String(board.headers.location)).includes("review passes"), ok.statusCode, (await dl.getDeliverable(id))!.state], [true, 302, "approved"]);
+}
+
+/** S03 §9: setting up a video's deliverables is idempotent, skips work recorded elsewhere, and invents no dates. */
+async function generation({ t, pool, app, today, shiftDate }: Ctx): Promise<void> {
+  const acc = await import("../src/db/accounts.js");
+  const owner = await acc.ensureOwner();
+  const cookie = `${acc.SESSION_COOKIE}=${await acc.createSession(owner.id)}`;
+  const rec = Number((await pool.query("INSERT INTO records (kind, category, channel, title, air_date, status, parsed_by, confidence, source_message_id, raw_content) VALUES ('assignment', 'stories', 'Specular Anime', 'Generation video (synthetic)', $1::date, 'open', 'test', 1, 'gen-1', '') RETURNING id", [shiftDate(today, 20)])).rows[0].id);
+  await pool.query("INSERT INTO edit_assignments (record_id, editor) VALUES ($1, 'Gen Editor')", [rec]);
+  const page = await app.inject({ method: "GET", url: `/production/video/${rec}`, headers: { cookie } });
+  t("a video's page shows its seventeen stages and what setting up would do", [page.body.includes("Post-publication analytics"), page.body.includes("tracked as the editing assignment")], [true, true]);
+  const post = () => app.inject({ method: "POST", url: `/production/video/${rec}/deliverables/setup`, headers: { cookie, "content-type": "application/x-www-form-urlencoded" } });
+  await post(); await post();
+  const rows = (await pool.query("SELECT kind, due_at, idem_key FROM deliverables WHERE record_id = $1 ORDER BY kind", [rec])).rows;
+  t("set up twice: each kind once, with its key and no invented deadline; the edit stays on the editing assignment; the owner's VO isn't duplicated", [rows.map((r) => r.kind), rows.every((r) => r.due_at === null), rows.every((r) => r.idem_key === `record:${rec}:${r.kind}`)], [["final", "script", "thumbnail"], true, true]);
 }

@@ -67,7 +67,7 @@ export const SCOPED_ROUTES: ScopedRoute[] = [
   { test: /^\/production\/shorts\/batches\/(\d+)\/state$/, methods: ["POST"], entity: "batch" },
   { test: /^\/production\/shorts\/(\d+)\/batch$/, methods: ["POST"], entity: "short" },
   { test: /^\/production\/control$/, methods: ["GET"] },
-  { test: /^\/production\/video\/(\d+)(\/(stage|review|deliverable))?$/, methods: ["GET", "POST"], entity: "record" },
+  { test: /^\/production\/video\/(\d+)(\/(stage|review|deliverable|deliverables\/setup))?$/, methods: ["GET", "POST"], entity: "record" },
   { test: /^\/production\/shorts$/, methods: ["GET", "POST"] },
   { test: /^\/production\/shorts\/(\d+)\/state$/, methods: ["POST"], entity: "short" },
   { test: /^\/r\/(\d+)(\/[a-z]+)?$/, methods: ["GET", "POST"], entity: "record" },

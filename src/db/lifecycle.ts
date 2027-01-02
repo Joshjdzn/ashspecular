@@ -46,6 +46,7 @@ export async function loadLifecycle(f: LifecycleFilter): Promise<LifecycleRecord
             r.uploaded_at IS NOT NULL AS uploaded, r.posted_video_id, r.paused_at IS NOT NULL AS paused,
             CASE WHEN a.record_id IS NOT NULL AND (a.narrator_id IS NOT NULL OR a.override = 'delegated') THEN 'narrator' ELSE 'owner' END AS vo_owner, a.state AS vo_state, p.name AS narrator, e.editor,
             EXISTS (SELECT 1 FROM publication_matches m WHERE m.record_id = r.id AND m.status = 'applied' AND m.confidence IN ('confirmed', 'manual')) AS verified,
+            COALESCE((SELECT json_agg(json_build_object('kind', d.kind, 'state', d.state)) FROM deliverables d WHERE d.record_id = r.id), '[]') AS deliverables,
             COALESCE((SELECT json_agg(json_build_object('milestone', x.milestone, 'state', x.state, 'assignee', x.assignee, 'dueAt', x.due_at, 'doneAt', x.done_at)) FROM record_milestones x WHERE x.record_id = r.id), '[]') AS tracked
        FROM records r LEFT JOIN vo_assignments a ON a.record_id = r.id LEFT JOIN fin_people p ON p.id = a.narrator_id LEFT JOIN edit_assignments e ON e.record_id = r.id
       WHERE ${where.join(" AND ")} ORDER BY r.air_date, r.channel, r.id LIMIT ${Math.max(1, Math.min(2000, f.limit ?? 800))}`,
@@ -54,7 +55,7 @@ export async function loadLifecycle(f: LifecycleFilter): Promise<LifecycleRecord
   return rows.map((r) => {
     const facts: LifecycleFacts = {
       status: String(r.status), voOwner: r.vo_owner, voState: r.vo_state, hasScript: Boolean(scriptFor({ id: Number(r.id), code: r.code, title: r.title })), noScript: Boolean(r.no_script),
-      editor: r.editor ?? null, uploaded: Boolean(r.uploaded), postedVideoId: r.posted_video_id ?? null, verified: Boolean(r.verified),
+      editor: r.editor ?? null, uploaded: Boolean(r.uploaded), postedVideoId: r.posted_video_id ?? null, verified: Boolean(r.verified), deliverables: r.deliverables as Array<{ kind: string; state: string }>,
       tracked: (r.tracked as Array<{ milestone: string; state: Exclude<MilestoneState, "not-tracked">; assignee: string | null; dueAt: string | null; doneAt: string | null }>).map((t) => ({ ...t, dueAt: t.dueAt ? new Date(t.dueAt) : null, doneAt: t.doneAt ? new Date(t.doneAt) : null })),
     };
     return { id: Number(r.id), channel: r.channel, category: String(r.category), title: r.title, code: r.code, air: r.air, voDue: r.vo_due, assignee: r.assignee, editor: r.editor ?? null, narrator: r.narrator ?? null, paused: Boolean(r.paused), facts, views: lifecycle(facts) };

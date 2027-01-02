@@ -138,7 +138,7 @@ export const ROUTE_RULES: Rule[] = [
   // ── production ───────────────────────────────────────────────────────────
   // Assigning work: scripts to upload slots, videos to editors, deliverables to people.
   { test: /^\/(assign|assign-video\/\d+)$/, get: "production.assign", post: "production.assign" },
-  { test: /^\/production\/(deliverables\/\d+\/assign|video\/\d+\/deliverable)$/, post: "production.assign" },
+  { test: /^\/production\/(deliverables\/\d+\/assign|video\/\d+\/deliverables?(\/setup)?)$/, post: "production.assign" },
   // Reviews and approvals (the handler also checks the state machine and scope).
   { test: /^\/production\/(deliverables\/\d+\/review|video\/\d+\/review)$/, post: "review.approve" },
   // Running a script review (S03 §10): setting up passes, reviewers and stages, finishing passes, findings. Approval stays review.approve.

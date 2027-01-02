@@ -7,7 +7,9 @@
 import { CHANNELS } from "../../catalog.js";
 import type { Deliverable, Extension, ReviewTemplate, Version } from "../../db/deliverables.js";
 import { ORG_TZ, TEAM_TZ, dateIn, renderIn, shiftDate, usDate } from "../../parse/derive.js";
-import { DELIVERABLE_KINDS, DELIVERABLE_STATES, KIND_LABEL, STATE_LABEL, dueState, timelineBars, wordCount, type DeliverableState } from "../../production/deliverables.js";
+import { DELIVERABLE_KINDS, DELIVERABLE_STATES, KIND_LABEL, STATE_LABEL, dueState, timelineBars, wordCount, type DeliverableKind, type DeliverableState } from "../../production/deliverables.js";
+import { canonicalStages, templateFor } from "../lifecycle.js";
+import type { LifecycleRecord } from "../../db/lifecycle.js";
 import { approvalBlockers, overridable, passWaitingOn, reviewProgress, wordDiff } from "../../production/scriptreview.js";
 import type { FindingRow, PassRow } from "../../db/scriptreview.js";
 import { SCRIPT_OPEN } from "../csp.js";
@@ -199,5 +201,19 @@ export function videoDeliverables(recordId: number, list: Deliverable[], people:
       <label>Due (New York) <input type="date" name="due"> <input type="time" name="time" value="18:00"></label>
       <label>Title (optional) <input name="title" maxlength="160"></label>
       <button class="btn small">Add</button></form></details>
+  </section>`;
+}
+
+/** The seventeen canonical stages for a video, and what setting up its deliverables would do (S03 §9). */
+export function canonicalPanel(r: LifecycleRecord, plan: Array<{ kind: string; create: boolean; why: string }>): string {
+  const template = templateFor(r.category);
+  const stages = canonicalStages(r.views, template);
+  const label: Record<string, string> = { done: "done", active: "in progress", blocked: "blocked", pending: "to do", skipped: "n/a", "not-tracked": "not tracked" };
+  const toCreate = plan.filter((p) => p.create);
+  return `<section class="panel" id="lifecycle17"><h2>Where it stands</h2>
+    <p class="hint">${template ? esc(template.label) : "No workflow for this category"}. "Not tracked" means the board never recorded that step for this video; it's never shown as done or late. ${""}</p>
+    <ol class="stages17">${stages.map((s) => `<li class="st-${s.state}"><span class="st-dot" aria-hidden="true"></span>${esc(s.label)} <span class="sub">${label[s.state]}${s.provenance === "inferred" ? " (inferred)" : ""}</span></li>`).join("")}</ol>
+    ${plan.length ? `<div class="setup"><p class="sub">${plan.map((p) => `${esc(KIND_LABEL[p.kind as DeliverableKind] ?? p.kind)}: ${esc(p.why)}`).join(" · ")}</p>
+      ${toCreate.length ? `<form method="post" action="/production/video/${r.id}/deliverables/setup"><button class="clear secondary">Set up ${toCreate.length} deliverable${toCreate.length === 1 ? "" : "s"}</button></form>` : ""}</div>` : ""}
   </section>`;
 }

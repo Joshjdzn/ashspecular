@@ -3965,6 +3965,21 @@ section("Script review — passes A–I, stages, blocking findings, approval che
   t("…and gives up politely on versions too different to mark up", r.wordDiff("a b c d", "w x y z", 3), null);
 }
 
+section("Canonical lifecycle — seventeen stages, templates, one authority per piece of work (S03 §9)");
+{
+  const l = await import("../src/web/lifecycle.js");
+  t("seventeen stages, in the studio's order, covering every milestone at most once", [l.CANONICAL_STAGES.length, l.CANONICAL_STAGES[0]!.label, l.CANONICAL_STAGES[16]!.label, new Set(l.CANONICAL_STAGES.flatMap((s) => s.milestones)).size === l.CANONICAL_STAGES.flatMap((s) => s.milestones).length, l.CANONICAL_STAGES.flatMap((s) => s.milestones).every((m) => l.MILESTONE_IDS.has(m))], [17, "Topic selection", "Post-publication analytics", true, true]);
+  const base = { status: "open", voOwner: "narrator", voState: null, hasScript: false, noScript: false, editor: null, uploaded: false, postedVideoId: null, verified: false, tracked: [] };
+  const old = l.canonicalStages(l.lifecycle(base));
+  t("an untracked older video shows 'not tracked', never done or late", old.filter((s) => s.state === "not-tracked").length, 17);
+  const withD = l.canonicalStages(l.lifecycle({ ...base, deliverables: [{ kind: "script", state: "approved" }, { kind: "thumbnail", state: "submitted" }] }));
+  const st = (id: string) => withD.find((s) => s.id === id)!;
+  t("deliverables count as known work: an approved script completes the script stages; a thumbnail handed in is in progress", [st("script_approval").state, st("script_approval").provenance, st("thumbnail").state, st("qa").state], ["done", "known", "active", "not-tracked"]);
+  const gaming = l.canonicalStages(l.lifecycle(base), l.templateFor("gaming"));
+  t("a gaming video skips the script and VO stages", gaming.filter((s) => !s.applies).map((s) => s.id).length, 7);
+  t("setting up skips work recorded elsewhere, and what already exists", l.plannedDeliverables(l.templateFor("stories"), { kinds: ["thumbnail"], hasVoAssignment: true, ownerVo: false, hasEditor: true }).map((p) => `${p.kind}:${p.create ? "new" : p.why}`), ["script:new", "voiceover:tracked on the Narration page", "first_cut:tracked as the editing assignment", "thumbnail:already a deliverable", "final:new"]);
+}
+
 console.log(
   `\n${pass} passed, ${fail} failed\n`,
 );

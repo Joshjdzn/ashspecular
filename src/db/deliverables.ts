@@ -10,6 +10,7 @@ import { canonicalItems, capacityOf, OWNER_ID, type SItem, type SPerson } from "
 import { loadPeople, loadWork, ownerDaysOff } from "./people.js";
 import { shiftDate } from "../parse/derive.js";
 import { approvalBlockers, overridable } from "../production/scriptreview.js";
+import { plannedDeliverables, templateFor } from "../web/lifecycle.js";
 import { audit } from "./audit.js";
 import { findingsOf, passesOf } from "./scriptreview.js";
 import { inTransaction, pool, type Db } from "./pool.js";
@@ -363,5 +364,32 @@ export async function setPersonCapacity(id: number, capacity: number | null, acc
     await c.query("UPDATE people SET daily_capacity = $2, accepting_work = $3, updated_at = now() WHERE id = $1", [id, capacity, accepting]);
     await audit({ action: "people.capacity.set", entityType: "person", entityId: id, before: { capacity: before.daily_capacity === null ? null : Number(before.daily_capacity), accepting: before.accepting_work }, after: { capacity, accepting, by } }, c);
     return true;
+  });
+}
+
+/**
+ * Set up a video's deliverables from its workflow template (S03 §9). Each gets
+ * the key record:<id>:<kind>, so doing it again — or syncing existing records
+ * — never duplicates. Work already recorded as a deliverable, a narration
+ * assignment, the owner's VO or an editing assignment is left where it is.
+ * No due dates are invented.
+ */
+export async function generateDeliverables(recordId: number, by: string): Promise<{ created: string[]; skipped: Array<{ kind: string; why: string }> } | null> {
+  return inTransaction(async (c) => {
+    const { rows } = await c.query(
+      `SELECT r.id, r.channel, r.category, a.record_id IS NOT NULL AND (a.narrator_id IS NOT NULL OR a.override = 'delegated') AS vo_assignment,
+              a.record_id IS NULL OR (a.narrator_id IS NULL AND a.override IS DISTINCT FROM 'delegated') AS owner_vo, e.editor IS NOT NULL AS has_editor,
+              COALESCE((SELECT array_agg(d.kind) FROM deliverables d WHERE d.record_id = r.id AND d.state <> 'cancelled'), '{}') AS kinds
+         FROM records r LEFT JOIN vo_assignments a ON a.record_id = r.id LEFT JOIN edit_assignments e ON e.record_id = r.id WHERE r.id = $1 FOR UPDATE OF r`, [recordId]);
+    const r = rows[0];
+    if (!r || !r.channel) return null;
+    const plan = plannedDeliverables(templateFor(String(r.category)), { kinds: r.kinds as string[], hasVoAssignment: Boolean(r.vo_assignment), ownerVo: Boolean(r.owner_vo) && String(r.category) === "stories", hasEditor: Boolean(r.has_editor) });
+    const created: string[] = [];
+    for (const p of plan.filter((x) => x.create)) {
+      const ins = await c.query("INSERT INTO deliverables (record_id, channel, kind, created_by, idem_key) VALUES ($1, $2, $3, $4, $5) ON CONFLICT (idem_key) WHERE idem_key IS NOT NULL DO NOTHING RETURNING id", [recordId, r.channel, p.kind, by.slice(0, 120), `record:${recordId}:${p.kind}`]);
+      if (ins.rows[0]) created.push(p.kind);
+    }
+    if (created.length) await audit({ action: "deliverables.generated", entityType: "record", entityId: recordId, after: { created, template: r.category, by } }, c);
+    return { created, skipped: plan.filter((x) => !x.create).map((x) => ({ kind: x.kind, why: x.why })) };
   });
 }

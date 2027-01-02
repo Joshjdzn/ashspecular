@@ -17,7 +17,7 @@ import { channelScope, seesChannel } from "../../auth/scope.js";
 import { hasDatabase } from "../../config.js";
 import {
   createDeliverable, decideExtension, deliverableDetail, getDeliverable, listDeliverables, listTemplates, moveDeliverable,
-  pendingExtensions, requestExtension, teamDirectory, reviewVersion, submitVersion, assignDeliverable, transitionsOf, scheduleFacts, dailyCapacity, setDailyCapacity,
+  pendingExtensions, requestExtension, teamDirectory, reviewVersion, submitVersion, assignDeliverable, transitionsOf, generateDeliverables, scheduleFacts, dailyCapacity, setDailyCapacity,
 } from "../../db/deliverables.js";
 import { capacityGrid, recommend, scenario, scheduleConflicts, type SWindow } from "../../production/schedule.js";
 import { renderSchedule, type ScheduleView } from "../pages/schedule.js";
@@ -25,11 +25,12 @@ import { dateIn, shiftDate } from "../../parse/derive.js";
 import { loadOne, scriptReview } from "../../db/lifecycle.js";
 import { pool } from "../../db/pool.js";
 import { ORG_TZ, instantIn } from "../../parse/derive.js";
-import { DELIVERABLE_KINDS, DELIVERABLE_STATES, bitsCheck, boardAction, checklistResult, isBitsChannel, type DeliverableKind, type DeliverableState } from "../../production/deliverables.js";
+import { DELIVERABLE_KINDS, DELIVERABLE_STATES, KIND_LABEL, bitsCheck, boardAction, checklistResult, isBitsChannel, type DeliverableKind, type DeliverableState } from "../../production/deliverables.js";
 import { safeUrl } from "../html.js";
 import { formId, formText, safeDate } from "../http.js";
 import { renderError } from "../page.js";
-import { renderDeliverable, renderDeliverables, videoDeliverables, type BoardFilters } from "../pages/deliverables.js";
+import { canonicalPanel, renderDeliverable, renderDeliverables, videoDeliverables, type BoardFilters } from "../pages/deliverables.js";
+import { plannedDeliverables, templateFor } from "../lifecycle.js";
 import { renderPortalDeliverable, renderReviewerPage } from "../pages/portal.js";
 import { renderVideoStages } from "../pages/productioncontrol.js";
 import { shell } from "../shell.js";
@@ -122,7 +123,18 @@ export function registerDeliverables(app: FastifyInstance): void {
     const r = id && hasDatabase ? await loadOne(id) : null;
     if (!r || (request.principal?.channels && !request.principal.channels.includes(r.channel ?? ""))) return notFound(reply);
     const [review, list, people] = await Promise.all([scriptReview(r.id), listDeliverables(channelScope(request.principal), { recordId: r.id, includeDone: true }), directory(request)]);
-    return reply.type("text/html").send(renderVideoStages(await shell("control"), r, review, formText(request.query.saved).slice(0, 120), videoDeliverables(r.id, list, people)));
+    const plan = plannedDeliverables(templateFor(r.category), { kinds: list.filter((d) => d.state !== "cancelled").map((d) => d.kind), hasVoAssignment: r.facts.voOwner === "narrator", ownerVo: r.facts.voOwner === "owner" && r.category === "stories", hasEditor: Boolean(r.editor) });
+    return reply.type("text/html").send(renderVideoStages(await shell("control"), r, review, formText(request.query.saved).slice(0, 120), canonicalPanel(r, plan) + videoDeliverables(r.id, list, people)));
+  });
+
+  // Set up the video's deliverables from its workflow template (S03 §9): idempotent, skips work recorded elsewhere.
+  app.post<{ Params: { id: string } }>("/production/video/:id/deliverables/setup", async (request, reply) => {
+    const id = formId(request.params.id);
+    const r = id && hasDatabase ? await loadOne(id) : null;
+    if (!r || (request.principal?.channels && !request.principal.channels.includes(r.channel ?? ""))) return notFound(reply);
+    const out = await generateDeliverables(r.id, who(request));
+    const msg = !out ? "This video has no channel yet." : out.created.length ? `Set up: ${out.created.map((k) => KIND_LABEL[k as DeliverableKind] ?? k).join(", ")}. Add who and when on each.` : "Nothing new to set up: everything is already tracked.";
+    return reply.redirect(`/production/video/${r.id}?saved=${encodeURIComponent(msg)}#deliverables`);
   });
 
   app.post<{ Params: { id: string }; Body: Record<string, string | undefined> }>("/production/video/:id/deliverable", async (request, reply) => {

@@ -852,6 +852,14 @@ button.nav { border: 0; cursor: pointer; font-family: var(--ui); }
 .ftip b { display: block; font-family: var(--display); font-size: 13px; }
 /* sign-out: the note on the sign-in page after signing out */
 .login .note { color: var(--dim); font-size: 13px; margin-bottom: 10px; }
+/* The seventeen canonical stages (Sprint 03 §9) */
+.stages17 { list-style: none; margin: 8px 0; padding: 0; display: grid; grid-template-columns: repeat(auto-fill, minmax(190px, 1fr)); gap: 4px 14px; font-size: 13.5px; }
+.stages17 li { display: flex; align-items: baseline; gap: 6px; }
+.stages17 .st-dot { width: 8px; height: 8px; border-radius: 50%; background: var(--line); flex: none; }
+.stages17 .st-done .st-dot { background: var(--ok); }
+.stages17 .st-active .st-dot { background: var(--yellow); }
+.stages17 .st-blocked .st-dot { background: var(--late); }
+.stages17 .st-skipped, .stages17 .st-not-tracked { color: var(--ink3); }
 /* Script review (Sprint 03 §10): passes, findings, word-by-word comparison */
 .passes .pass { padding: 10px 0; border-top: 1px solid var(--line); }
 .passes .pass:first-child { border-top: 0; }
