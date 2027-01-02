@@ -9,6 +9,7 @@
  *   in versions and asks for more time. Anyone else's answers 404, so ids
  *   can't be probed.
  */
+import { audit } from "../../db/audit.js";
 import type { FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
 import { CHANNELS } from "../../catalog.js";
 import { channelScope, seesChannel } from "../../auth/scope.js";
@@ -169,11 +170,21 @@ export function registerDeliverables(app: FastifyInstance): void {
     return reply.redirect(`/production/schedule?msg=${encodeURIComponent("Capacity saved.")}#capacity`);
   });
 
-  app.post<{ Params: { id: string }; Body: { person?: string; v?: string } }>("/production/deliverables/:id/assign", async (request, reply) => {
+  app.post<{ Params: { id: string }; Body: { person?: string; v?: string; exception?: string; reason?: string } }>("/production/deliverables/:id/assign", async (request, reply) => {
     const d = await managed(request, formId(request.params.id));
     if (!d) return notFound(reply);
     const personId = formId(request.body?.person);
     if (personId && !(await directory(request)).some((p) => p.id === personId)) return reply.redirect(`/production/schedule?msg=${encodeURIComponent("That person isn't on the team.")}`);
+    // Someone who can't take it (wrong kind of work, away, full, not taking work) only by a stated exception (S03 §14).
+    const reason = formText(request.body?.reason).slice(0, 300).trim();
+    if (personId) {
+      const today = dateIn(ORG_TZ);
+      const [facts, capacity] = await Promise.all([scheduleFacts(channelScope(request.principal), today), dailyCapacity()]);
+      const item = facts.items.find((i) => i.id === d.id);
+      const c = item ? recommend(item, facts.people, facts.items, facts.windows, capacity).find((x) => x.person.id === personId) : null;
+      if (c?.blocked && !reason) return reply.redirect(`/production/schedule?msg=${encodeURIComponent(`${c.person.label}: ${c.blocked}. Use "Give anyway" with a reason to make an exception.`)}#suggest`);
+      if (c?.blocked) await audit({ action: "deliverable.assignment_exception", entityType: "deliverable", entityId: d.id, after: { personId, blocked: c.blocked }, reason });
+    }
     const r = await assignDeliverable(d.id, personId, who(request), formId(request.body?.v));
     return reply.redirect(`/production/schedule?msg=${encodeURIComponent(r === "stale" ? "Someone else changed that deliverable just now. Check it and assign again." : "Assigned.")}#suggest`);
   });

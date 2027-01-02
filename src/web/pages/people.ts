@@ -4,6 +4,7 @@
  * from outside goes through esc().
  */
 import { POLICY_DEFS, type Deadline, type PolicyRow } from "../../production/policy.js";
+import { PERSON_CAPACITY_BOUNDS } from "../../production/schedule.js";
 import { usDate } from "../../parse/derive.js";
 import { esc } from "../html.js";
 import type { ShortBatch } from "../../db/deliverables.js";
@@ -24,6 +25,9 @@ export interface PeopleView {
   conflicts: Conflict[];
   windows: Window[];
   directory: Array<{ id: number; label: string; keys: string[] }>;
+  /** Each person's own capacity and whether they take new work (studio-wide managers only). */
+  capacities?: Array<{ id: number; label: string; roles: string[]; capacity: number | null; accepting: boolean }>;
+  studioCapacity?: number;
   canManage: boolean;
   msg?: string;
 }
@@ -60,7 +64,13 @@ export function renderPeople(s: Shell, v: PeopleView): string {
         <label>To <input type="date" name="endsOn" required min="${esc(v.today)}"></label>
         <label>Confidence <select name="confidence"><option value="confirmed">Confirmed</option><option value="tentative">Tentative</option></select></label>
         <button class="btn small">Add</button></form>` : ""}
-    </section>`);
+    </section>
+    ${v.capacities?.length ? `<section class="panel" aria-labelledby="cp-h" id="capacity"><h2 id="cp-h">Capacity</h2>
+      <p class="hint">How much each person can have due in a day, in units (a first cut is 2; revisions, thumbnails and finals ½; the rest 1). Empty uses the studio's ${v.studioCapacity ?? ""}. Someone not taking new work is never recommended; what they already have stays theirs.</p>
+      <ul class="plain caplist">${v.capacities.map((c) => `<li><b>${esc(c.label)}</b>${c.roles.length ? ` <span class="sub">${esc(c.roles.join(", "))}</span>` : ` <span class="sub">no roles recorded</span>`}${c.accepting ? "" : ` <span class="pill soft">not taking new work</span>`}
+        ${v.canManage ? `<form method="post" action="/people/${c.id}/capacity" class="acctform"><label>Units a day <input type="number" name="capacity" min="${PERSON_CAPACITY_BOUNDS.min}" max="${PERSON_CAPACITY_BOUNDS.max}" step="${PERSON_CAPACITY_BOUNDS.step}" value="${c.capacity ?? ""}" placeholder="${v.studioCapacity ?? ""}"></label>
+          <label class="check"><input type="checkbox" name="accepting" value="1"${c.accepting ? " checked" : ""}> Taking new work</label><button class="clear secondary">Save</button></form>` : ""}</li>`).join("")}</ul>
+    </section>` : ""}`);
 }
 
 const FORMAT_LABEL: Record<string, string> = { reading: "Reading", bits: "Bits", gaming: "Gaming", other: "Other" };

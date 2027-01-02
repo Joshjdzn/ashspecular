@@ -9,12 +9,13 @@ import { hasDatabase } from "../../config.js";
 import { addPolicy, addShort, addWindow, endPolicy, listShorts, loadPeople, loadPolicies, loadWindows, loadWork, removeWindow, setShortState, shortsReserveFacts, ownerDaysOff } from "../../db/people.js";
 import { ORG_TZ, dateIn, shiftDate } from "../../parse/derive.js";
 import { editingDeadlines, deadlineFor, resolvePolicy, type PolicyRow } from "../../production/policy.js";
+import { personCapacityOf } from "../../production/schedule.js";
 import { formId, formText, safeDate } from "../http.js";
 import { findConflicts, suggestMatches, workload } from "../people.js";
 import { activePeople, aliasRows, decideAlias, undecideAlias, unknownChannelNames } from "../../db/identity.js";
 import { renderPeople, renderPolicies, renderReconcile, renderShorts } from "../pages/people.js";
 import { shell } from "../shell.js";
-import { createBatch, listBatches, setBatchState, setShortBatch } from "../../db/deliverables.js";
+import { createBatch, dailyCapacity, listBatches, setBatchState, setPersonCapacity, setShortBatch, teamDirectory } from "../../db/deliverables.js";
 import { channelScope, seesChannel } from "../../auth/scope.js";
 import { SHORT_STATES, reserve } from "../shorts.js";
 
@@ -69,9 +70,20 @@ export function registerPeople(app: FastifyInstance): void {
       conflicts: findConflicts(upcoming, shownWindows, scope.kind === "all" ? off : new Set<string>()),
       windows: shownWindows,
       directory: scope.kind === "all" ? directory : [],
+      ...(scope.kind === "all" && hasDatabase ? { capacities: await teamDirectory({ kind: "all" }), studioCapacity: await dailyCapacity() } : {}),
       canManage: request.principal?.permissions.has("people.manage") ?? true,
       msg: request.query.msg ? formText(request.query.msg) : undefined,
     }));
+  });
+
+  // A person's own capacity and whether they take new work (S03 §14/§16). Studio-wide managers only.
+  app.post<{ Params: { id: string }; Body: { capacity?: string; accepting?: string } }>("/people/:id/capacity", async (request, reply) => {
+    if (request.principal && request.principal.channels !== null) return reply.code(403).send();
+    const id = formId(request.params.id);
+    const capacity = personCapacityOf(String(request.body?.capacity ?? "").slice(0, 10));
+    if (!id || capacity === undefined) return reply.redirect(to("/people", "Capacity is ½ to 10 units a day, in halves, or empty for the studio's."));
+    const ok = await setPersonCapacity(id, capacity, request.body?.accepting === "1", request.principal?.label ?? "board");
+    return reply.redirect(to("/people", ok ? "Capacity saved." : "That person isn't on the team list.") + "#capacity");
   });
 
   app.post<{ Body: Record<string, string> }>("/people/availability", async (request, reply) => {

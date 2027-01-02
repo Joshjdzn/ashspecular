@@ -3722,14 +3722,17 @@ section("Scheduling service — capacity, conflicts, recommendations, scenarios 
   const windows = [{ personId: 2, startsOn: "2027-01-14", endsOn: "2027-01-15", kind: "time_off", confidence: "confirmed" }];
   t("capacity is bounded, with a fallback", [s.capacityOf(3), s.capacityOf(0), s.capacityOf("x"), s.capacityOf(99)], [3, 2, 2, 2]);
   const c = s.scheduleConflicts(people, items, windows, "2027-01-10", 2);
-  t("conflicts: away on the due day, over capacity beyond the limit, unassigned soon; approved work ignored", c.map((x) => `${x.item.id}:${x.why}`).sort(), ["12:over_capacity", "13:away", "14:unassigned_soon"]);
-  t("over capacity flags only what's beyond the limit", c.filter((x) => x.why === "over_capacity").length, 1);
+  // Sprint 03 §14: capacity counts effort (a first cut is 2 units, a revision or final ½), so Ana's day is 3 units against 2.
+  t("conflicts: away on the due day, over capacity beyond the limit, unassigned soon; approved work ignored", c.map((x) => `${x.item.id}:${x.why}`).sort(), ["11:over_capacity", "12:over_capacity", "13:away", "14:unassigned_soon"]);
+  t("over capacity flags only what's beyond the limit (the first cut fits; what comes after it doesn't)", c.filter((x) => x.why === "over_capacity").map((x) => x.item.id), [11, 12]);
   const grid = s.capacityGrid(people, items, windows, "2027-01-12", "2027-01-15", 2);
-  t("the grid counts due items per day, marks time away and over-capacity days", [grid[0]!.days[0], grid[1]!.days[2]!.away, grid[1]!.total], [{ day: "2027-01-12", due: 3, away: false, over: true }, true, 1]);
+  t("the grid counts due items per day, marks time away and over-capacity days", [grid[0]!.days[0], grid[1]!.days[2]!.away, grid[1]!.total], [{ day: "2027-01-12", due: 3, load: 3, away: false, over: true }, true, 1]);
   const r = s.recommend(items[4]!, people, items, windows, 2);
   t("recommendations: the right role first, a lighter week before a busier one, a narrator last for a cut", [r.map((x) => x.person.label), r.find((x) => x.person.label === "Ana")!.blocked], [["Ben", "Ana", "Cam"], null]);
   const full = s.recommend({ ...items[4]!, due: "2027-01-12" }, people, items, windows, 2);
-  t("someone already at capacity that day is listed last, blocked", [full.at(-1)!.person.label, full.at(-1)!.blocked], ["Ana", "already has 3 due that day"]);
+  // Sprint 03 §14: someone who can't do the work at all (Cam, a narrator) ranks below someone who's only full that day.
+  const ana = full.find((x) => x.person.label === "Ana")!;
+  t("someone already at capacity that day is blocked and marked at capacity; the wrong role is last", [ana.status, ana.blocked, full.at(-1)!.person.label, full.at(-1)!.status], ["at_capacity", "already has 3 units due that day (capacity 2)", "Cam", "not_eligible"]);
   t("…with reasons a person can read", r[0]!.reasons.some((x) => x.includes("first cut")), true);
   const away = s.recommend({ ...items[4]!, due: "2027-01-15" }, people, items, windows, 2);
   t("someone away on or just before the due day is blocked", away.find((x) => x.person.label === "Ben")!.blocked, "away on the due day");
@@ -3917,6 +3920,32 @@ section("Scheduling facts — one list of work, each counted once (S03-F09)");
   const conflicts = s.scheduleConflicts(people, items, [{ personId: 3, startsOn: "2031-05-11", endsOn: "2031-05-11", kind: "time_off", confidence: "confirmed" }], "2031-05-09", 2);
   t("legacy work is checked against time away; an unmatched name asks who it is instead of 'nobody assigned'", conflicts.map((c) => [c.why, c.item.recordId]), [["away", 101], ["unmatched", 102]]);
   t("the owner is never recommended for a deliverable; links go to the video for legacy work", [s.recommend({ id: 1, personId: null, kind: "voiceover", channel: "A", due: "2031-05-20", state: "open", title: "x" }, people, items, [], 2).map((c) => c.person.id), s.itemHref(items[1]!), s.itemHref(items[0]!)], [[3], "/production/video/101", "/production/deliverables/7"]);
+}
+
+section("Scheduling accuracy — eligibility, confirmed absences, overdue work, capacity (S03 §14)");
+{
+  const s = await import("../src/production/schedule.js");
+  const people = [
+    { id: 1, label: "Ed", roles: ["editor"], channels: ["A"] },
+    { id: 2, label: "Nia", roles: ["narrator"], channels: ["A"] },
+    { id: 3, label: "Ro", roles: [], channels: [] },
+    { id: 4, label: "Sal", roles: ["editor"], channels: [], accepting: false },
+    { id: 5, label: "Big", roles: ["editor"], channels: [], capacity: 4 },
+  ];
+  const cut = { id: 50, personId: null, kind: "first_cut", channel: "A", due: "2031-03-10", state: "open", title: "cut" };
+  const r = s.recommend(cut, people, [], [], 2);
+  const st = Object.fromEntries(r.map((c) => [c.person.label, c.status]));
+  t("a narrator is never suggested for a first cut; no roles is 'unknown'; not taking work is unavailable", [st.Nia, st.Ro, st.Sal, st.Ed, r.filter((c) => c.status === "recommended").map((c) => c.person.label)], ["not_eligible", "unknown", "unavailable", "recommended", ["Ed", "Big"]]);
+  const windows = [
+    { personId: 1, startsOn: "2031-03-01", endsOn: "2031-03-20", kind: "unavailable", confidence: "tentative" },
+    { personId: 1, startsOn: "2031-03-10", endsOn: "2031-03-10", kind: "time_off", confidence: "confirmed" },
+  ];
+  t("a confirmed absence isn't hidden by a tentative one around it", [s.isAway(windows, 1, "2031-03-10")?.confidence, s.recommend(cut, people, [], windows, 2).find((c) => c.person.label === "Ed")?.status], ["confirmed", "unavailable"]);
+  const overdue = [{ ...cut, due: "2031-03-01" }, { ...cut, id: 51, personId: 1, due: "2031-03-02" }];
+  t("overdue unassigned work and overdue assigned work are both conflicts", s.scheduleConflicts(people, overdue, [], "2031-03-05", 2).map((c) => [c.item.id, c.why, c.detail.slice(0, 8)]), [[50, "unassigned_soon", "Overdue,"], [51, "overdue", "Was due "]]);
+  const two = [{ ...cut, id: 60, personId: 5 }, { ...cut, id: 61, personId: 5 }];
+  t("a person's own capacity is used: two first cuts fit someone with 4 units", [s.scheduleConflicts(people, two, [], "2031-03-05", 2).length, s.capacityGrid(people, two, [], "2031-03-10", "2031-03-10", 2).find((g) => g.person.id === 5)!.days[0]!.over], [0, false]);
+  t("person capacity bounds: halves from ½ to 10, empty for the studio's", [s.personCapacityOf("2.5"), s.personCapacityOf(""), s.personCapacityOf("0"), s.personCapacityOf("2.3"), s.personCapacityOf("11")], [2.5, null, undefined, undefined, undefined]);
 }
 
 console.log(

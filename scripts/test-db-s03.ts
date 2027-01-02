@@ -15,6 +15,7 @@ export async function s03DbTests(ctx: Ctx): Promise<void> {
   await transitions(ctx);
   await canonicalSchedule(ctx);
   await bitsHandIn(ctx);
+  await assignmentExceptions(ctx);
 }
 
 /** S03-F02: the release write freeze — changes refused plainly, sign-in still works, jobs skip, the bot leaves messages for the catch-up. */
@@ -323,4 +324,25 @@ async function bitsHandIn({ t, pool, app }: Ctx): Promise<void> {
   const owner = await acc.ensureOwner();
   const review = await app.inject({ method: "GET", url: `/production/deliverables/${id}`, headers: { cookie: `${acc.SESSION_COOKIE}=${await acc.createSession(owner.id)}` } });
   t("the reviewer sees the format check", review.body.includes("112 spoken words"), true);
+}
+
+/** S03 §14: someone who can't take the work gets it only by a stated exception; capacity and "not taking work" are saved per person. */
+async function assignmentExceptions({ t, pool, app, today, shiftDate }: Ctx): Promise<void> {
+  const acc = await import("../src/db/accounts.js");
+  const owner = await acc.ensureOwner();
+  const cookie = `${acc.SESSION_COOKIE}=${await acc.createSession(owner.id)}`;
+  const form = { "content-type": "application/x-www-form-urlencoded", cookie };
+  const narrator = Number((await pool.query("INSERT INTO people (display_name, roles) VALUES ('Exception Narrator', ARRAY['narrator']) RETURNING id")).rows[0].id);
+  const id = Number((await pool.query("INSERT INTO deliverables (channel, kind, due_at) VALUES ('Specular Anime', 'first_cut', $1::date) RETURNING id", [shiftDate(today, 4)])).rows[0].id);
+  const who = async () => (await pool.query("SELECT person_id FROM deliverables WHERE id = $1", [id])).rows[0].person_id;
+  const plain = await app.inject({ method: "POST", url: `/production/deliverables/${id}/assign`, headers: form, payload: `person=${narrator}` });
+  t("giving a first cut to a narrator without a reason is refused, saying why", [decodeURIComponent(String(plain.headers.location)).includes("doesn't do first cut work"), await who()], [true, null]);
+  await app.inject({ method: "POST", url: `/production/deliverables/${id}/assign`, headers: form, payload: `person=${narrator}&exception=1&reason=${encodeURIComponent("cross-training")}` });
+  t("…with a reason it goes through, and the exception is recorded", [Number(await who()), (await pool.query("SELECT reason FROM audit_events WHERE action = 'deliverable.assignment_exception' AND entity_id = $1", [String(id)])).rows[0]?.reason], [narrator, "cross-training"]);
+  const bad = await app.inject({ method: "POST", url: `/people/${narrator}/capacity`, headers: form, payload: "capacity=2.3&accepting=1" });
+  await app.inject({ method: "POST", url: `/people/${narrator}/capacity`, headers: form, payload: "capacity=3.5" });
+  const row = (await pool.query("SELECT daily_capacity, accepting_work FROM people WHERE id = $1", [narrator])).rows[0];
+  t("a person's capacity is checked against its bounds and saved with 'not taking new work'", [decodeURIComponent(String(bad.headers.location)).includes("halves"), Number(row.daily_capacity), row.accepting_work], [true, 3.5, false]);
+  const page = await app.inject({ method: "GET", url: "/people", headers: { cookie } });
+  t("Team & workload shows each person's capacity", [page.statusCode, page.body.includes("not taking new work")], [200, true]);
 }

@@ -6,7 +6,7 @@
 import type { ChannelScope } from "../auth/scope.js";
 import { scopeClause } from "../auth/scope.js";
 import { transitionProblem, type DeliverableKind, type DeliverableState, type TransitionAction, type TransitionContext } from "../production/deliverables.js";
-import { canonicalItems, capacityOf, OWNER_ID, type SItem } from "../production/schedule.js";
+import { canonicalItems, capacityOf, OWNER_ID, type SItem, type SPerson } from "../production/schedule.js";
 import { loadPeople, loadWork, ownerDaysOff } from "./people.js";
 import { shiftDate } from "../parse/derive.js";
 import { audit } from "./audit.js";
@@ -255,7 +255,7 @@ export async function assignDeliverable(id: number, personId: number | null, by:
 
 /** The facts the scheduling service needs, in its own shapes. */
 export async function scheduleFacts(scope: ChannelScope, today: string): Promise<{
-  people: Array<{ id: number; label: string; roles: string[]; channels: string[] }>;
+  people: SPerson[];
   windows: Array<{ personId: number; startsOn: string; endsOn: string; kind: string; confidence: string }>;
   items: SItem[];
 }> {
@@ -317,16 +317,28 @@ export async function setDailyCapacity(n: number): Promise<void> {
  * account; otherwise only people who work on the manager's channels (their
  * people.channels) or have deliverables there. Never the whole directory.
  */
-export async function teamDirectory(scope: ChannelScope): Promise<Array<{ id: number; label: string; roles: string[]; channels: string[] }>> {
+export async function teamDirectory(scope: ChannelScope): Promise<Array<{ id: number; label: string; roles: string[]; channels: string[]; capacity: number | null; accepting: boolean }>> {
+  const shape = (r: Record<string, unknown>, channels: string[]) => ({ id: Number(r.id), label: String(r.display_name), roles: (r.roles as string[]) ?? [], channels, capacity: r.daily_capacity === null ? null : Number(r.daily_capacity), accepting: r.accepting_work !== false });
   if (scope.kind === "all") {
-    const { rows } = await pool.query("SELECT id, display_name, roles, channels FROM people WHERE status = 'active' ORDER BY display_name");
-    return rows.map((r) => ({ id: Number(r.id), label: String(r.display_name), roles: (r.roles as string[]) ?? [], channels: (r.channels as string[]) ?? [] }));
+    const { rows } = await pool.query("SELECT id, display_name, roles, channels, daily_capacity, accepting_work FROM people WHERE status = 'active' ORDER BY display_name");
+    return rows.map((r) => shape(r, (r.channels as string[]) ?? []));
   }
   const ch = [...scope.channels];
   const { rows } = await pool.query(
-    `SELECT id, display_name, roles, channels FROM people p WHERE status = 'active'
+    `SELECT id, display_name, roles, channels, daily_capacity, accepting_work FROM people p WHERE status = 'active'
         AND (p.channels && $1::text[] OR EXISTS (SELECT 1 FROM deliverables d WHERE d.person_id = p.id AND d.channel = ANY($1::text[])))
       ORDER BY display_name`, [ch]);
   // Only the channels they share with this manager: the rest of someone's work isn't this manager's business.
-  return rows.map((r) => ({ id: Number(r.id), label: String(r.display_name), roles: (r.roles as string[]) ?? [], channels: ((r.channels as string[]) ?? []).filter((c) => scope.channels.has(c)) }));
+  return rows.map((r) => shape(r, ((r.channels as string[]) ?? []).filter((c) => scope.channels.has(c))));
+}
+
+/** A person's own capacity (effort units a day; null = the studio's) and whether they take new work. */
+export async function setPersonCapacity(id: number, capacity: number | null, accepting: boolean, by: string): Promise<boolean> {
+  return inTransaction(async (c) => {
+    const before = (await c.query("SELECT daily_capacity, accepting_work FROM people WHERE id = $1 FOR UPDATE", [id])).rows[0];
+    if (!before) return false;
+    await c.query("UPDATE people SET daily_capacity = $2, accepting_work = $3, updated_at = now() WHERE id = $1", [id, capacity, accepting]);
+    await audit({ action: "people.capacity.set", entityType: "person", entityId: id, before: { capacity: before.daily_capacity === null ? null : Number(before.daily_capacity), accepting: before.accepting_work }, after: { capacity, accepting, by } }, c);
+    return true;
+  });
 }
