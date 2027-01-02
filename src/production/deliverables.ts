@@ -25,23 +25,52 @@ export const STATE_LABEL: Record<DeliverableState, string> = {
 export type Actor = "manager" | "assignee";
 
 /**
- * Whether `actor` may move a deliverable from `from` to `to`.
- * - The person doing the work submits (open/changes → submitted) — only by handing in a version.
- * - A manager reviews (submitted → approved/changes), can reopen, cancel, or move cards on the board.
- * - Approved is final for the assignee; a manager can reopen it (→ open) with a reason in the audit.
+ * Every way a deliverable's state changes (S03-F07), in one table. Each
+ * change is one of these actions; db/deliverables.ts transition() is the only
+ * code that writes a state, and it asks transitionProblem() first.
+ * - submit: the person hands in a version (To do / Changes asked → Waiting for review);
+ * - review: a reviewer approves the waiting version or asks for changes (with feedback);
+ * - cancel: a manager stops it (from anything but Cancelled);
+ * - reopen: a manager puts it back to To do — from Cancelled, from review, or
+ *   from Approved (which needs a reason: approved work is someone's history).
  */
-export function canMove(from: DeliverableState, to: DeliverableState, actor: Actor): boolean {
-  if (from === to) return false;
-  if (actor === "assignee") return to === "submitted" && (from === "open" || from === "changes");
-  if (from === "cancelled") return to === "open";
-  return true;
+export type TransitionAction = "submit" | "review" | "cancel" | "reopen";
+export const TRANSITIONS: Array<{ action: TransitionAction; from: DeliverableState[]; to: DeliverableState }> = [
+  { action: "submit", from: ["open", "changes"], to: "submitted" },
+  { action: "review", from: ["submitted"], to: "approved" },
+  { action: "review", from: ["submitted"], to: "changes" },
+  { action: "cancel", from: ["open", "submitted", "changes", "approved"], to: "cancelled" },
+  { action: "reopen", from: ["cancelled", "submitted", "changes", "approved"], to: "open" },
+];
+
+export interface TransitionContext { actor: Actor; canApprove: boolean; hasNewVersion?: boolean; feedback?: string; reason?: string }
+
+/** Why this change can't happen, or null. The same answer for the board, the review form, the portal and any job. */
+export function transitionProblem(from: DeliverableState, to: DeliverableState, action: TransitionAction, ctx: TransitionContext): string | null {
+  if (from === to) return "It's already there.";
+  const rule = TRANSITIONS.find((r) => r.action === action && r.to === to);
+  if (!rule || !rule.from.includes(from)) return "That move isn't possible from here.";
+  if (action === "submit") return ctx.hasNewVersion ? null : "Hand in a version to send it for review.";
+  if (ctx.actor !== "manager") return "Only a manager can do that.";
+  if (action === "review" && !ctx.canApprove) return "Reviewing needs review permission.";
+  if (action === "review" && to === "changes" && !ctx.feedback?.trim()) return "Say what needs to change.";
+  if (action === "reopen" && from === "approved" && !ctx.reason?.trim()) return "Say why approved work is being reopened.";
+  return null;
 }
 
-/** Board moves (drag and drop, or the Move menu): what a manager may pick. Approving from the board needs a version. */
-export function boardMoveProblem(from: DeliverableState, to: DeliverableState, versions: number): string | null {
-  if (!canMove(from, to, "manager")) return "That move isn't possible.";
-  if ((to === "approved" || to === "submitted" || to === "changes") && versions === 0) return "Nothing has been handed in yet.";
-  return null;
+/** Which action a board move (drag and drop or the Move menu) is, or why the board can't do it. */
+export function boardAction(from: DeliverableState, to: DeliverableState): { action: TransitionAction } | { problem: string } {
+  if (from === to) return { problem: "It's already there." };
+  if (to === "submitted") return { problem: "Work goes to review when the person hands in a version." };
+  if (to === "changes") return { problem: "Ask for changes from the review page, with what needs to change." };
+  if (to === "approved") return from === "submitted" ? { action: "review" } : { problem: "Nothing is waiting for review." };
+  if (to === "cancelled") return { action: "cancel" };
+  return { action: "reopen" };
+}
+
+/** Kept for callers that only ask "could a manager/assignee ever do this?" (the portal's buttons). */
+export function canMove(from: DeliverableState, to: DeliverableState, actor: Actor): boolean {
+  return TRANSITIONS.some((r) => r.to === to && r.from.includes(from) && (actor === "manager" || r.action === "submit"));
 }
 
 /** Due-date state for the person and the board: not a judgement, just where it stands. */

@@ -146,7 +146,7 @@ export function registerIdentity(app: FastifyInstance): void {
       const sessions = await c.query("UPDATE sessions SET revoked_at = now() WHERE account_id = $1 AND revoked_at IS NULL RETURNING id", [a.id]);
       const grants = await c.query("UPDATE access_grants SET revoked_at = now() WHERE account_id = $1 AND revoked_at IS NULL RETURNING id", [a.id]);
       // Their open work goes back to scheduling (it shows as "Nobody assigned" with suggestions); who had it stays in the audit history.
-      const work = a.personId ? await c.query("UPDATE deliverables SET person_id = NULL, updated_at = now() WHERE person_id = $1 AND state IN ('open', 'changes') RETURNING id", [a.personId]) : { rows: [] };
+      const work = a.personId ? await c.query("UPDATE deliverables SET person_id = NULL, row_version = row_version + 1, updated_at = now() WHERE person_id = $1 AND state IN ('open', 'changes') RETURNING id", [a.personId]) : { rows: [] };
       for (const w of work.rows) await audit({ action: "deliverable.unassigned", entityType: "deliverable", entityId: Number(w.id), before: { personId: a.personId }, reason: "offboarding" }, c);
       await audit({ action: "account.offboarded", entityType: "account", entityId: a.id, after: { sessionsEnded: sessions.rows.length, grantsEnded: grants.rows.length, workReturned: work.rows.length }, reason: formText(request.body?.reason).slice(0, 200) || undefined }, c);
       return { sessions: sessions.rows.length, work: work.rows.length };

@@ -12,6 +12,7 @@ export async function s03DbTests(ctx: Ctx): Promise<void> {
   await historyIntegrity(ctx);
   await passkeys(ctx);
   await reconciliation(ctx);
+  await transitions(ctx);
 }
 
 /** S03-F02: the release write freeze — changes refused plainly, sign-in still works, jobs skip, the bot leaves messages for the catch-up. */
@@ -252,4 +253,37 @@ async function reconciliation({ t, pool, app, today }: Ctx): Promise<void> {
   const sc = `${acc.SESSION_COOKIE}=${await acc.createSession(scoped)}`;
   const mgr = await app.inject({ method: "GET", url: "/people/reconcile", headers: { cookie: sc } });
   t("a channel-limited manager can't open the studio-wide list of names", mgr.statusCode, 403);
+}
+
+/** S03-F07/F08: every state change goes through one service and is recorded; a stale form never overwrites. */
+async function transitions({ t, pool, app }: Ctx): Promise<void> {
+  const acc = await import("../src/db/accounts.js");
+  const dl = await import("../src/db/deliverables.js");
+  const owner = await acc.ensureOwner();
+  const cookie = `${acc.SESSION_COOKIE}=${await acc.createSession(owner.id)}`;
+  const form = { "content-type": "application/x-www-form-urlencoded", cookie };
+  const id = Number((await pool.query("INSERT INTO deliverables (channel, kind, title) VALUES ('Specular Anime', 'first_cut', 'Transition test (synthetic)') RETURNING id")).rows[0].id);
+  await dl.submitVersion(id, { link: "https://example.com/v1", note: "", by: "Editor" });
+  const v = (await dl.getDeliverable(id))!.rowVersion;
+  // Two managers open the card at the same version; the first approves, the second tries to cancel with the old version.
+  const first = await app.inject({ method: "POST", url: `/production/deliverables/${id}/move`, headers: form, payload: `to=approved&v=${v}` });
+  const second = await app.inject({ method: "POST", url: `/production/deliverables/${id}/move`, headers: form, payload: `to=cancelled&v=${v}` });
+  const d = (await dl.getDeliverable(id))!;
+  t("two people at once: the first change wins, the second is told it changed and overwrites nothing", [first.statusCode, d.state, decodeURIComponent(String(second.headers.location)).includes("Someone else changed this"), d.rowVersion], [302, "approved", true, v + 1]);
+  const noReason = await app.inject({ method: "POST", url: `/production/deliverables/${id}/move`, headers: form, payload: `to=open&v=${d.rowVersion}` });
+  const withReason = await app.inject({ method: "POST", url: `/production/deliverables/${id}/move`, headers: form, payload: `to=open&v=${d.rowVersion}&reason=${encodeURIComponent("Client asked for a new ending")}` });
+  const board = await app.inject({ method: "POST", url: `/production/deliverables/${id}/move`, headers: form, payload: "to=changes" });
+  const hist = await dl.transitionsOf(id);
+  t("reopening approved work needs a reason; the board can't send work back without feedback", [decodeURIComponent(String(noReason.headers.location)).includes("Say why"), withReason.statusCode, (await dl.getDeliverable(id))!.state, decodeURIComponent(String(board.headers.location)).includes("review page")], [true, 302, "open", true]);
+  t("every change is recorded with who and why, in order", hist.map((h) => [h.from, h.to, h.action, h.reason.slice(0, 6)]), [["open", "submitted", "submit", ""], ["submitted", "approved", "review", "Approv"], ["approved", "open", "reopen", "Client"]]);
+  const page = await app.inject({ method: "GET", url: `/production/deliverables/${id}`, headers: { cookie } });
+  t("the card shows its history and carries its version in every form", [page.body.includes("Client asked for a new ending"), (page.body.match(/name="v" value="\d+"/g) ?? []).length >= 1], [true, true]);
+  const stale = await dl.assignDeliverable(id, null, "test", 1);
+  t("assigning with a stale version is refused too", stale, "stale");
+  // A race: two transactions both try to approve at once; exactly one wins.
+  const id2 = Number((await pool.query("INSERT INTO deliverables (channel, kind) VALUES ('Specular Anime', 'first_cut') RETURNING id")).rows[0].id);
+  await dl.submitVersion(id2, { link: "https://example.com/v1", note: "", by: "Editor" });
+  const v2 = (await dl.getDeliverable(id2))!.rowVersion;
+  const race = await Promise.all([1, 2].map(() => dl.moveDeliverable(id2, "approved", "review", { by: "race", canApprove: true, expectedVersion: v2 })));
+  t("two approvals at the same moment: one goes through, one is told it's stale; one transition recorded", [race.filter((r) => r.ok).length, (await dl.transitionsOf(id2)).filter((h) => h.action === "review").length], [1, 1]);
 }

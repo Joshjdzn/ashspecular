@@ -5,15 +5,17 @@
  */
 import type { ChannelScope } from "../auth/scope.js";
 import { scopeClause } from "../auth/scope.js";
-import { canMove, type DeliverableKind, type DeliverableState } from "../production/deliverables.js";
+import { transitionProblem, type DeliverableKind, type DeliverableState, type TransitionAction, type TransitionContext } from "../production/deliverables.js";
 import { capacityOf } from "../production/schedule.js";
 import { audit } from "./audit.js";
-import { inTransaction, pool } from "./pool.js";
+import { inTransaction, pool, type Db } from "./pool.js";
 
 export interface Deliverable {
   id: number; recordId: number | null; shortItemId: number | null; channel: string; kind: DeliverableKind; title: string;
   personId: number | null; personName: string | null; dueAt: Date | null; state: DeliverableState; rank: number;
   versions: number; pendingExtension: boolean; createdAt: Date; updatedAt: Date; recordTitle: string | null; airDate: string | null;
+  /** Bumped on every change (S03-F08): a form carries it, and a stale one is refused instead of overwriting. */
+  rowVersion: number;
 }
 export interface Version { id: number; version: number; link: string; note: string; submittedBy: string; submittedAt: Date; review: "pending" | "approved" | "changes"; feedback: string; checklist: unknown; reviewedBy: string | null; reviewedAt: Date | null }
 export interface Extension { id: number; requestedDue: Date; previousDue: Date | null; reason: string; state: "pending" | "approved" | "declined"; requestedBy: string; decidedBy: string | null; createdAt: Date }
@@ -28,7 +30,7 @@ const toDeliverable = (r: Record<string, unknown>): Deliverable => ({
   channel: String(r.channel), kind: r.kind as DeliverableKind, title: String(r.title ?? ""), personId: r.person_id === null ? null : Number(r.person_id),
   personName: (r.person_name as string) ?? null, dueAt: (r.due_at as Date) ?? null, state: r.state as DeliverableState, rank: Number(r.rank ?? 0),
   versions: Number(r.versions ?? 0), pendingExtension: Boolean(r.pending_ext), createdAt: r.created_at as Date, updatedAt: r.updated_at as Date,
-  recordTitle: (r.record_title as string) ?? null, airDate: (r.air as string) ?? null,
+  recordTitle: (r.record_title as string) ?? null, airDate: (r.air as string) ?? null, rowVersion: Number(r.row_version ?? 1),
 });
 
 export interface DeliverableFilter { channel?: string; kind?: string; personId?: number; includeDone?: boolean; recordId?: number }
@@ -75,47 +77,85 @@ export async function createDeliverable(d: { recordId: number | null; shortItemI
   });
 }
 
+/** What a stale form gets (S03-F08). */
+export const STALE = "Someone else changed this while you had it open. Here it is as it is now; check it and try again.";
+
+/**
+ * The one place a deliverable's state changes (S03-F07). Locks the row, checks
+ * the rule (production/deliverables.ts transitionProblem), refuses a stale
+ * expected version, writes the state, bumps the version, and records the
+ * transition and an audit event — all in the caller's transaction.
+ */
+export async function transition(c: Db, id: number, to: DeliverableState, action: TransitionAction, ctx: TransitionContext & { by: string; expectedVersion?: number | null }): Promise<{ ok: true; from: DeliverableState } | { ok: false; reason: string; stale?: boolean }> {
+  const { rows } = await c.query("SELECT state, row_version FROM deliverables WHERE id = $1 FOR UPDATE", [id]);
+  if (!rows[0]) return { ok: false, reason: "Not found." };
+  const from = rows[0].state as DeliverableState;
+  if (ctx.expectedVersion != null && Number(rows[0].row_version) !== ctx.expectedVersion) return { ok: false, reason: STALE, stale: true };
+  const problem = transitionProblem(from, to, action, ctx);
+  if (problem) return { ok: false, reason: problem };
+  await c.query("UPDATE deliverables SET state = $2, row_version = row_version + 1, updated_at = now() WHERE id = $1", [id, to]);
+  const reason = (action === "review" ? ctx.feedback : ctx.reason)?.slice(0, 2000) ?? "";
+  await c.query("INSERT INTO deliverable_transitions (deliverable_id, from_state, to_state, action, reason, by_label) VALUES ($1, $2, $3, $4, $5, $6)", [id, from, to, action, reason, ctx.by.slice(0, 120)]);
+  return { ok: true, from };
+}
+
+/** Bump the version for a change that isn't a state change (assignee, deadline), refusing a stale one. */
+async function touch(c: Db, id: number, expectedVersion: number | null | undefined): Promise<"ok" | "missing" | "stale"> {
+  const { rows } = await c.query("SELECT row_version FROM deliverables WHERE id = $1 FOR UPDATE", [id]);
+  if (!rows[0]) return "missing";
+  if (expectedVersion != null && Number(rows[0].row_version) !== expectedVersion) return "stale";
+  await c.query("UPDATE deliverables SET row_version = row_version + 1, updated_at = now() WHERE id = $1", [id]);
+  return "ok";
+}
+
 /** The person hands in a version. Only from To do or Changes asked; the deliverable goes to review. */
 export async function submitVersion(id: number, v: { link: string; note: string; by: string }): Promise<{ ok: true; version: number } | { ok: false; reason: string }> {
   return inTransaction(async (c) => {
     const { rows } = await c.query("SELECT state FROM deliverables WHERE id = $1 FOR UPDATE", [id]);
     if (!rows[0]) return { ok: false, reason: "Not found." };
-    if (!canMove(rows[0].state, "submitted", "assignee")) return { ok: false, reason: rows[0].state === "submitted" ? "It's already waiting for review." : "This can't take a new version now." };
+    if (rows[0].state === "submitted") return { ok: false, reason: "It's already waiting for review." };
+    const moved = await transition(c, id, "submitted", "submit", { actor: "assignee", canApprove: false, hasNewVersion: true, by: v.by });
+    if (!moved.ok) return { ok: false, reason: "This can't take a new version now." };
     const n = await c.query("SELECT COALESCE(max(version), 0) + 1 AS n FROM deliverable_versions WHERE deliverable_id = $1", [id]);
     const version = Number(n.rows[0].n);
     await c.query("INSERT INTO deliverable_versions (deliverable_id, version, link, note, submitted_by) VALUES ($1, $2, $3, $4, $5)", [id, version, v.link, v.note, v.by]);
-    await c.query("UPDATE deliverables SET state = 'submitted', updated_at = now() WHERE id = $1", [id]);
     await audit({ action: "deliverable.submitted", entityType: "deliverable", entityId: id, after: { version } }, c);
     return { ok: true, version };
   });
 }
 
 /** A reviewer approves the latest version or asks for changes (with feedback and the checklist they ticked). */
-export async function reviewVersion(id: number, r: { decision: "approved" | "changes"; feedback: string; checklist: unknown; by: string }): Promise<string | null> {
+export async function reviewVersion(id: number, r: { decision: "approved" | "changes"; feedback: string; checklist: unknown; by: string; canApprove?: boolean; expectedVersion?: number | null }): Promise<string | null> {
   return inTransaction(async (c) => {
-    const { rows } = await c.query("SELECT state FROM deliverables WHERE id = $1 FOR UPDATE", [id]);
-    if (!rows[0]) return "Not found.";
-    if (rows[0].state !== "submitted") return "There's no version waiting for review.";
     const v = await c.query("SELECT id, version FROM deliverable_versions WHERE deliverable_id = $1 ORDER BY version DESC LIMIT 1", [id]);
-    if (!v.rows[0]) return "There's no version waiting for review.";
-    if (r.decision === "changes" && !r.feedback.trim()) return "Say what needs to change.";
+    const moved = await transition(c, id, r.decision, "review", { actor: "manager", canApprove: r.canApprove ?? true, feedback: r.feedback, by: r.by, expectedVersion: r.expectedVersion });
+    if (!moved.ok) return moved.reason === "That move isn't possible from here." ? "There's no version waiting for review." : moved.reason;
+    if (!v.rows[0]) throw new Error("a submitted deliverable has no version");
     await c.query("UPDATE deliverable_versions SET review = $2, feedback = $3, checklist = $4, reviewed_by = $5, reviewed_at = now() WHERE id = $1", [v.rows[0].id, r.decision, r.feedback, r.checklist === null ? null : JSON.stringify(r.checklist), r.by]);
-    await c.query("UPDATE deliverables SET state = $2, updated_at = now() WHERE id = $1", [id, r.decision]);
     await audit({ action: `deliverable.${r.decision === "approved" ? "approved" : "changes_requested"}`, entityType: "deliverable", entityId: id, after: { version: Number(v.rows[0].version) } }, c);
     return null;
   });
 }
 
-/** A manager moves a card on the board (drag and drop or the Move menu), optionally to a new position. */
-export async function moveDeliverable(id: number, to: DeliverableState, rank: number | null, by: string): Promise<{ from: DeliverableState } | null> {
+/**
+ * A manager moves a card on the board (drag and drop or the Move menu). The
+ * board can cancel, reopen, or approve what's waiting for review (recorded on
+ * the version like any approval); everything else has its own form.
+ */
+export async function moveDeliverable(id: number, to: DeliverableState, action: TransitionAction, opts: { by: string; canApprove: boolean; reason?: string; expectedVersion?: number | null }): Promise<{ ok: true; from: DeliverableState } | { ok: false; reason: string; stale?: boolean }> {
   return inTransaction(async (c) => {
-    const { rows } = await c.query("SELECT state FROM deliverables WHERE id = $1 FOR UPDATE", [id]);
-    if (!rows[0]) return null;
-    const from = rows[0].state as DeliverableState;
-    await c.query("UPDATE deliverables SET state = $2, rank = COALESCE($3, rank), updated_at = now() WHERE id = $1", [id, to, rank]);
-    if (from !== to) await audit({ action: "deliverable.moved", entityType: "deliverable", entityId: id, before: { state: from }, after: { state: to, by } }, c);
-    return { from };
+    const moved = await transition(c, id, to, action, { actor: "manager", canApprove: opts.canApprove, reason: opts.reason, feedback: action === "review" ? "Approved from the board." : undefined, by: opts.by, expectedVersion: opts.expectedVersion });
+    if (!moved.ok) return moved;
+    if (action === "review") await c.query("UPDATE deliverable_versions SET review = 'approved', feedback = 'Approved from the board.', reviewed_by = $2, reviewed_at = now() WHERE id = (SELECT id FROM deliverable_versions WHERE deliverable_id = $1 ORDER BY version DESC LIMIT 1)", [id, opts.by]);
+    await audit({ action: "deliverable.moved", entityType: "deliverable", entityId: id, before: { state: moved.from }, after: { state: to, action, by: opts.by }, reason: opts.reason || undefined }, c);
+    return moved;
   });
+}
+
+/** Every recorded state change of a deliverable, oldest first. */
+export async function transitionsOf(id: number): Promise<Array<{ from: string; to: string; action: string; reason: string; by: string; at: Date }>> {
+  const { rows } = await pool.query("SELECT from_state, to_state, action, reason, by_label, at FROM deliverable_transitions WHERE deliverable_id = $1 ORDER BY at, id", [id]);
+  return rows.map((r) => ({ from: String(r.from_state), to: String(r.to_state), action: String(r.action), reason: String(r.reason), by: String(r.by_label), at: r.at }));
 }
 
 export async function requestExtension(id: number, e: { requestedDue: Date; reason: string; by: string }): Promise<string | null> {
@@ -138,7 +178,7 @@ export async function decideExtension(extId: number, approve: boolean, by: strin
     if (!rows[0]) return null;
     const did = Number(rows[0].deliverable_id);
     await c.query("UPDATE deliverable_extensions SET state = $2, decided_by = $3, decided_at = now() WHERE id = $1", [extId, approve ? "approved" : "declined", by]);
-    if (approve) await c.query("UPDATE deliverables SET due_at = $2, updated_at = now() WHERE id = $1", [did, rows[0].requested_due]);
+    if (approve) await c.query("UPDATE deliverables SET due_at = $2, row_version = row_version + 1, updated_at = now() WHERE id = $1", [did, rows[0].requested_due]);
     await audit({ action: approve ? "deliverable.extension_approved" : "deliverable.extension_declined", entityType: "deliverable", entityId: did }, c);
     return { deliverableId: did };
   });
@@ -199,14 +239,15 @@ export async function setBatchState(id: number, state: string): Promise<boolean>
   return r.rows.length > 0;
 }
 
-/** Give a deliverable to a person (or nobody). The scheduling page's recommendations post here through the route. */
-export async function assignDeliverable(id: number, personId: number | null, by: string): Promise<boolean> {
+/** Give a deliverable to a person (or nobody). The scheduling page's recommendations post here through the route. A stale expected version is refused. */
+export async function assignDeliverable(id: number, personId: number | null, by: string, expectedVersion?: number | null): Promise<"ok" | "missing" | "stale"> {
   return inTransaction(async (c) => {
-    const { rows } = await c.query("SELECT person_id FROM deliverables WHERE id = $1 FOR UPDATE", [id]);
-    if (!rows[0]) return false;
-    await c.query("UPDATE deliverables SET person_id = $2, updated_at = now() WHERE id = $1", [id, personId]);
-    await audit({ action: "deliverable.assigned", entityType: "deliverable", entityId: id, before: { personId: rows[0].person_id === null ? null : Number(rows[0].person_id) }, after: { personId, by } }, c);
-    return true;
+    const r = await touch(c, id, expectedVersion);
+    if (r !== "ok") return r;
+    const before = (await c.query("SELECT person_id FROM deliverables WHERE id = $1", [id])).rows[0];
+    await c.query("UPDATE deliverables SET person_id = $2 WHERE id = $1", [id, personId]);
+    await audit({ action: "deliverable.assigned", entityType: "deliverable", entityId: id, before: { personId: before.person_id === null ? null : Number(before.person_id) }, after: { personId, by } }, c);
+    return "ok";
   });
 }
 

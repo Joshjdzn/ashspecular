@@ -15,7 +15,7 @@ import { channelScope, seesChannel } from "../../auth/scope.js";
 import { hasDatabase } from "../../config.js";
 import {
   createDeliverable, decideExtension, deliverableDetail, getDeliverable, listDeliverables, listTemplates, moveDeliverable,
-  pendingExtensions, requestExtension, teamDirectory, reviewVersion, submitVersion, assignDeliverable, scheduleFacts, dailyCapacity, setDailyCapacity,
+  pendingExtensions, requestExtension, teamDirectory, reviewVersion, submitVersion, assignDeliverable, transitionsOf, scheduleFacts, dailyCapacity, setDailyCapacity,
 } from "../../db/deliverables.js";
 import { capacityGrid, recommend, scenario, scheduleConflicts, type SWindow } from "../../production/schedule.js";
 import { renderSchedule, type ScheduleView } from "../pages/schedule.js";
@@ -23,7 +23,7 @@ import { dateIn, shiftDate } from "../../parse/derive.js";
 import { loadOne, scriptReview } from "../../db/lifecycle.js";
 import { pool } from "../../db/pool.js";
 import { ORG_TZ, instantIn } from "../../parse/derive.js";
-import { DELIVERABLE_KINDS, DELIVERABLE_STATES, boardMoveProblem, checklistResult, type DeliverableKind, type DeliverableState } from "../../production/deliverables.js";
+import { DELIVERABLE_KINDS, DELIVERABLE_STATES, boardAction, checklistResult, type DeliverableKind, type DeliverableState } from "../../production/deliverables.js";
 import { safeUrl } from "../html.js";
 import { formId, formText, safeDate } from "../http.js";
 import { renderError } from "../page.js";
@@ -65,22 +65,28 @@ export function registerDeliverables(app: FastifyInstance): void {
   app.get<{ Params: { id: string }; Querystring: { msg?: string } }>("/production/deliverables/:id", async (request, reply) => {
     const d = await managed(request, formId(request.params.id));
     if (!d) return notFound(reply);
-    const [detail, templates] = await Promise.all([deliverableDetail(d.id), listTemplates()]);
-    return reply.type("text/html").send(renderDeliverable(await shell("deliverables"), d, detail, templates, formText(request.query.msg).slice(0, 200)));
+    const [detail, templates, transitions] = await Promise.all([deliverableDetail(d.id), listTemplates(), transitionsOf(d.id)]);
+    return reply.type("text/html").send(renderDeliverable(await shell("deliverables"), d, { ...detail, transitions }, templates, formText(request.query.msg).slice(0, 200)));
   });
 
   // Board moves: drag and drop and the Move menu post here.
-  app.post<{ Params: { id: string }; Body: { to?: string } }>("/production/deliverables/:id/move", async (request, reply) => {
+  app.post<{ Params: { id: string }; Body: { to?: string; v?: string; reason?: string } }>("/production/deliverables/:id/move", async (request, reply) => {
     const d = await managed(request, formId(request.params.id));
     if (!d) return notFound(reply);
     const to = formText(request.body?.to) as DeliverableState;
     if (!(DELIVERABLE_STATES as readonly string[]).includes(to)) return reply.redirect(back(null, "That isn't a column on the board."));
-    // Approving from the board is an approval: it needs the approver's permission (S03-F05); the review form checks the rest.
-    if (to === "approved" && !request.principal?.permissions.has("review.approve")) return reply.code(403).type("text/html").send(renderError(403, "Approving needs review permission."));
-    const problem = boardMoveProblem(d.state, to, d.versions);
-    if (problem) return reply.redirect(`/production/deliverables?msg=${encodeURIComponent(problem)}`);
-    await moveDeliverable(d.id, to, null, who(request));
-    return reply.redirect(request.headers.referer?.includes(`/production/deliverables/${d.id}`) ? back(d.id, "Moved.") : `/production/deliverables?msg=${encodeURIComponent("Moved.")}`);
+    const onDetail = request.headers.referer?.includes(`/production/deliverables/${d.id}`);
+    const done = (msg: string) => reply.redirect(onDetail ? back(d.id, msg) : `/production/deliverables?msg=${encodeURIComponent(msg)}`);
+    const kind = boardAction(d.state, to);
+    if ("problem" in kind) return done(kind.problem);
+    // Approving from the board is an approval: it needs the approver's permission (S03-F05).
+    const canApprove = Boolean(request.principal?.permissions.has("review.approve"));
+    if (kind.action === "review" && !canApprove) return reply.code(403).type("text/html").send(renderError(403, "Approving needs review permission."));
+    // Reopening approved work needs a reason: send them to the card, which asks for one.
+    if (kind.action === "reopen" && d.state === "approved" && !formText(request.body?.reason).trim()) return reply.redirect(back(d.id, "Say why approved work is being reopened (below)."));
+    const r = await moveDeliverable(d.id, to, kind.action, { by: who(request), canApprove, reason: formText(request.body?.reason).slice(0, 500), expectedVersion: formId(request.body?.v) });
+    if (!r.ok) return r.stale ? reply.redirect(back(d.id, r.reason)) : done(r.reason);
+    return done("Moved.");
   });
 
   app.post<{ Params: { id: string }; Body: Record<string, string | string[] | undefined> }>("/production/deliverables/:id/review", async (request, reply) => {
@@ -95,7 +101,7 @@ export function registerDeliverables(app: FastifyInstance): void {
     let feedback = formText(b.feedback).slice(0, 4000);
     const missing = checklist.flatMap((c) => c.missing);
     if (decision === "changes" && missing.length) feedback = `${feedback}${feedback ? "\n\n" : ""}Still to do: ${missing.join("; ")}.`;
-    const problem = await reviewVersion(d.id, { decision, feedback, checklist: checklist.length ? checklist : null, by: who(request) });
+    const problem = await reviewVersion(d.id, { decision, feedback, checklist: checklist.length ? checklist : null, by: who(request), canApprove: decision === "changes" || Boolean(request.principal?.permissions.has("review.approve")), expectedVersion: formId(b.v) });
     return reply.redirect(back(d.id, problem ?? (decision === "approved" ? "Approved." : "Sent back with your feedback.")));
   });
 
@@ -163,13 +169,13 @@ export function registerDeliverables(app: FastifyInstance): void {
     return reply.redirect(`/production/schedule?msg=${encodeURIComponent("Capacity saved.")}#capacity`);
   });
 
-  app.post<{ Params: { id: string }; Body: { person?: string } }>("/production/deliverables/:id/assign", async (request, reply) => {
+  app.post<{ Params: { id: string }; Body: { person?: string; v?: string } }>("/production/deliverables/:id/assign", async (request, reply) => {
     const d = await managed(request, formId(request.params.id));
     if (!d) return notFound(reply);
     const personId = formId(request.body?.person);
     if (personId && !(await directory(request)).some((p) => p.id === personId)) return reply.redirect(`/production/schedule?msg=${encodeURIComponent("That person isn't on the team.")}`);
-    await assignDeliverable(d.id, personId, who(request));
-    return reply.redirect(`/production/schedule?msg=${encodeURIComponent("Assigned.")}#suggest`);
+    const r = await assignDeliverable(d.id, personId, who(request), formId(request.body?.v));
+    return reply.redirect(`/production/schedule?msg=${encodeURIComponent(r === "stale" ? "Someone else changed that deliverable just now. Check it and assign again." : "Assigned.")}#suggest`);
   });
 
   // ── the contractor's side ─────────────────────────────────────────────────

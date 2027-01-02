@@ -36,7 +36,7 @@ function card(d: Deliverable, now: Date): string {
     <a class="t" href="/production/deliverables/${d.id}">${esc(title)}</a>
     <div class="sub">${esc(KIND_LABEL[d.kind])} · ${esc(d.channel)}${d.personName ? ` · ${esc(d.personName)}` : " · <em>no one yet</em>"}</div>
     <div class="sub">${d.dueAt ? esc(when(d.dueAt)) : "No deadline"}${DUE_LABEL[due] ? ` <span class="pill ${due === "late" ? "bad" : "warn"}">${DUE_LABEL[due]}</span>` : ""}${d.versions ? ` · v${d.versions}` : ""}${d.pendingExtension ? ` <span class="pill warn">Extension asked</span>` : ""}</div>
-    <form method="post" action="/production/deliverables/${d.id}/move" class="dmove"><label class="sr">Move to</label>
+    <form method="post" action="/production/deliverables/${d.id}/move" class="dmove"><input type="hidden" name="v" value="${d.rowVersion}"><label class="sr">Move to</label>
       <select name="to" aria-label="Move ${esc(title)} to">${DELIVERABLE_STATES.map((s) => `<option value="${s}"${s === d.state ? " selected" : ""}>${esc(STATE_LABEL[s])}</option>`).join("")}</select><button class="linkbtn">Move</button></form>
   </article>`;
 }
@@ -94,7 +94,9 @@ export function renderDeliverables(shell: Shell, list: Deliverable[], f: BoardFi
     <section class="panel dboard">${body}</section>`);
 }
 
-export function renderDeliverable(shell: Shell, d: Deliverable, detail: { versions: Version[]; extensions: Extension[] }, templates: ReviewTemplate[], flash = ""): string {
+const ACTION_LABEL: Record<string, string> = { submit: "handed in", review: "reviewed", cancel: "cancelled", reopen: "reopened" };
+
+export function renderDeliverable(shell: Shell, d: Deliverable, detail: { versions: Version[]; extensions: Extension[]; transitions?: Array<{ from: string; to: string; action: string; reason: string; by: string; at: Date }> }, templates: ReviewTemplate[], flash = ""): string {
   const latest = detail.versions[0];
   const tmpl = templates.filter((t) => t.appliesTo === d.kind || (d.kind === "final" && t.appliesTo === "final") || (d.kind === "short" && t.appliesTo === "short") || (d.kind === "script" && t.appliesTo === "script"));
   const pending = detail.extensions.find((x) => x.state === "pending");
@@ -112,7 +114,7 @@ export function renderDeliverable(shell: Shell, d: Deliverable, detail: { versio
       <form method="post" action="/production/deliverables/extensions/${pending.id}/decide"><input type="hidden" name="approve" value="0"><button class="clear secondary">Keep the deadline</button></form></div></section>` : ""}
     ${d.state === "submitted" && latest ? `<section class="panel" id="review"><h2>Review version ${latest.version}</h2>
       ${safeUrl(latest.link) ? `<p><a href="${esc(safeUrl(latest.link))}" rel="noopener noreferrer" target="_blank">Open what was handed in ↗</a></p>` : ""}${latest.note ? `<blockquote>${esc(latest.note)}</blockquote>` : ""}
-      <form method="post" action="/production/deliverables/${d.id}/review" class="acctform">
+      <form method="post" action="/production/deliverables/${d.id}/review" class="acctform"><input type="hidden" name="v" value="${d.rowVersion}">
         ${tmpl.map((t) => `<fieldset><legend>${esc(t.name)}</legend><input type="hidden" name="template" value="${esc(t.slug)}">${t.items.map((it, i) => `<label class="check"><input type="checkbox" name="tick" value="${esc(t.slug)}:${i}"> ${esc(it)}</label>`).join("")}</fieldset>`).join("")}
         <label>Feedback for ${esc(d.personName ?? "the person")} <textarea name="feedback" rows="4" maxlength="4000" placeholder="What's good, and what needs to change"></textarea></label>
         <div class="signacts"><button class="btn small" name="decision" value="approved">Approve</button><button class="clear secondary" name="decision" value="changes">Ask for changes</button></div>
@@ -121,6 +123,14 @@ export function renderDeliverable(shell: Shell, d: Deliverable, detail: { versio
     <section class="panel"><h2>Versions <span class="n">${detail.versions.length}</span></h2>
       ${detail.versions.length ? `<ol class="plain versions">${detail.versions.map((v) => `<li><strong>v${v.version}</strong> · ${esc(v.submittedBy)} · ${esc(when(v.submittedAt))} · ${v.review === "approved" ? `<span class="pill ok">Approved</span>` : v.review === "changes" ? `<span class="pill warn">Changes asked</span>` : `<span class="pill">Waiting</span>`}
         ${safeUrl(v.link) ? ` · <a href="${esc(safeUrl(v.link))}" rel="noopener noreferrer" target="_blank">Link ↗</a>` : ""}${v.note ? `<div class="sub">${esc(v.note)}</div>` : ""}${v.feedback ? `<blockquote>${esc(v.feedback)}</blockquote>` : ""}</li>`).join("")}</ol>` : `<div class="empty">Nothing handed in yet.</div>`}
+    </section>
+    <section class="panel" id="state"><h2>Change its state</h2>
+      <form method="post" action="/production/deliverables/${d.id}/move" class="acctform"><input type="hidden" name="v" value="${d.rowVersion}">
+        <label>Move to <select name="to">${d.state === "cancelled" ? `<option value="open">To do (reopen)</option>` : `${d.state === "open" ? "" : `<option value="open">To do (reopen)</option>`}<option value="cancelled">Cancelled</option>`}</select></label>
+        <label>Why <input name="reason" maxlength="500" placeholder="${d.state === "approved" ? "Needed to reopen approved work" : "Optional"}"${d.state === "approved" ? " required" : ""}></label>
+        <button class="clear secondary">Move</button></form>
+      <p class="hint">Handing in and reviewing have their own buttons. Every change is kept below.</p>
+      ${detail.transitions?.length ? `<ol class="plain transitions">${detail.transitions.map((x) => `<li>${esc(when(x.at))}: ${esc(STATE_LABEL[x.from as DeliverableState] ?? x.from)} → <strong>${esc(STATE_LABEL[x.to as DeliverableState] ?? x.to)}</strong> <span class="sub">${esc(ACTION_LABEL[x.action] ?? x.action)}${x.by ? ` by ${esc(x.by)}` : ""}</span>${x.reason ? `<div class="sub">${esc(x.reason)}</div>` : ""}</li>`).join("")}</ol>` : ""}
     </section>
     ${detail.extensions.filter((x) => x.state !== "pending").length ? `<section class="panel"><h2>Past extension requests</h2><ul class="plain">${detail.extensions.filter((x) => x.state !== "pending").map((x) => `<li>${esc(when(x.createdAt))}: to ${esc(when(x.requestedDue))} — ${x.state === "approved" ? "moved" : "kept"}${x.decidedBy ? ` by ${esc(x.decidedBy)}` : ""}</li>`).join("")}</ul></section>` : ""}`);
 }
